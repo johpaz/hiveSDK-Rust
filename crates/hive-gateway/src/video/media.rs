@@ -194,6 +194,29 @@ fn num(n: f64) -> String {
     format!("{n:.4}")
 }
 
+// ─── a still of a clip ───────────────────────────────────────────────────────
+
+/// A small JPEG of a clip (half a second in, or the first frame if it is shorter), to show it without playing it.
+pub(crate) async fn poster_frame(clip: &[u8]) -> MediaResult<Vec<u8>> {
+    let s = Scratch::new("poster")?;
+    s.write("clip.mp4", clip)?;
+    for seek in ["0.5", "0"] {
+        let (ok, _) = ffmpeg(
+            &[
+                args(&["-y", "-hide_banner", "-loglevel", "error", "-ss", seek, "-i", "clip.mp4"]),
+                args(&["-frames:v", "1", "-vf", "scale=-2:360", "-q:v", "4", "poster.jpg"]),
+            ]
+            .concat(),
+            Some(s.dir()),
+        )
+        .await?;
+        if ok && let Ok(bytes) = s.read("poster.jpg") && !bytes.is_empty() {
+            return Ok(bytes);
+        }
+    }
+    fail("No se pudo sacar un fotograma del clip.")
+}
+
 // ─── voice on a clip ─────────────────────────────────────────────────────────
 
 /// The audio of a clip as mono 44.1 kHz WAV (what the voice changer expects).
@@ -1638,6 +1661,18 @@ mod tests {
             b.to_str().unwrap(),
         ]);
         (a, b)
+    }
+
+    #[tokio::test]
+    async fn real_ffmpeg_takes_a_still_of_a_clip() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let s = Scratch::new("test").unwrap();
+        let (a, _) = make_clips(&s).await;
+        let jpg = poster_frame(&std::fs::read(&a).unwrap()).await.unwrap();
+        assert!(jpg.starts_with(&[0xFF, 0xD8]), "es un JPEG");
+        assert!(poster_frame(b"no es un video").await.is_err());
     }
 
     #[tokio::test]

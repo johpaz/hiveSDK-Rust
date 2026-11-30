@@ -134,6 +134,15 @@ impl Job {
         Ok((text(&doc, "id").to_owned(), text(&doc, "path").to_owned()))
     }
 
+    /// A still of the clip, saved hidden, to show it in the app without playing it. Best effort: without it the scene
+    /// just has no thumbnail.
+    async fn save_poster(&self, clip: &[u8]) -> Option<String> {
+        let jpg = super::media::poster_frame(clip).await.ok()?;
+        self.save_hidden(&jpg, "image/jpeg", "video_poster", "jpg")
+            .ok()
+            .map(|(id, _)| id)
+    }
+
     /// Saves a file the person does not need to see (the original clip, kept to redo the voice).
     fn save_hidden(
         &self,
@@ -1279,6 +1288,7 @@ async fn produce_scene(
         clip = dressed.bytes;
         words = dressed.words;
     }
+    let poster = job.save_poster(&clip).await;
     let (art_id, path) = job.save(
         p,
         &clip,
@@ -1307,6 +1317,7 @@ async fn produce_scene(
             s["captions"] = words.clone();
             s["raw_artifact_id"] = raw.as_ref().map_or(Value::Null, |r| json!(r.0));
             s["raw_path"] = raw.as_ref().map_or(Value::Null, |r| json!(r.1));
+            s["poster_artifact_id"] = poster.as_ref().map_or(Value::Null, |id| json!(id));
             s["dub_key"] = if raw.is_some() {
                 json!(dub)
             } else {
@@ -1336,6 +1347,7 @@ async fn run_redub(job: Job) {
             let n = scene_index(&p, &sid);
             let raw = std::fs::read(text(&scene, "raw_path")).map_err(|e| format!("No se pudo leer el clip original: {e}"))?;
             let dressed = dress_clip(&job, &p, &scene, raw, voice_ok, n, total).await;
+            let poster = job.save_poster(&dressed.bytes).await;
             let (art_id, path) = job.save(&p, &dressed.bytes, "video/mp4", "generated_video", "mp4", VIDEOS_FOLDER, &format!("{} escena {n}", text(&p, "title")))?;
             let words = words_json(&dressed.words);
             let sid2 = sid.clone();
@@ -1345,6 +1357,7 @@ async fn run_redub(job: Job) {
                     s["artifact_id"] = json!(art_id);
                     s["path"] = json!(path);
                     s["captions"] = words.clone();
+                    s["poster_artifact_id"] = poster.as_ref().map_or(Value::Null, |id| json!(id));
                     s["dub_key"] = json!(dub);
                     s["error"] = Value::Null;
                 }

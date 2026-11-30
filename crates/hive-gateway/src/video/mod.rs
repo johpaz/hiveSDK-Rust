@@ -267,6 +267,7 @@ fn reset_scene(s: &mut Value) {
         "error",
         "raw_artifact_id",
         "raw_path",
+        "poster_artifact_id",
         "dub_key",
     ] {
         s[k] = Value::Null;
@@ -537,7 +538,7 @@ fn apply_scenes(p: &mut Value, patch: &[Value], final_stale: &mut bool) -> Resul
             "character_ids": ids, "status": "pending", "artifact_id": null, "path": null, "interaction_id": null, "cost_usd": 0, "error": null,
             "wardrobe": wardrobe, "setting": setting, "dialogue": dialogue,
             "look_artifact_id": prev["look_artifact_id"], "look_path": prev["look_path"], "look_key": prev["look_key"],
-            "captions": [], "graphic": graphic, "raw_artifact_id": null, "raw_path": null, "dub_key": null,
+            "captions": [], "graphic": graphic, "raw_artifact_id": null, "raw_path": null, "poster_artifact_id": null, "dub_key": null,
             "fx": fx, "source": source, "card": card_value,
         }));
     }

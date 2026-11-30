@@ -356,6 +356,7 @@ pub fn normalize_project(doc: &mut Value) {
                 "look_key",
                 "raw_artifact_id",
                 "raw_path",
+                "poster_artifact_id",
                 "dub_key",
                 "fx",
                 "card",
