@@ -65,6 +65,11 @@ pub fn visible_messages(app: &App, thread: &str, limit: usize) -> Result<Vec<Val
         .map(|row| {
             let mut doc = row.doc;
             doc["id"] = json!(row.id);
+            // The picture(s) an answer delivered, as the app's chat expects them (the last one).
+            if let Some((id, mime)) = images_of(&doc).pop() {
+                doc["image"] = json!(format!("/api/artifacts/{id}/download"));
+                doc["imageMimeType"] = json!(mime);
+            }
             doc
         })
         .collect();
@@ -185,4 +190,44 @@ pub fn route(
         json!({"threadId":thread,"messages":messages,"narrations":narrations,"active":active,
         "canContinue":continuation.is_ok(),"continuationError":error}),
     )))
+}
+
+/// `[(artifact id, mime type)]` of the pictures stored with an answer (`images_json`).
+pub(crate) fn images_of(doc: &Value) -> Vec<(String, String)> {
+    let Some(list) = doc["images_json"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    else {
+        return vec![];
+    };
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item["artifactId"].as_str()?.to_owned(),
+                item["mimeType"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// What the model reads of a stored message. Tool results are not kept in the history, so without this note the
+/// next turn would see only the text of an answer that delivered a picture: it would not know the picture exists
+/// or its id (needed to send it by email or to a channel), and would make another. Only the model reads the
+/// note; the stored text and what the person sees are unchanged.
+pub(crate) fn llm_content(row: &Value) -> Option<String> {
+    let content = row["content"].as_str()?;
+    let images = images_of(row);
+    if row["role"] != "assistant" || images.is_empty() {
+        return Some(content.to_owned());
+    }
+    let list = images
+        .iter()
+        .map(|(id, mime)| format!("artifact_id={id} ({mime})"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(format!(
+        "{content}\n\n[Sistema: con esta respuesta ya se entregó a la persona la imagen {list}. Ya existe: no la generes de nuevo. Para enviarla o adjuntarla (correo, canal) usa ese artifact_id.]"
+    ))
 }

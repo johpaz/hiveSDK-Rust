@@ -154,6 +154,60 @@ fn save_offset(app: &App, id: &str, offset: i64) -> Result<()> {
     Ok(())
 }
 
+/// Send one file to a chat. The chat must be one of the allowed ones, as with any message of this channel.
+pub(crate) async fn send_document(
+    raw: &str,
+    peer: &str,
+    outgoing: &crate::documents::Outgoing,
+) -> std::result::Result<(), String> {
+    let settings = parse(raw)?;
+    let chat: i64 = peer
+        .parse()
+        .map_err(|_| "chat de Telegram inválido".to_owned())?;
+    if !settings.allowed.contains(&chat) {
+        return Err("ese chat no está en la lista de chats permitidos".into());
+    }
+    let chat_text = chat.to_string();
+    let mut fields = vec![("chat_id", chat_text.as_str())];
+    if let Some(caption) = outgoing.caption.as_deref() {
+        fields.push(("caption", caption));
+    }
+    let (content_type, body) =
+        channels::multipart(&fields, "document", &outgoing.filename, &outgoing.bytes);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())?;
+    let url = format!("{}/bot{}/sendDocument", settings.api_base, settings.token);
+    let response = client
+        .post(url)
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .map_err(network_error)?;
+    let status = response.status();
+    let reply: Value = response
+        .json()
+        .await
+        .map_err(|_| "respuesta de Telegram ilegible".to_owned())?;
+    if status.is_success() && reply["ok"] == true {
+        return Ok(());
+    }
+    Err(match status.as_u16() {
+        401 => "Telegram rechazó el bot_token".to_owned(),
+        code => format!(
+            "Telegram respondió {code}: {}",
+            reply["description"]
+                .as_str()
+                .unwrap_or("error desconocido")
+                .chars()
+                .take(200)
+                .collect::<String>()
+        ),
+    })
+}
+
 /// Send `text` on its own initiative to every allowed chat (at most `channels::MAX_BROADCAST`).
 pub(crate) async fn broadcast(raw: &str, text: &str) -> channels::Sent {
     let settings = match parse(raw) {
@@ -231,6 +285,73 @@ async fn download_photos(
     out
 }
 
+/// Telegram's Bot API lets a bot download files of at most 20 MB.
+const MAX_DOWNLOAD_BYTES: usize = 20 * 1024 * 1024;
+
+/// Download a document sent to the bot and save it in the agent's folder. Returns what the agent reads in its
+/// place, or the reason in words for the person.
+async fn receive_document(
+    app: &Arc<App>,
+    client: &reqwest::Client,
+    settings: &Settings,
+    user: &str,
+    document: &Value,
+) -> std::result::Result<String, String> {
+    let name = document["file_name"].as_str().unwrap_or("documento");
+    let mime = document["mime_type"]
+        .as_str()
+        .unwrap_or("application/octet-stream");
+    let host = app.clone();
+    let owner = user.to_owned();
+    let folder = tokio::task::spawn_blocking(move || {
+        host.selection_for_user(&owner)
+            .ok()
+            .and_then(|selection| crate::documents::folder_of(&selection.agent))
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| {
+        format!(
+            "{} Para recibir otros documentos, configura una carpeta de trabajo para el agente.",
+            channels::NOT_AN_IMAGE_TEXT
+        )
+    })?;
+    if document["file_size"]
+        .as_u64()
+        .is_some_and(|size| size as usize > MAX_DOWNLOAD_BYTES)
+    {
+        return Err(format!(
+            "«{name}» pesa más de 20 MB y Telegram no deja que un bot descargue archivos de ese tamaño."
+        ));
+    }
+    let file_id = document["file_id"]
+        .as_str()
+        .ok_or("Telegram no trajo el archivo.")?;
+    let info = call(client, settings, "getFile", json!({"file_id":file_id}))
+        .await
+        .map_err(|_| format!("No pude descargar «{name}»."))?;
+    // A relative path of plain characters: nothing that could leave the file server.
+    let path = info["file_path"]
+        .as_str()
+        .filter(|p| {
+            !p.is_empty()
+                && p.len() <= 256
+                && !p.starts_with('/')
+                && !p.split('/').any(|part| part.is_empty() || part == "..")
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        })
+        .ok_or_else(|| format!("No pude descargar «{name}»."))?;
+    let url = format!("{}/file/bot{}/{path}", settings.api_base, settings.token);
+    let bytes = channels::fetch_document(|c| c.get(url), MAX_DOWNLOAD_BYTES)
+        .await
+        .map_err(|reason| format!("No pude descargar «{name}»: {reason}."))?;
+    let saved = crate::documents::save_incoming(&folder, name, &bytes)
+        .map_err(|reason| format!("No pude guardar «{name}»: {reason}."))?;
+    Ok(crate::documents::manifest(name, mime, &saved))
+}
+
 async fn handle(
     app: Arc<App>,
     client: reqwest::Client,
@@ -255,15 +376,36 @@ async fn handle(
         return;
     }
     let mut attachments = vec![];
+    let mut manifest = None;
     if has_media {
         attachments = download_photos(client, settings, message).await;
-        if attachments.is_empty() && words.is_none_or(|w| w.trim().is_empty()) {
+        // A document that is not a picture: saved in the agent's folder, and the message tells where.
+        if attachments.is_empty() && message["document"].is_object() {
+            match receive_document(app, client, settings, user, &message["document"]).await {
+                Ok(text) => manifest = Some(text),
+                Err(reason) => {
+                    let _ = send(client, settings, chat, &format!("⚠️ {reason}")).await;
+                    if words.is_none_or(|w| w.trim().is_empty()) {
+                        return;
+                    }
+                }
+            }
+        } else if attachments.is_empty() && words.is_none_or(|w| w.trim().is_empty()) {
             let _ = send(client, settings, chat, channels::NOT_AN_IMAGE_TEXT).await;
             return;
         }
     }
-    let text = match words.map(str::trim) {
-        Some(words) if !words.is_empty() => words,
+    let composed;
+    let text = match (words.map(str::trim), manifest) {
+        (Some(words), Some(manifest)) if !words.is_empty() => {
+            composed = format!("{manifest}\n\n{words}");
+            composed.as_str()
+        }
+        (_, Some(manifest)) => {
+            composed = format!("{manifest}\n\nRevisa el archivo adjunto.");
+            composed.as_str()
+        }
+        (Some(words), None) if !words.is_empty() => words,
         _ if !attachments.is_empty() => "Mira la imagen adjunta.",
         _ => "",
     };

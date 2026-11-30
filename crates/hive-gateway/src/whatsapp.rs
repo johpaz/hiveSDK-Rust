@@ -10,7 +10,7 @@
 //!   signed is a 401 and is never parsed or acted upon. The app secret is mandatory.
 //! - **Verification** (`hub.verify_token`) is compared in constant time too.
 //! - **An unknown, disabled or misconfigured channel is a plain 404**, revealing nothing.
-//! - Only **text from numbers in `allowed_numbers`** (mandatory) is answered, and only
+//! - Only **text, pictures and documents from numbers in `allowed_numbers`** (mandatory) is answered, and only
 //!   messages for this channel's `phone_number_id`.
 //! - **At most once.** WhatsApp redelivers a webhook it thinks failed, so message ids are
 //!   recorded (persistently, the last 200) before anything runs and a seen id is dropped.
@@ -204,10 +204,18 @@ pub(crate) async fn broadcast(raw: &str, text: &str) -> channels::Sent {
     sent
 }
 
-/// A picture sent to the number: its media id gives a short-lived URL (Graph API), and both calls
-/// carry the access token. The file is only fetched from Meta's hosts over https, or the configured
-/// API host itself, and the bytes decide what it is.
-async fn download_media(settings: &Settings, media_id: &str) -> Option<Value> {
+/// What a message carries besides words.
+enum Media {
+    Image(String),
+    Document {
+        id: String,
+        name: String,
+        mime: String,
+    },
+}
+
+/// The media id's description (size, type, short-lived URL), asked of the Graph API with the access token.
+async fn media_info(settings: &Settings, media_id: &str) -> Option<Value> {
     if media_id.is_empty()
         || media_id.len() > 64
         || !media_id
@@ -216,21 +224,34 @@ async fn download_media(settings: &Settings, media_id: &str) -> Option<Value> {
     {
         return None;
     }
-    let token = settings.access_token.clone();
-    let info_url = format!("{}/{media_id}", settings.api_base);
-    let info = reqwest::Client::builder()
+    reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
         .ok()?
-        .get(info_url)
-        .bearer_auth(&token)
+        .get(format!("{}/{media_id}", settings.api_base))
+        .bearer_auth(&settings.access_token)
         .send()
         .await
         .ok()?
         .json::<Value>()
         .await
-        .ok()?;
+        .ok()
+}
+
+/// The download URL of a media description: only Meta's hosts over https, or the configured API host itself.
+fn media_url(settings: &Settings, info: &Value) -> Option<reqwest::Url> {
+    channels::trusted_file_url(
+        info["url"].as_str()?,
+        &["fbsbx.com", "facebook.com", "whatsapp.net", "fbcdn.net"],
+        &settings.api_base,
+    )
+}
+
+/// A picture sent to the number: its media id gives a short-lived URL (Graph API), and both calls
+/// carry the access token. The bytes decide what it is.
+async fn download_media(settings: &Settings, media_id: &str) -> Option<Value> {
+    let info = media_info(settings, media_id).await?;
     if info["file_size"]
         .as_u64()
         .is_some_and(|s| s > channels::MAX_IMAGE_BYTES as u64)
@@ -240,12 +261,112 @@ async fn download_media(settings: &Settings, media_id: &str) -> Option<Value> {
     {
         return None;
     }
-    let url = channels::trusted_file_url(
-        info["url"].as_str()?,
-        &["fbsbx.com", "facebook.com", "whatsapp.net", "fbcdn.net"],
-        &settings.api_base,
-    )?;
+    let url = media_url(settings, &info)?;
+    let token = settings.access_token.clone();
     channels::fetch_image(|client| client.get(url).bearer_auth(token), None).await
+}
+
+/// A document sent to the number, saved in the agent's folder. Returns what the agent reads in its place, or the
+/// reason in words for the person.
+async fn receive_document(
+    app: &Arc<App>,
+    user: &str,
+    settings: &Settings,
+    id: &str,
+    name: &str,
+    mime: &str,
+) -> std::result::Result<String, String> {
+    let folder = channels::agent_folder(app, user).await?;
+    let info = media_info(settings, id)
+        .await
+        .ok_or_else(|| format!("No pude descargar «{name}»."))?;
+    if info["file_size"]
+        .as_u64()
+        .is_some_and(|size| size as usize > crate::documents::MAX_DOCUMENT_BYTES)
+    {
+        return Err(format!("«{name}» pesa más de 50 MB."));
+    }
+    let url = media_url(settings, &info).ok_or_else(|| format!("No pude descargar «{name}»."))?;
+    let token = settings.access_token.clone();
+    let bytes = channels::fetch_document(
+        |c| c.get(url).bearer_auth(token),
+        crate::documents::MAX_DOCUMENT_BYTES,
+    )
+    .await
+    .map_err(|reason| format!("No pude descargar «{name}»: {reason}."))?;
+    channels::save_document(&folder, name, mime, &bytes)
+}
+
+/// Send one file to an allowed number: upload it as media, then send a message that points at the media id.
+pub(crate) async fn send_document(
+    raw: &str,
+    peer: &str,
+    outgoing: &crate::documents::Outgoing,
+) -> std::result::Result<(), String> {
+    let settings = parse(raw)?;
+    let to = digits(peer);
+    if !settings.allowed.contains(&to) {
+        return Err("ese número no está en la lista de números permitidos".into());
+    }
+    let network = |error: reqwest::Error| {
+        if error.without_url().is_timeout() {
+            "tiempo de espera agotado".to_owned()
+        } else {
+            "error de red con WhatsApp".to_owned()
+        }
+    };
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())?;
+    let (content_type, body) = channels::multipart_typed(
+        &[("messaging_product", "whatsapp"), ("type", outgoing.mime)],
+        "file",
+        &outgoing.filename,
+        outgoing.mime,
+        &outgoing.bytes,
+    );
+    let uploaded = client
+        .post(format!(
+            "{}/{}/media",
+            settings.api_base, settings.phone_number_id
+        ))
+        .bearer_auth(&settings.access_token)
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .map_err(network)?;
+    let status = uploaded.status();
+    let uploaded: Value = uploaded.json().await.unwrap_or_default();
+    let media_id = uploaded["id"]
+        .as_str()
+        .filter(|_| status.is_success())
+        .ok_or_else(|| format!("WhatsApp no aceptó el archivo ({})", status.as_u16()))?;
+    let mut document = json!({"id":media_id,"filename":outgoing.filename});
+    if let Some(caption) = outgoing.caption.as_deref() {
+        document["caption"] = json!(caption.chars().take(1024).collect::<String>());
+    }
+    let sent = client
+        .post(format!(
+            "{}/{}/messages",
+            settings.api_base, settings.phone_number_id
+        ))
+        .bearer_auth(&settings.access_token)
+        .json(
+            &json!({"messaging_product":"whatsapp","to":to,"type":"document","document":document}),
+        )
+        .send()
+        .await
+        .map_err(network)?;
+    if sent.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "WhatsApp respondió {} (fuera de la ventana de 24 h solo admite plantillas)",
+            sent.status().as_u16()
+        ))
+    }
 }
 
 async fn answer(
@@ -254,7 +375,7 @@ async fn answer(
     settings: Arc<Settings>,
     from: String,
     text: String,
-    media: Option<String>,
+    media: Option<Media>,
 ) {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -264,18 +385,32 @@ async fn answer(
     };
     let mut text = text;
     let mut attachments = vec![];
-    if let Some(media_id) = media {
-        match download_media(&settings, &media_id).await {
-            Some(image) => attachments.push(image),
-            None if text.is_empty() => {
-                let _ = send(&client, &settings, &from, channels::NOT_AN_IMAGE_TEXT).await;
-                return;
+    match media {
+        Some(Media::Image(media_id)) => {
+            match download_media(&settings, &media_id).await {
+                Some(image) => attachments.push(image),
+                None if text.is_empty() => {
+                    let _ = send(&client, &settings, &from, channels::NOT_AN_IMAGE_TEXT).await;
+                    return;
+                }
+                None => {}
             }
-            None => {}
+            if text.is_empty() {
+                text = "Mira la imagen adjunta.".into();
+            }
         }
-        if text.is_empty() {
-            text = "Mira la imagen adjunta.".into();
+        Some(Media::Document { id, name, mime }) => {
+            match receive_document(&app, &user, &settings, &id, &name, &mime).await {
+                Ok(manifest) => text = channels::with_manifest(&manifest, &text),
+                Err(reason) => {
+                    let _ = send(&client, &settings, &from, &format!("⚠️ {reason}")).await;
+                    if text.is_empty() {
+                        return;
+                    }
+                }
+            }
         }
+        None => {}
     }
     let title = format!("WhatsApp {from}");
     let (client_ref, settings_ref, from_ref) = (&client, &settings, &from);
@@ -353,8 +488,8 @@ pub(crate) async fn handle(app: Arc<App>, request: Request<Vec<u8>>) -> (u16, Va
             let Ok(payload) = serde_json::from_slice::<Value>(request.body()) else {
                 return (200, json!({"ok":true}));
             };
-            // (message id, sender, words, media id of a picture)
-            let mut wanted: Vec<(String, String, String, Option<String>)> = vec![];
+            // (message id, sender, words, a picture or document)
+            let mut wanted: Vec<(String, String, String, Option<Media>)> = vec![];
             if payload["object"] == "whatsapp_business_account" {
                 for entry in payload["entry"].as_array().into_iter().flatten() {
                     for change in entry["changes"].as_array().into_iter().flatten() {
@@ -380,7 +515,28 @@ pub(crate) async fn handle(app: Arc<App>, request: Request<Vec<u8>>) -> (u16, Va
                                         .as_str()
                                         .unwrap_or_default()
                                         .trim(),
-                                    message["image"]["id"].as_str().map(str::to_owned),
+                                    message["image"]["id"]
+                                        .as_str()
+                                        .map(|id| Media::Image(id.to_owned())),
+                                ),
+                                Some("document") => (
+                                    message["document"]["caption"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .trim(),
+                                    message["document"]["id"]
+                                        .as_str()
+                                        .map(|id| Media::Document {
+                                            id: id.to_owned(),
+                                            name: message["document"]["filename"]
+                                                .as_str()
+                                                .unwrap_or("documento")
+                                                .to_owned(),
+                                            mime: message["document"]["mime_type"]
+                                                .as_str()
+                                                .unwrap_or("application/octet-stream")
+                                                .to_owned(),
+                                        }),
                                 ),
                                 _ => continue,
                             };

@@ -46,7 +46,7 @@ pub const CAPABILITIES: &[&str] = &[
     "providers",
     "model-catalog",
     "multimodal-settings",
-    "piper",
+    "kitten",
     "panel",
     "meetings",
     "http-client",
@@ -167,7 +167,41 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let (code, value) = crate::slack::handle(app, request).await;
         return respond(&mut socket, code, value).await;
     }
-    let result = tokio::task::spawn_blocking(move || route(&app, request)).await?;
+    // Google: the browser comes back to the callback and the app polls its ticket, neither with a token.
+    if crate::google::is_public(request.method().as_str(), request.uri().path()) {
+        let host = request
+            .headers()
+            .get("host")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("127.0.0.1")
+            .to_owned();
+        let forwarded = request.headers().contains_key("x-forwarded-for")
+            || request.headers().contains_key("x-forwarded-host");
+        let query = query(request.uri().query().unwrap_or_default())?;
+        // Through a proxy the Host is not a loopback address even if it says so: never treated as the desktop's.
+        let host = if forwarded {
+            "proxied.invalid".to_owned()
+        } else {
+            host
+        };
+        let (code, value) = crate::google::public(
+            &app,
+            &host,
+            request.method().as_str(),
+            request.uri().path(),
+            &query,
+            request.body(),
+        )
+        .await;
+        return respond(&mut socket, code, value).await;
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        crate::video::set_current(&app);
+        let result = route(&app, request);
+        crate::video::clear_current();
+        result
+    })
+    .await?;
     let (code, value) = result.unwrap_or_else(|e| (500, json!({"error":e.to_string()})));
     respond(&mut socket, code, value).await
 }
@@ -212,14 +246,32 @@ async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Ve
 }
 
 async fn respond<S: AsyncWrite + Unpin>(socket: &mut S, code: u16, value: Value) -> Result<()> {
-    // A string body is sent as plain text (WhatsApp's verification must echo its challenge as is).
-    let (body, kind) = match &value {
-        Value::String(text) => (text.clone(), "text/plain; charset=utf-8"),
-        other => (other.to_string(), "application/json"),
-    };
     let reason = StatusCode::from_u16(code)?
         .canonical_reason()
         .unwrap_or("Error");
+    // A file (an artifact) is sent as its bytes. It never changes, so the browser may keep it for the session.
+    if let Some((mime, bytes, etag)) = crate::artifacts::decode_binary(&value) {
+        let headers = format!(
+            "HTTP/1.1 {code} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: private, max-age=3600\r\nETag: {etag}\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+            bytes.len()
+        );
+        let mut reply = Vec::with_capacity(headers.len() + bytes.len());
+        reply.extend_from_slice(headers.as_bytes());
+        reply.extend_from_slice(&bytes);
+        tokio::time::timeout(Duration::from_secs(30), async {
+            socket.write_all(&reply).await?;
+            socket.shutdown().await
+        })
+        .await??;
+        return Ok(());
+    }
+    // A string body is sent as plain text (WhatsApp's verification must echo its challenge as is); a page (the
+    // Google callback's closing one) as HTML.
+    let (body, kind) = match (&value, crate::google::decode_html(&value)) {
+        (_, Some(page)) => (page.to_owned(), "text/html; charset=utf-8"),
+        (Value::String(text), _) => (text.clone(), "text/plain; charset=utf-8"),
+        (other, _) => (other.to_string(), "application/json"),
+    };
     let headers = format!(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
         body.len()
@@ -256,7 +308,14 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
         ));
     }
     if method == "GET" && path == "/api/auth/status" {
-        return Ok((200, json!({"hasCredentials":app.has_credentials()?})));
+        let mut status = json!({"hasCredentials":app.has_credentials()?});
+        if let (Some(object), Some(google)) = (
+            status.as_object_mut(),
+            crate::google::auth_fields(app).as_object(),
+        ) {
+            object.extend(google.clone());
+        }
+        return Ok((200, status));
     }
     if method == "POST" && path == "/api/auth/login" {
         let body: Value = serde_json::from_slice(req.body())?;
@@ -338,7 +397,36 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
     if let Some(response) = crate::oracle::route(app, method, path, req.body())? {
         return Ok(response);
     }
+    if let Some(response) = crate::analyzer::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::artifacts::route(app, user, true, method, path)? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::images::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::video::route(app, user, method, path, req.body())? {
+        return Ok(response);
+    }
+    let host = req
+        .headers()
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("127.0.0.1");
+    if let Some(response) = crate::google::route(app, host, method, path, req.body())? {
+        return Ok(response);
+    }
     if let Some(response) = crate::ocr::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::documents::route(
+        app,
+        &principal.user,
+        method,
+        path,
+        req.uri().query().unwrap_or_default(),
+    )? {
         return Ok(response);
     }
     if let Some(response) = approval_route(app, &principal, method, path, req.body())? {
@@ -366,7 +454,7 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
     if let Some(response) = crate::meetings::route(app, method, path, req.body())? {
         return Ok(response);
     }
-    if let Some(response) = crate::piper::route(app, method, path, req.body())? {
+    if let Some(response) = crate::kitten::route(app, method, path, req.body())? {
         return Ok(response);
     }
     if let Some(response) = crate::management::route(
@@ -762,6 +850,7 @@ fn user_route(
         || path.starts_with("/api/approvals/")
         || path == "/api/tool-audit"
         || path.starts_with("/api/a2ui/surfaces")
+        || (method == "GET" && path.starts_with("/api/artifacts/"))
         || (method == "GET" && matches!(path, "/api/agents" | "/api/office" | "/api/users"));
     if !own {
         return Ok((403, json!({"error":"Requiere el token de administrador"})));
@@ -775,6 +864,9 @@ fn user_route(
     if method == "GET"
         && let Some(response) = crate::conversations::route(app, path, &query(query_text)?, user)?
     {
+        return Ok(response);
+    }
+    if let Some(response) = crate::artifacts::route(app, user, false, method, path)? {
         return Ok(response);
     }
     let principal = config::Principal {
@@ -924,7 +1016,14 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             continue;
                         }
                         let thread = value["threadId"].as_str().unwrap_or_default().to_owned();
-                        let prompt = value["content"].as_str().unwrap_or_default().to_owned();
+                        let mut prompt = value["content"].as_str().unwrap_or_default().to_owned();
+                        // A document attached in the app: saved in the agent's folder, and the agent is told where.
+                        if value["document"].is_object() {
+                            match crate::documents::receive_inline(&app, &user, &value["document"]).await {
+                                Ok(manifest) => prompt = crate::channels::with_manifest(&manifest, &prompt),
+                                Err(reason) => { send_thread_error(&output, &reason, Some(&thread)).await; continue; }
+                            }
+                        }
                         if prompt.trim().is_empty() { send_thread_error(&output,"Mensaje vacío",Some(&thread)).await; continue; }
                         let turn_cancel = cancel.child_token();
                         let occupied = {
@@ -1130,6 +1229,133 @@ struct RunContext {
     attachments: Vec<Value>,
 }
 
+/// What the activity line says while a document tool runs, when it worked and when it did not.
+fn document_labels(tool: &str) -> (&'static str, &'static str, &'static str) {
+    match tool {
+        crate::documents::SEND => (
+            "Enviando un archivo",
+            "Archivo enviado",
+            "No se pudo enviar el archivo",
+        ),
+        name if name.starts_with("office_edit_") => (
+            "Editando un documento",
+            "Documento editado",
+            "No se pudo editar el documento",
+        ),
+        _ => (
+            "Leyendo un documento",
+            "Documento leído",
+            "No se pudo leer el documento",
+        ),
+    }
+}
+
+/// Run `image_generate`: make the picture, show it (the app's chat gets an `image` message, the other channels
+/// get the file) and remember it for the answer. Never fails the turn: a problem is a result the model reads.
+async fn run_image_tool(
+    app: &Arc<App>,
+    context: &RunContext,
+    arguments: Value,
+    output: &mpsc::Sender<Value>,
+    message: &str,
+    cancel: &CancellationToken,
+    turn_images: &mut Vec<Value>,
+) -> Value {
+    let folder = crate::documents::folder_of(&context.actor);
+    let result =
+        crate::images::execute(app, &context.user, folder.as_deref(), arguments, cancel).await;
+    if result["ok"] != true {
+        return result;
+    }
+    let (Some(id), Some(mime), Some(path)) = (
+        result["artifact_id"].as_str(),
+        result["mime_type"].as_str(),
+        result["path"].as_str(),
+    ) else {
+        return result;
+    };
+    turn_images.push(json!({"artifactId":id,"mimeType":mime}));
+    let own_chat = app
+        .db
+        .col_get("conversationThreads", &context.thread)
+        .ok()
+        .flatten()
+        .is_some_and(|row| row.doc["channel"] == "webchat");
+    if own_chat {
+        let frame = json!({"type":"message","threadId":context.thread,"id":message,"content":"",
+            "image":format!("/api/artifacts/{id}/download"),"imageMimeType":mime});
+        if output.send(frame).await.is_err() {
+            return json!({"ok":false,"error":"la conversación ya no está abierta"});
+        }
+        return result;
+    }
+    // Another channel: the file goes as a document (the channels have no picture sender yet).
+    let Ok(bytes) = std::fs::read(path) else {
+        return result;
+    };
+    let filename = std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| "imagen".to_owned(), |n| n.to_string_lossy().into_owned());
+    let sent = crate::channels::send_document(
+        app,
+        &context.user,
+        &context.thread,
+        crate::documents::Outgoing {
+            relative: filename.clone(),
+            mime: crate::documents::mime_of(&filename),
+            bytes,
+            filename,
+            caption: None,
+        },
+    )
+    .await;
+    if sent["ok"] != true {
+        // The picture exists and is saved; say that the channel could not take it.
+        let mut failed = result.clone();
+        failed["delivery_error"] = sent["error"].clone();
+        return failed;
+    }
+    result
+}
+
+/// Run a document tool inside the agent's own folder. Never fails the turn: a problem is a result the model reads.
+/// `message` is the id of the chat message a sent file appears as in the app's own chat.
+async fn run_document_tool(
+    app: &Arc<App>,
+    context: &RunContext,
+    name: &str,
+    arguments: Value,
+    output: &mpsc::Sender<Value>,
+    message: &str,
+    cancel: &CancellationToken,
+) -> Value {
+    let Some(folder) = crate::documents::folder_of(&context.actor) else {
+        return json!({"ok":false,"error":"la carpeta de trabajo del agente no está configurada"});
+    };
+    if name == crate::documents::SEND {
+        let outgoing = match crate::documents::outgoing(&folder, &arguments) {
+            Ok(outgoing) => outgoing,
+            Err(error) => return json!({"ok":false,"error":error}),
+        };
+        // The app's own chat shows the file as a card the person can save; the other channels deliver it.
+        let own_chat = app
+            .db
+            .col_get("conversationThreads", &context.thread)
+            .ok()
+            .flatten()
+            .is_some_and(|row| row.doc["channel"] == "webchat");
+        if own_chat {
+            let frame = crate::documents::frame(&context.thread, message, &outgoing);
+            return match output.send(frame).await {
+                Ok(()) => json!({"ok":true,"sent":outgoing.filename,"channel":"webchat"}),
+                Err(_) => json!({"ok":false,"error":"la conversación ya no está abierta"}),
+            };
+        }
+        return crate::channels::send_document(app, &context.user, &context.thread, outgoing).await;
+    }
+    crate::documents::execute_office(&folder, name, arguments, cancel).await
+}
+
 async fn drive_turn<P: TurnProvider>(
     app: Arc<App>,
     handle: Arc<DurableEngineHandle>,
@@ -1177,9 +1403,9 @@ async fn drive_turn<P: TurnProvider>(
                 .find(|m| m["id"] == selected.model_id.as_str())
                 .is_some_and(|row| crate::model_catalog::supports(row, "vision"));
             let (attachments, unseen) = if sees {
-                (taken, 0)
+                (taken, vec![])
             } else {
-                (vec![], taken.len())
+                (vec![], taken)
             };
             Ok((
                 actor,
@@ -1191,10 +1417,15 @@ async fn drive_turn<P: TurnProvider>(
             ))
         })
         .await??;
-    if unseen > 0 {
-        prompt.push_str(&format!(
-            "\n\n(La persona adjuntó {unseen} imagen(es), pero el modelo actual no puede verlas: dilo y pide que las describa.)"
-        ));
+    if !unseen.is_empty() {
+        // The chosen analyzer describes them; without one the person is asked to describe them.
+        match crate::analyzer::describe(&app, &unseen).await {
+            Some(described) => prompt.push_str(&described),
+            None => prompt.push_str(&format!(
+                "\n\n(La persona adjuntó {} imagen(es), pero el modelo actual no puede verlas: dilo y pide que las describa.)",
+                unseen.len()
+            )),
+        }
     }
     let objective_id = format!("gateway.turn.{}", uuid::Uuid::new_v4());
     let host = app.clone();
@@ -1691,6 +1922,8 @@ async fn run_loop<P: TurnProvider>(
     // What the tools returned this turn and how often the oracle has sent the answer back: both only
     // matter for the coordinator's final answer (see `crate::oracle`).
     let mut evidence: Vec<Value> = vec![];
+    // Pictures the tools handed to the person this turn: saved with the answer so a reload still shows them.
+    let mut turn_images: Vec<Value> = vec![];
     let mut corrections = 0u32;
     let mut draft: Option<String> = None;
     let mut request_text = prompt_for_review;
@@ -1749,6 +1982,13 @@ async fn run_loop<P: TurnProvider>(
                             }
                             if context.depth == 0 {
                                 output.send(json!({"type":"message","threadId":context.thread,"id":progress.run,"content":text,"isChunk":true})).await?;
+                            }
+                        }
+                        // The model's thinking, live, for the chat's "Pensando" box. Only the coordinator's own
+                        // turn (a specialist's reasoning is not the user's conversation), and it is never stored.
+                        Some(ModelEvent::ReasoningDelta { text }) => {
+                            if context.depth == 0 {
+                                output.send(json!({"type":"reasoning","threadId":context.thread,"id":progress.run,"content":text,"isChunk":true})).await?;
                             }
                         }
                         Some(ModelEvent::Reply { reply: value }) => {
@@ -1890,6 +2130,235 @@ async fn run_loop<P: TurnProvider>(
                                     } else {
                                         "No se pudo leer el documento"
                                     },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                // Documents in the agent's own folder (read, edit a copy, send it back), for the coordinator
+                // only. Approved above by the tool policy like any other tool; claimed first so an edit or a
+                // send is never run twice.
+                // Gmail, Calendar and Drive for the coordinator, as the person's own account. Claimed first so a
+                // send or a delete is never run twice; the confirmation convention lives in the tools.
+                if crate::google::is_tool(&call.name) && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    "Usando tu cuenta de Google",
+                                    Some(call.name.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let folder = crate::documents::folder_of(&context.actor);
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => json!({"ok":false,"error":"cancelado"}),
+                        result = crate::google::execute(&app, &context.user, folder.as_deref(), &call.name, call.arguments.clone()) => result,
+                    };
+                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    let pending = result["needs_confirmation"] == true;
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true || pending {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
+                                    if result["ok"] == true {
+                                        "Listo en Google"
+                                    } else if pending {
+                                        "Esperando tu confirmación"
+                                    } else {
+                                        "No se pudo completar en Google"
+                                    },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                // Creating an image (coordinator only): the picture is saved in the person's folder, shown in
+                // the chat or sent to the channel, and kept with the answer. Claimed first so a paid call is
+                // never made twice.
+                // The video studio (coordinator only): planning is free and instant; producing only starts if the
+                // person approved the cost in the Video page. Claimed first so it never runs twice.
+                if call.name == crate::video::tool::TOOL && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    "Preparando el reel",
+                                    Some(call.name.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let result = crate::video::tool::execute(&app, &context.user, &call.arguments);
+                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
+                                    if result["ok"] == true {
+                                        "Reel preparado"
+                                    } else {
+                                        "No se pudo preparar el reel"
+                                    },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                if call.name == crate::images::TOOL && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    "Creando una imagen",
+                                    Some(call.name.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let result = run_image_tool(
+                        &app,
+                        context,
+                        call.arguments.clone(),
+                        output,
+                        &format!("{}:image:{}", progress.run, call.id),
+                        cancel,
+                        &mut turn_images,
+                    )
+                    .await;
+                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
+                                    if result["ok"] == true {
+                                        "Imagen creada"
+                                    } else {
+                                        "No se pudo crear la imagen"
+                                    },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                if crate::documents::is_tool(&call.name) && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    let (doing, done, failed) = document_labels(&call.name);
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    doing,
+                                    Some(call.name.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let result = run_document_tool(
+                        &app,
+                        context,
+                        &call.name,
+                        call.arguments.clone(),
+                        output,
+                        &format!("{}:file:{}", progress.run, call.id),
+                        cancel,
+                    )
+                    .await;
+                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
+                                    if result["ok"] == true { done } else { failed },
                                     result["error"].as_str().map(str::to_owned),
                                 )
                                 .await?,
@@ -2121,12 +2590,14 @@ async fn run_loop<P: TurnProvider>(
                     }
                 }
                 if context.depth == 0 {
-                    record(
+                    record_with_images(
                         app.clone(),
                         context.thread.clone(),
                         format!("{}:assistant", progress.run),
                         "assistant",
                         content.clone(),
+                        "message",
+                        (!turn_images.is_empty()).then(|| json!(turn_images)),
                     )
                     .await?;
                 }
@@ -2184,6 +2655,18 @@ pub(crate) async fn record_tagged(
     content: String,
     source: &'static str,
 ) -> Result<()> {
+    record_with_images(app, thread, id, role, content, source, None).await
+}
+/// Like `record_tagged`, with the pictures delivered with this answer (`[{artifactId, mimeType}]`).
+async fn record_with_images(
+    app: Arc<App>,
+    thread: String,
+    id: String,
+    role: &'static str,
+    content: String,
+    source: &'static str,
+    images: Option<Value>,
+) -> Result<()> {
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _guard = app.activity_lock.write().map_err(|_|"Actividad bloqueada")?;
         if app.db.col_get("hive_sdk_rust_message_links_v1",&id)?.is_some() { return Ok(()); }
@@ -2204,6 +2687,7 @@ pub(crate) async fn record_tagged(
             ColOp::Put { collection:"conversations".into(),id:storage_id.clone(),expected_version:Some(0),
                 doc:json!({"id":storage_id,"thread_id":thread,"channel":"webchat","role":role,"content":content,
                     "content_multimodal":null,"tool_calls_json":null,"tool_call_id":null,"reasoning_content":null,
+                    "images_json":images.map(|i| i.to_string()),
                     "source":source,"token_count":content.chars().count().div_ceil(4).max(1),"created_at":at,"updated_at":at}) },
         ])?;
         Ok(())
@@ -2224,6 +2708,6 @@ async fn send_thread_error(output: &mpsc::Sender<Value>, message: &str, thread: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 mod delegation;

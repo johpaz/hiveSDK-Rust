@@ -517,6 +517,14 @@ impl Accumulator {
                 for part in parts {
                     let (text, call) = parse_part(part, self.tools)?;
                     self.parts.push(part.clone());
+                    // A thought summary is shown as it arrives; it is never part of the answer.
+                    if part["thought"].as_bool() == Some(true)
+                        && let Some(thought) = part["text"].as_str().filter(|t| !t.is_empty())
+                    {
+                        events.push(ModelEvent::ReasoningDelta {
+                            text: thought.into(),
+                        });
+                    }
                     if let Some(text) = text {
                         events.push(ModelEvent::TextDelta { text });
                     }

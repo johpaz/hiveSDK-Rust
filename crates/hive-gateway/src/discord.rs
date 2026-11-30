@@ -170,6 +170,81 @@ async fn download_attachments(settings: &Settings, files: &[Value]) -> Vec<Value
     out
 }
 
+/// Discord's files are public and the bot may only fetch them from Discord's own hosts (or the configured API
+/// host); a document is saved in the agent's folder and the agent reads where it is.
+async fn receive_document(
+    app: &Arc<App>,
+    settings: &Settings,
+    user: &str,
+    file: &Value,
+) -> std::result::Result<String, String> {
+    let name = file["filename"].as_str().unwrap_or("documento");
+    let mime = file["content_type"]
+        .as_str()
+        .unwrap_or("application/octet-stream");
+    let folder = channels::agent_folder(app, user).await?;
+    if file["size"]
+        .as_u64()
+        .is_some_and(|size| size as usize > crate::documents::MAX_DOCUMENT_BYTES)
+    {
+        return Err(format!("«{name}» pesa más de 50 MB."));
+    }
+    let url = file["url"]
+        .as_str()
+        .and_then(|raw| {
+            channels::trusted_file_url(
+                raw,
+                &["discordapp.com", "discordapp.net", "discord.com"],
+                &settings.api_base,
+            )
+        })
+        .ok_or_else(|| format!("No pude descargar «{name}»."))?;
+    let bytes = channels::fetch_document(|c| c.get(url), crate::documents::MAX_DOCUMENT_BYTES)
+        .await
+        .map_err(|reason| format!("No pude descargar «{name}»: {reason}."))?;
+    channels::save_document(&folder, name, mime, &bytes)
+}
+
+/// Send one file to an allowed channel: `payload_json` with the caption, and the file as `files[0]`.
+pub(crate) async fn send_document(
+    raw: &str,
+    peer: &str,
+    outgoing: &crate::documents::Outgoing,
+) -> std::result::Result<(), String> {
+    let settings = parse(raw)?;
+    if !settings.allowed.contains(peer) {
+        return Err("ese canal no está en la lista de canales permitidos".into());
+    }
+    let mut payload = json!({"allowed_mentions":{"parse":[]}});
+    if let Some(caption) = outgoing.caption.as_deref() {
+        payload["content"] = json!(caption);
+    }
+    let payload = payload.to_string();
+    let (content_type, body) = channels::multipart(
+        &[("payload_json", payload.as_str())],
+        "files[0]",
+        &outgoing.filename,
+        &outgoing.bytes,
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())?;
+    let response = client
+        .post(format!("{}/channels/{peer}/messages", settings.api_base))
+        .header("Authorization", format!("Bot {}", settings.token))
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .map_err(network_error)?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Discord respondió {}", response.status().as_u16()))
+    }
+}
+
 async fn handle_message(
     app: Arc<App>,
     client: reqwest::Client,
@@ -183,11 +258,26 @@ async fn handle_message(
     let mut attachments = vec![];
     if !files.is_empty() {
         attachments = download_attachments(&settings, &files).await;
-        if attachments.is_empty() && text.is_empty() {
+        // No picture among the files: the first document is saved in the agent's folder.
+        let document = files.iter().find(|f| {
+            !channels::IMAGE_TYPES.contains(&f["content_type"].as_str().unwrap_or_default())
+        });
+        if attachments.is_empty()
+            && let Some(file) = document
+        {
+            match receive_document(&app, &settings, &user, file).await {
+                Ok(manifest) => text = channels::with_manifest(&manifest, &text),
+                Err(reason) => {
+                    let _ = send(&client, &settings, &channel, &format!("⚠️ {reason}")).await;
+                    if text.is_empty() {
+                        return;
+                    }
+                }
+            }
+        } else if attachments.is_empty() && text.is_empty() {
             let _ = send(&client, &settings, &channel, channels::NOT_AN_IMAGE_TEXT).await;
             return;
-        }
-        if text.is_empty() {
+        } else if text.is_empty() {
             text = "Mira la imagen adjunta.".into();
         }
     }

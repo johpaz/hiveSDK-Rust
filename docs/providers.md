@@ -107,7 +107,7 @@ Estado en la base real tras aplicarlo (con copia de seguridad previa): **los 94 
 - **Capacidades:** las que declare el proveedor (Anthropic, Mistral, los parámetros soportados de OpenRouter) **se suman** a las que ya había; nunca se quita una.
 - **Tipo:** en Gemini sale de los métodos de generación (`bidiGenerateContent` = tiempo real, `embedContent` = embedding, `predict` = imagen, nombre con `tts` = voz).
 - **Precio:** solo si el proveedor lo publica (OpenRouter); nunca sustituye el del propietario.
-- **Retirados:** un modelo que el proveedor ya no lista se marca `unlisted: true`; no se borra ni se apaga (puede haber agentes apuntándole) y se desmarca si vuelve. Una lista vacía, o la de un proveedor que monta modelos bajo demanda (`hiveagents`, `piper`), no marca nada.
+- **Retirados:** un modelo que el proveedor ya no lista se marca `unlisted: true`; no se borra ni se apaga (puede haber agentes apuntándole) y se desmarca si vuelve. Una lista vacía, o la de un proveedor que monta modelos bajo demanda (`hiveagents`, `kitten`), no marca nada.
 - Los modelos nuevos de una sincronización quedan como `source: "discovered"`: el Hive TypeScript no los borra al arrancar (sí borra los `catalog`).
 
 Comprobado contra los proveedores reales activos (solo listas, sin llamar a ningún modelo): en NVIDIA marcó `unlisted` exactamente los modelos retirados que ya sabíamos (`kimi-k3`, `deepseek-v4-flash-0731`, `nemotron-3-super-120b-a12b`, `glm-5.3`). **Que un proveedor liste un modelo no garantiza que funcione**: de 23 LLMs listados por NVIDIA, 11 respondieron a una llamada real y varios devolvieron 404 «Function not found for account», 500 o agotaron el tiempo.

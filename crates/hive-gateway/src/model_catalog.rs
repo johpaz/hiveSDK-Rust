@@ -351,7 +351,7 @@ fn discovered(provider: &str, value: &Value) -> Result<Vec<Value>> {
     Ok(result)
 }
 /// Providers whose list is not complete by design (models are mounted on demand): nothing is ever marked there.
-const PARTIAL_LISTING: [&str; 2] = ["hiveagents", "piper"];
+const PARTIAL_LISTING: [&str; 2] = ["hiveagents", "kitten"];
 
 /// After a sync that listed `entries`, mark the provider's other models `unlisted`: the provider no longer offers them.
 /// They are not deleted or switched off (an agent may point at one); the mark is what lets a screen warn about it.
@@ -430,8 +430,8 @@ fn context_length(show: &Value) -> Option<u64> {
 }
 
 pub(crate) fn sync(app: &App, provider: &str) -> Result<Value> {
-    if provider == "piper" {
-        return Err("Las voces locales se administran en la configuración de Piper".into());
+    if provider == "kitten" {
+        return Err("La voz local se administra en la configuración de Kitten".into());
     }
     let row = app
         .db
@@ -565,8 +565,13 @@ mod tests {
         );
         assert_eq!(window("nvidia/nemotron-3-ultra-550b-a55b"), Some(1_000_000));
         assert_eq!(window("meta/muse-glimmer-30b"), Some(131_072));
-        // Only models that were seen calling tools stay in the NVIDIA list.
-        for model in nvidia["models"].as_array().unwrap() {
+        // Only chat models that were seen calling tools stay in the NVIDIA chat list (image generators are not chat).
+        for model in nvidia["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["model_type"] != "image")
+        {
             assert!(
                 model["capabilities"]
                     .as_array()

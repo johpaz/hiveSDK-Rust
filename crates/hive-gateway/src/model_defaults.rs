@@ -17,10 +17,15 @@ pub(crate) fn get(app: &App) -> Result<Value> {
         .unwrap_or_else(|| json!({})))
 }
 pub(crate) fn set(app: &App, id: &str, purpose: &str) -> Result<()> {
+    // The image generator is one system setting (shared with the TypeScript gateway), not a channel's.
+    if purpose == "image" {
+        return crate::images::set_model(app, id);
+    }
     let row = app.db.col_get("models", id)?.ok_or("Modelo desconocido")?;
     if !model_catalog::supports(&row.doc, purpose) {
         return Err(
-            "El modelo no admite este uso (visión, transcripción o síntesis de voz)".into(),
+            "El modelo no admite este uso (visión, imágenes, transcripción o síntesis de voz)"
+                .into(),
         );
     }
     if row.doc["enabled"] != true {
@@ -84,9 +89,15 @@ pub(crate) fn annotate(app: &App, models: &mut [Value]) -> Result<()> {
     let defaults = get(app)?;
     for model in models {
         model["default_for"] = json!(
-            ["vision", "stt", "tts"]
+            ["vision", "stt", "tts", "image"]
                 .into_iter()
-                .filter(|p| defaults[format!("{p}_model_id")] == model["id"])
+                .filter(|p| {
+                    if *p == "image" {
+                        crate::images::model_id(app).is_some_and(|id| model["id"] == id)
+                    } else {
+                        defaults[format!("{p}_model_id")] == model["id"]
+                    }
+                })
                 .collect::<Vec<_>>()
         );
     }

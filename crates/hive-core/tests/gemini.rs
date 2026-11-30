@@ -165,6 +165,20 @@ fn sse_waits_for_clean_eof_and_merges_usage_snapshots_without_duplicate_consumpt
 }
 
 #[test]
+fn a_thought_summary_is_streamed_for_display_but_never_becomes_the_answer() {
+    let mut acc = Accumulator::default();
+    let events = acc
+        .push(json!({"candidates":[{"content":{"parts":[{"thought":true,"text":"Reviso la hoja"}]}}]}))
+        .unwrap();
+    assert!(matches!(
+        events.as_slice(),
+        [ModelEvent::ReasoningDelta { text }] if text == "Reviso la hoja"
+    ));
+    acc.push(json!({"candidates":[{"content":{"parts":[{"text":"Listo"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}})).unwrap();
+    assert_eq!(acc.finish().unwrap().content.as_deref(), Some("Listo"));
+}
+
+#[test]
 fn terminal_errors_preserve_the_reason_and_token_counts_without_response_content() {
     for (field, reason) in [
         ("finishReason", "MAX_TOKENS"),

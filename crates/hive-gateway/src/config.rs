@@ -18,7 +18,7 @@ use std::{
 use subtle::ConstantTimeEq;
 
 pub struct App {
-    pub piper: crate::piper::Runtime,
+    pub kitten: crate::kitten::Runtime,
     pub live_sessions: Mutex<HashMap<String, CancellationToken>>,
     pub dashboard: crate::dashboard::Runtime,
     pub office_events: tokio::sync::broadcast::Sender<Value>,
@@ -160,7 +160,7 @@ impl App {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let store = SessionStore::from_db(db.clone(), string(user, "id")?.to_owned())?;
         Ok(Self {
-            piper: crate::piper::Runtime::default(),
+            kitten: crate::kitten::Runtime::default(),
             live_sessions: Mutex::new(HashMap::new()),
             dashboard: crate::dashboard::Runtime::default(),
             office_events: tokio::sync::broadcast::channel(256).0,
@@ -193,6 +193,9 @@ impl App {
 
     pub fn has_credentials(&self) -> Result<bool> {
         Ok(docs(&self.db, "users")?.iter().any(|u| {
+            // Only a password turns on sign-in. Linking Google does not: the
+            // desktop app talks to its own gateway on loopback and must keep
+            // opening without a login for people who never set a password.
             u["email"].as_str().is_some_and(|s| !s.is_empty())
                 && u["password_hash"].as_str().is_some_and(|s| !s.is_empty())
         }))
@@ -699,6 +702,50 @@ impl App {
                 system.push_str(&offer.guidance);
                 tools.push(offer.tool);
             }
+            // Creating images, while a model for it is chosen and ready.
+            if self
+                .db
+                .col_get("tools", crate::images::TOOL)?
+                .is_none_or(|row| row.doc["enabled"] != false && row.doc["active"] != false)
+                && let Some(offer) = crate::images::offer(self)
+            {
+                system.push_str(&offer.guidance);
+                tools.push(offer.tool);
+            }
+            // The video studio, while there is a Gemini key.
+            if self
+                .db
+                .col_get("tools", crate::video::tool::TOOL)?
+                .is_none_or(|row| row.doc["enabled"] != false && row.doc["active"] != false)
+                && let Some(offer) = crate::video::tool::offer(self)
+            {
+                system.push_str(&offer.guidance);
+                tools.push(offer.tool);
+            }
+            // Gmail, Calendar and Drive, for the services the person has connected.
+            let google_tools =
+                crate::google::specs(&crate::google::connected_services(self, &user));
+            let google_tools: Vec<Value> = google_tools
+                .into_iter()
+                .filter(|tool| {
+                    tool["name"].as_str().is_some_and(|name| {
+                        self.db
+                            .col_get("tools", name)
+                            .ok()
+                            .flatten()
+                            .is_none_or(|row| row.doc["enabled"] != false)
+                    })
+                })
+                .collect();
+            if !google_tools.is_empty() {
+                system.push_str("\nPuedes usar la cuenta de Google que la persona conectó (Gmail, Calendar y Drive) con las herramientas gmail_*, gcal_* y gdrive_*. Enviar, responder, reenviar, borrar o invitar a otras personas actúa en su cuenta real: la primera llamada devuelve una vista previa (needs_confirmation); muéstrasela, y solo con su aprobación repite la llamada con confirmed=true. Cita ids y remitentes reales; no inventes correos ni eventos.");
+                tools.extend(google_tools);
+            }
+            // Word, Excel, PowerPoint and PDF in the agent's own folder, if the user set one.
+            if let Some(offer) = crate::documents::offer(&agent) {
+                system.push_str(&offer.guidance);
+                tools.extend(offer.tools);
+            }
             if let Some(offer) = crate::computer::offer(self, model)? {
                 system.push_str(&offer.guidance);
                 tools.extend(offer.tools);
@@ -819,7 +866,7 @@ impl App {
             history
                 .iter()
                 .filter_map(|row| Some(
-                    json!({"role":row["role"],"content":row["content"].as_str()?})
+                    json!({"role":row["role"],"content":crate::conversations::llm_content(row)?})
                 ))
                 .collect::<Vec<_>>()
         );

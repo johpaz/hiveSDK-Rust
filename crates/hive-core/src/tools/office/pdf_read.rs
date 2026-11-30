@@ -1447,11 +1447,16 @@ fn read_content(page: &mut Page, content: &[u8], deadline: &Deadline) -> Result<
     Ok(())
 }
 
+/// Characters of page text returned per call unless the caller asks for another budget. A whole book in one
+/// reply would fill the model's context; `next_page` says where to continue.
+pub(super) const DEFAULT_MAX_CHARS: usize = 40_000;
+
 pub(super) fn read(
     bytes: &[u8],
     start: Option<u64>,
     end: Option<u64>,
     password: Option<&str>,
+    max_chars: usize,
     deadline: &Deadline,
 ) -> Result<Value> {
     let document = Document::load(bytes, password, deadline)?;
@@ -1545,6 +1550,35 @@ pub(super) fn read(
             "no extractable text on pages {empty:?}; they may be scanned images"
         ));
     }
+    // Stop at the character budget (always keeping the first page, cut if it alone is too long) and say where
+    // to continue.
+    let mut used = 0usize;
+    let mut next_page = None;
+    let mut kept = 0usize;
+    for (index, page) in pages.iter_mut().enumerate() {
+        let length = page["text"].as_str().map_or(0, |text| text.chars().count());
+        if kept > 0 && used + length > max_chars {
+            next_page = Some(first + index);
+            break;
+        }
+        if length > max_chars {
+            let cut: String = page["text"].as_str().unwrap_or_default().chars().take(max_chars).collect();
+            page["text"] = json!(cut);
+            next_page = (first + index < last).then_some(first + index + 1);
+            warnings.push(format!(
+                "page {} was cut at {max_chars} characters",
+                first + index
+            ));
+            kept += 1;
+            break;
+        }
+        used += length;
+        kept += 1;
+    }
+    pages.truncate(kept.max(1));
+    if next_page.is_none() && last < total {
+        next_page = Some(last + 1);
+    }
     warnings.dedup();
     let joined: Vec<String> = pages
         .iter()
@@ -1562,6 +1596,7 @@ pub(super) fn read(
     .collect();
     Ok(
         json!({"total_pages":total,"pages":pages,"text":joined.join("\n\n"),"metadata":metadata,"warnings":warnings,
+            "truncated":next_page.is_some_and(|next| next <= last),"next_page":next_page,
             "encryption":document.crypt.as_ref().map(|crypt| crypt.description)}),
     )
 }

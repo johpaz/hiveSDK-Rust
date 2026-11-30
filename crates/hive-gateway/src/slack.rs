@@ -321,6 +321,124 @@ async fn download_images(ctx: &Ctx, files: &[Value]) -> Vec<Value> {
     out
 }
 
+/// A document among a message's files, saved in the agent's folder. The bot's token goes only to Slack's own
+/// hosts (or the configured API host).
+async fn receive_document(ctx: &Ctx, file: &Value) -> std::result::Result<String, String> {
+    let name = file["name"].as_str().unwrap_or("documento");
+    let mime = file["mimetype"]
+        .as_str()
+        .unwrap_or("application/octet-stream");
+    let folder = channels::agent_folder(&ctx.app, &ctx.user).await?;
+    if file["size"]
+        .as_u64()
+        .is_some_and(|size| size as usize > crate::documents::MAX_DOCUMENT_BYTES)
+    {
+        return Err(format!("«{name}» pesa más de 50 MB."));
+    }
+    let url = file["url_private"]
+        .as_str()
+        .and_then(|raw| file_url_ok(&ctx.settings, raw))
+        .ok_or_else(|| format!("No pude descargar «{name}»."))?;
+    let token = ctx.settings.bot_token.clone();
+    let bytes = channels::fetch_document(
+        |c| c.get(url).bearer_auth(token),
+        crate::documents::MAX_DOCUMENT_BYTES,
+    )
+    .await
+    .map_err(|reason| format!("No pude descargar «{name}»: {reason}."))?;
+    channels::save_document(&folder, name, mime, &bytes)
+}
+
+fn form_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// Send one file to an allowed channel with Slack's external upload: ask for an upload URL, post the bytes to it,
+/// then complete the upload into the channel (with the caption as the comment).
+pub(crate) async fn send_document(
+    raw: &str,
+    peer: &str,
+    outgoing: &crate::documents::Outgoing,
+) -> std::result::Result<(), String> {
+    let settings = parse(raw)?;
+    if !settings.allowed.contains(peer) {
+        return Err("ese canal no está en la lista de canales permitidos".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())?;
+    let form = format!(
+        "filename={}&length={}",
+        form_encode(&outgoing.filename),
+        outgoing.bytes.len()
+    );
+    let response = client
+        .post(format!("{}/files.getUploadURLExternal", settings.api_base))
+        .bearer_auth(&settings.bot_token)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form)
+        .send()
+        .await
+        .map_err(network_error)?;
+    let reply: Value = response
+        .json()
+        .await
+        .map_err(|_| "respuesta de Slack ilegible".to_owned())?;
+    if reply["ok"] != true {
+        return Err(reply["error"]
+            .as_str()
+            .unwrap_or("error desconocido")
+            .chars()
+            .take(80)
+            .collect());
+    }
+    let (upload_url, file_id) = (
+        reply["upload_url"]
+            .as_str()
+            .ok_or("Slack no devolvió dónde subir el archivo")?,
+        reply["file_id"]
+            .as_str()
+            .ok_or("Slack no devolvió el id del archivo")?,
+    );
+    // The upload URL comes from Slack's answer: it is only used if it points at Slack (or the configured host).
+    let upload = channels::trusted_file_url(upload_url, &["slack.com"], &settings.api_base)
+        .ok_or("Slack devolvió una dirección de subida no confiable")?;
+    let posted = client
+        .post(upload)
+        .header("Content-Type", "application/octet-stream")
+        .body(outgoing.bytes.clone())
+        .send()
+        .await
+        .map_err(network_error)?;
+    if !posted.status().is_success() {
+        return Err(format!(
+            "Slack rechazó la subida ({})",
+            posted.status().as_u16()
+        ));
+    }
+    let mut body = json!({"files":[{"id":file_id,"title":outgoing.filename}],"channel_id":peer});
+    if let Some(caption) = outgoing.caption.as_deref() {
+        body["initial_comment"] = json!(defuse(caption));
+    }
+    api(
+        &client,
+        &settings,
+        &settings.bot_token,
+        "files.completeUploadExternal",
+        body,
+    )
+    .await?;
+    Ok(())
+}
+
 /// One message (or slash command) of an allowed channel, answered in `thread` when it came from one.
 /// `command` is the `response_url` of a slash command, which gets the answer instead of a message.
 /// `files` are what the message carried: pictures go to the model, which sees them if it can.
@@ -342,7 +460,30 @@ async fn handle_message(
     let mut attachments = vec![];
     if !files.is_empty() {
         attachments = download_images(&ctx, &files).await;
-        if attachments.is_empty() && text.is_empty() {
+        // No picture among the files: the first document is saved in the agent's folder.
+        let document = files
+            .iter()
+            .find(|f| !channels::IMAGE_TYPES.contains(&f["mimetype"].as_str().unwrap_or_default()));
+        if attachments.is_empty()
+            && let Some(file) = document
+        {
+            match receive_document(&ctx, file).await {
+                Ok(manifest) => text = channels::with_manifest(&manifest, &text),
+                Err(reason) => {
+                    let _ = send_in(
+                        &client,
+                        &settings,
+                        &channel,
+                        thread.as_deref(),
+                        &format!("⚠️ {reason}"),
+                    )
+                    .await;
+                    if text.is_empty() {
+                        return;
+                    }
+                }
+            }
+        } else if attachments.is_empty() && text.is_empty() {
             let _ = send_in(
                 &client,
                 &settings,
@@ -352,8 +493,7 @@ async fn handle_message(
             )
             .await;
             return;
-        }
-        if text.is_empty() {
+        } else if text.is_empty() {
             text = "Mira la imagen adjunta.".into();
         }
     }

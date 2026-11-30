@@ -248,6 +248,31 @@ async fn an_ndjson_stream_gives_text_deltas_whole_tool_calls_usage_and_one_reply
 }
 
 #[tokio::test]
+async fn thinking_is_streamed_for_display_and_is_not_part_of_the_answer() {
+    let lines = [
+        json!({"message":{"role":"assistant","content":"","thinking":"Veo "},"done":false}),
+        json!({"message":{"role":"assistant","content":"","thinking":"la tabla"},"done":false}),
+        json!({"message":{"role":"assistant","content":"Listo"},"done":false}),
+        json!({"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":7,"eval_count":3}),
+    ];
+    let body = lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
+    let (port, task) = serve("200 OK", "application/x-ndjson", body).await;
+    let events = collect(&provider(port, json!({})), request(json!({})), true)
+        .await
+        .unwrap();
+    let thoughts: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            ModelEvent::ReasoningDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thoughts, ["Veo ", "la tabla"]);
+    assert_eq!(reply(&events).content.as_deref(), Some("Listo"));
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_server_that_misbehaves_is_an_error_never_a_partial_answer() {
     let cases: Vec<(&str, &str, String, &str)> = vec![
         ("500 Internal Server Error", "application/json", json!({"error":"secreto de la ruta /home/x"}).to_string(), "HTTP 500"),

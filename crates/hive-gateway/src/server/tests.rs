@@ -4,7 +4,7 @@ use hivedb_core::HiveDB;
 use std::{path::Path, sync::Mutex};
 use tokio::net::{TcpListener, TcpStream};
 
-fn seed(home: &Path, base: &str) {
+pub(crate) fn seed(home: &Path, base: &str) {
     std::fs::create_dir_all(home.join("data")).unwrap();
     std::fs::write(home.join(".master.key"), hex::encode([7u8; 32])).unwrap();
     let db = HiveDB::open(home.join("data/hivedb")).unwrap();
@@ -81,6 +81,89 @@ impl TurnStream for FixtureStream {
         Ok(self.events.lock().unwrap().pop_front())
     }
     fn cancel(&self) {}
+}
+
+/// A model that thinks before it answers.
+struct ThinkingProvider;
+impl TurnProvider for ThinkingProvider {
+    type Stream = FixtureStream;
+    type Child = ThinkingProvider;
+    fn child(&self, _: NativeProvider) -> Self::Child {
+        ThinkingProvider
+    }
+    fn start(&self, _: ModelRequest) -> Self::Stream {
+        FixtureStream { stall:false, events: Mutex::new([
+            ModelEvent::ReasoningDelta { text:"Pienso ".into() },
+            ModelEvent::ReasoningDelta { text:"en voz alta".into() },
+            ModelEvent::TextDelta { text:"Listo".into() },
+            ModelEvent::Reply { reply:serde_json::from_value(json!({"content":"Listo","tool_calls":[],"usage":{"input_tokens":10,"output_tokens":2}})).unwrap() },
+        ].into()) }
+    }
+}
+
+#[tokio::test]
+async fn the_models_reasoning_streams_live_as_its_own_frames_before_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let (_, created) = route(
+        &app,
+        Request::post("/api/conversations")
+            .body(b"{}".to_vec())
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let selected = app.selection().unwrap();
+    let handle = app.session(&thread, &selected).unwrap();
+    let (output, mut rx) = mpsc::channel(32);
+    drive_turn(
+        app.clone(),
+        handle,
+        ThinkingProvider,
+        &thread,
+        "piensa".into(),
+        output,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+    let reasoning: Vec<&Value> = events.iter().filter(|v| v["type"] == "reasoning").collect();
+    assert_eq!(
+        reasoning
+            .iter()
+            .map(|v| v["content"].as_str().unwrap())
+            .collect::<String>(),
+        "Pienso en voz alta"
+    );
+    // Same shape the web chat consumes: a chunk tied to the turn's message id and thread.
+    let answer = events
+        .iter()
+        .find(|v| v["type"] == "message" && v["isChunk"] == true)
+        .unwrap();
+    assert_eq!(reasoning[0]["id"], answer["id"]);
+    assert_eq!(reasoning[0]["threadId"], answer["threadId"]);
+    assert_eq!(reasoning[0]["isChunk"], true);
+    let first_reasoning = events
+        .iter()
+        .position(|v| v["type"] == "reasoning")
+        .unwrap();
+    let first_answer = events.iter().position(|v| v["type"] == "message").unwrap();
+    assert!(
+        first_reasoning < first_answer,
+        "the thinking arrives before the answer"
+    );
+    // The answer itself never carries the reasoning.
+    let said: String = events
+        .iter()
+        .filter(|v| v["type"] == "message" && v["isChunk"] == true)
+        .map(|v| v["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, "Listo");
 }
 
 #[tokio::test]
@@ -2715,6 +2798,100 @@ async fn slack_pictures_reach_a_model_that_can_see_and_only_real_pictures_from_s
     app.shutdown.cancel();
     let _ = supervisor.await;
     llm.abort();
+}
+
+#[tokio::test]
+async fn the_chosen_analyzer_describes_pictures_for_a_chat_model_that_cannot_see() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    make_vision(&app, false);
+    app.db
+        .col_put(
+            "models",
+            "openrouter/vendor/eye",
+            &json!({"id":"openrouter/vendor/eye","provider_id":"openrouter","active":true,"enabled":true,"model_type":"llm","capabilities":["vision"]}),
+            PutOptions::default(),
+        )
+        .unwrap();
+    let put = |body: Value| {
+        crate::analyzer::route(
+            &app,
+            "PUT",
+            "/api/multimodal/analyzer",
+            body.to_string().as_bytes(),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    // Only a model that can see is accepted, and half an answer is refused.
+    assert_eq!(
+        put(json!({"provider_id":"openrouter","model_id":"openrouter/vendor/model"})).0,
+        400
+    );
+    assert_eq!(put(json!({"provider_id":"openrouter"})).0, 400);
+    let (status, body) =
+        put(json!({"provider_id":"openrouter","model_id":"openrouter/vendor/eye"}));
+    assert_eq!(
+        (status, body["ready"].clone()),
+        (200, json!(true)),
+        "{body}"
+    );
+    assert_eq!(body["candidates"].as_array().unwrap().len(), 1);
+
+    let telegram = fake_telegram().await;
+    telegram.file("big", "photos/b.png", "image/png", tiny_png());
+    add_telegram(
+        &app,
+        "tg1",
+        "u1",
+        json!({"bot_token":"123:SECRET","allowed_chat_ids":[42],"api_base":telegram.base,"poll_timeout_s":1}),
+    );
+    let supervisor = tokio::spawn(crate::telegram::run(app.clone()));
+    telegram.push_media(
+        10,
+        42,
+        json!({"caption":"¿qué ves?","photo":[{"file_id":"big","file_size":4000,"width":800,"height":800}]}),
+    );
+    eventually("answered", || telegram.sent().len() == 1).await;
+    let seen = llm_seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "the analyzer, then the chat model");
+    // The analyzer was sent the picture and the instruction; the chat model got only text.
+    assert_eq!(seen[0]["model"], "vendor/eye");
+    let (_, pictures) = last_user_parts(&seen[0]);
+    assert_eq!(pictures, [format!("data:image/png;base64,{TINY_PNG}")]);
+    let (texts, images) = last_user_parts(&seen[1]);
+    assert!(images.is_empty());
+    let text = texts.join(" ");
+    assert!(
+        text.starts_with("¿qué ves?")
+            && text.contains("[Descripción de la imagen")
+            && text.contains("Hola Rust"),
+        "{text}"
+    );
+    assert!(!text.contains("no puede verlas"), "{text}");
+
+    // Turned off, the old notice returns and no picture is described.
+    put(json!({"provider_id":"","model_id":""}));
+    telegram.push_media(
+        11,
+        42,
+        json!({"caption":"otra","photo":[{"file_id":"big","file_size":4000,"width":800,"height":800}]}),
+    );
+    eventually("answered again", || telegram.sent().len() == 2).await;
+    let seen = llm_seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "no analyzer call");
+    assert!(
+        last_user_parts(&seen[2])
+            .0
+            .join(" ")
+            .contains("no puede verlas")
+    );
+    app.shutdown.cancel();
+    let _ = supervisor.await;
+    llm.abort();
+    telegram.task.abort();
 }
 
 fn slack_signature(secret: &str, timestamp: i64, body: &[u8]) -> String {
@@ -6657,43 +6834,6 @@ fn multimodal_defaults_are_independent_and_persist_in_canonical_channel_configur
     );
 }
 
-#[test]
-fn piper_status_and_settings_use_authenticated_native_routes() {
-    let home = tempfile::tempdir().unwrap();
-    seed(home.path(), "http://127.0.0.1:9/v1");
-    let app = App::open(home.path().to_owned()).unwrap();
-    let (code, status) = route(
-        &app,
-        Request::get("/api/tts-local/status").body(vec![]).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(code, 200);
-    assert_eq!(status["installed"], false);
-    assert_eq!(status["running"], false);
-    assert_eq!(status["models"].as_array().unwrap().len(), 3);
-    let post = |op: &str, body: Value| {
-        route(
-            &app,
-            Request::post(format!("/api/tts-local/{op}"))
-                .body(body.to_string().into_bytes())
-                .unwrap(),
-        )
-        .unwrap()
-    };
-    assert_eq!(post("start", json!({})).0, 400);
-    assert_eq!(post("speak", json!({"text":"Hola"})).0, 400);
-    assert_eq!(post("config", json!({"length_scale":0.8})).0, 200);
-    assert_eq!(post("config", json!({"noise_w":-1})).0, 400);
-    assert_eq!(
-        app.db
-            .col_get("config", "piper_local")
-            .unwrap()
-            .unwrap()
-            .doc["length_scale"],
-        0.8
-    );
-}
-
 #[derive(Clone)]
 struct GroupProvider {
     requests: Arc<Mutex<Vec<ModelRequest>>>,
@@ -8423,6 +8563,9 @@ impl FileStore {
     }
 }
 
+/// `(path, raw body)` of every `sendDocument` a fake Telegram received.
+type SentDocuments = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
 struct FakeTelegram {
     base: String,
     updates: Arc<Mutex<Vec<Value>>>,
@@ -8430,6 +8573,8 @@ struct FakeTelegram {
     /// `file_id → file_path` for `getFile`, and the files themselves under `/file/bot<token>/`.
     file_ids: Arc<Mutex<std::collections::HashMap<String, String>>>,
     store: FileStore,
+    /// `(path, raw body)` of every `sendDocument` (multipart, so not JSON).
+    documents: SentDocuments,
     task: tokio::task::JoinHandle<()>,
 }
 async fn fake_telegram() -> FakeTelegram {
@@ -8439,6 +8584,8 @@ async fn fake_telegram() -> FakeTelegram {
     let requests: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
     let file_ids: Arc<Mutex<std::collections::HashMap<String, String>>> = Arc::default();
     let store = FileStore::default();
+    let documents = SentDocuments::default();
+    let sent_documents = documents.clone();
     let (served, seen, ids, files) = (
         updates.clone(),
         requests.clone(),
@@ -8450,13 +8597,23 @@ async fn fake_telegram() -> FakeTelegram {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
-            let (served, seen, ids, files) =
-                (served.clone(), seen.clone(), ids.clone(), files.clone());
+            let (served, seen, ids, files, docs) = (
+                served.clone(),
+                seen.clone(),
+                ids.clone(),
+                files.clone(),
+                sent_documents.clone(),
+            );
             tokio::spawn(async move {
                 let Ok(request) = read_request(&mut socket).await else {
                     return;
                 };
                 let path = request.uri().path().to_owned();
+                if path.ends_with("/sendDocument") {
+                    docs.lock()
+                        .unwrap()
+                        .push((path.clone(), request.body().to_vec()));
+                }
                 if let Some(rest) = path.strip_prefix("/file/bot") {
                     // `/file/bot<token>/<file_path>`: the token is the first segment.
                     let name = rest.split_once('/').map_or("", |(_, name)| name);
@@ -8509,6 +8666,7 @@ async fn fake_telegram() -> FakeTelegram {
         requests,
         file_ids,
         store,
+        documents,
         task,
     }
 }
@@ -12028,5 +12186,1125 @@ fn the_cheap_setup_check_gives_the_same_verdict_and_reason_as_the_full_selection
     assert!(
         body["error"].as_str().is_some_and(|e| !e.is_empty()),
         "{body}"
+    );
+}
+
+/// Give the coordinator agent a folder of its own (the `workspace` the user sets for it).
+fn set_workspace(app: &App, folder: &Path) {
+    let row = app.db.col_get("agents", "a1").unwrap().unwrap();
+    let mut doc = row.doc.clone();
+    doc["workspace"] = json!(folder);
+    app.db
+        .col_put(
+            "agents",
+            "a1",
+            &doc,
+            PutOptions {
+                expected_version: Some(row.version),
+            },
+        )
+        .unwrap();
+}
+
+fn tool_names(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_telegram_document_is_saved_in_the_agents_folder_and_the_agent_is_told_where() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    set_workspace(&app, folder.path());
+    let telegram = fake_telegram().await;
+    telegram.file(
+        "d1",
+        "documents/file_1.docx",
+        "application/octet-stream",
+        b"PK-contenido-del-word".to_vec(),
+    );
+    add_telegram(
+        &app,
+        "tg1",
+        "u1",
+        json!({"bot_token":"123:SECRET","allowed_chat_ids":[42],"api_base":telegram.base,"poll_timeout_s":1}),
+    );
+    let supervisor = tokio::spawn(crate::telegram::run(app.clone()));
+    telegram.push_media(
+        10,
+        42,
+        json!({"caption":"Mejóralo, por favor","document":{"file_id":"d1","file_name":"Informe Q3.docx",
+            "mime_type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","file_size":22}}),
+    );
+    eventually("answered", || telegram.sent().len() == 1).await;
+    let last = llm_seen.lock().unwrap().last().unwrap().clone();
+    let (texts, images) = last_user_parts(&last);
+    assert!(images.is_empty());
+    let text = &texts[0];
+    assert!(text.contains("[Archivo adjunto: Informe Q3.docx"), "{text}");
+    assert!(text.contains("Ruta: adjuntos/"), "{text}");
+    assert!(text.contains("office_read_docx"), "{text}");
+    assert!(
+        text.ends_with("Mejóralo, por favor"),
+        "the person's own words come last: {text}"
+    );
+    // The file is in the agent's folder, under its safe name, with the bytes Telegram served.
+    let saved: Vec<_> = std::fs::read_dir(folder.path().join("adjuntos"))
+        .unwrap()
+        .flat_map(|day| std::fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].ends_with("Informe_Q3.docx"), "{saved:?}");
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), b"PK-contenido-del-word");
+    // The coordinator is offered the readers, the editors and send_file, rooted at that folder.
+    let names = tool_names(&last);
+    for expected in [
+        "office_read_docx",
+        "office_read_pdf",
+        "office_edit_xlsx",
+        "office_edit_pptx",
+        "send_file",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "falta {expected} en {names:?}"
+        );
+    }
+    assert!(!names.iter().any(|n| n == "office_write_docx"));
+
+    // Telegram does not let a bot download more than 20 MB: said so, and the model is not asked.
+    let asked = llm_seen.lock().unwrap().len();
+    telegram.push_media(11, 42, json!({"document":{"file_id":"d1","file_name":"enorme.xlsx","mime_type":"application/octet-stream","file_size":30_000_000}}));
+    eventually("told it is too big", || {
+        telegram
+            .sent()
+            .iter()
+            .any(|(_, t)| t.contains("más de 20 MB"))
+    })
+    .await;
+    assert_eq!(llm_seen.lock().unwrap().len(), asked, "no model call");
+    supervisor.abort();
+    llm.abort();
+    telegram.task.abort();
+}
+
+#[tokio::test]
+async fn an_agent_without_a_folder_is_not_offered_the_document_tools() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let telegram = fake_telegram().await;
+    add_telegram(
+        &app,
+        "tg1",
+        "u1",
+        json!({"bot_token":"123:SECRET","allowed_chat_ids":[42],"api_base":telegram.base,"poll_timeout_s":1}),
+    );
+    let supervisor = tokio::spawn(crate::telegram::run(app.clone()));
+    telegram.push(10, 42, "hola", false);
+    eventually("answered", || telegram.sent().len() == 1).await;
+    let names = tool_names(llm_seen.lock().unwrap().last().unwrap());
+    assert!(
+        !names
+            .iter()
+            .any(|n| n == "send_file" || n.starts_with("office_")),
+        "{names:?}"
+    );
+    supervisor.abort();
+    llm.abort();
+    telegram.task.abort();
+}
+
+#[tokio::test]
+async fn send_file_delivers_to_the_telegram_chat_of_the_turn_and_only_to_allowed_chats() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let telegram = fake_telegram().await;
+    add_telegram(
+        &app,
+        "tg1",
+        "u1",
+        json!({"bot_token":"123:SECRET","allowed_chat_ids":[42],"api_base":telegram.base,"poll_timeout_s":1}),
+    );
+    let outgoing = corrected_document;
+    let sent = crate::channels::send_document(&app, "u1", "u1/telegram/42", outgoing()).await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    let documents = telegram.documents.lock().unwrap().clone();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].0, "/bot123:SECRET/sendDocument");
+    let body = String::from_utf8_lossy(&documents[0].1).into_owned();
+    assert!(body.contains("name=\"chat_id\"\r\n\r\n42"), "{body}");
+    assert!(body.contains("name=\"caption\"\r\n\r\nAquí está"), "{body}");
+    assert!(
+        body.contains("name=\"document\"; filename=\"informe_corregido.docx\""),
+        "{body}"
+    );
+    assert!(body.contains("contenido-corregido"), "{body}");
+
+    // A chat that is not on the allowed list never receives a file, even if a thread names it.
+    let other = crate::channels::send_document(&app, "u1", "u1/telegram/99", outgoing()).await;
+    assert_eq!(other["ok"], false);
+    assert!(
+        other["error"].as_str().unwrap().contains("permitidos"),
+        "{other}"
+    );
+    assert_eq!(telegram.documents.lock().unwrap().len(), 1);
+    // Channels that cannot deliver files yet say so instead of pretending.
+    let whatsapp =
+        crate::channels::send_document(&app, "u1", "u1/whatsapp_qr/573000", outgoing()).await;
+    assert_eq!(whatsapp["ok"], false);
+    assert!(
+        whatsapp["error"]
+            .as_str()
+            .unwrap()
+            .contains("todavía no está disponible"),
+        "{whatsapp}"
+    );
+    let none = crate::channels::send_document(&app, "u1", "u1", outgoing()).await;
+    assert_eq!(none["ok"], false);
+    telegram.task.abort();
+}
+
+#[tokio::test]
+async fn a_whatsapp_document_is_saved_in_the_agents_folder_with_the_access_token_only_sent_to_meta()
+{
+    let (llm_url, llm_seen, llm) = provider().await;
+    let (graph, sent, graph_task, media) = fake_graph_with_media().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    set_workspace(&app, folder.path());
+    app.db.col_put("users", "u1", &json!({"id":"u1","name":"Uno","email":"uno@example.com","password_hash":"$2b$04$abcdefghijklmnopqrstuuxDugxrpcpW3csMl3JkYMLtX7yxJF.2."}), PutOptions::default()).unwrap();
+    add_channel(
+        &app,
+        "whatsapp",
+        "wa1",
+        json!({"access_token":"EAABSECRET","phone_number_id":"1055","app_secret":"shh","verify_token":"vt","allowed_numbers":["+57 300 111 2222"],"api_base":graph}),
+    );
+    let word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    media.put("info-88", word, b"PK-word-por-whatsapp".to_vec());
+    media.put("88", word, b"PK-word-por-whatsapp".to_vec());
+    let (base, server) = serve(app.clone()).await;
+    let document = |mid: &str, id: &str, caption: Option<&str>| {
+        let mut message = json!({"id":mid,"from":"573001112222","timestamp":"1","type":"document","document":{"id":id,"filename":"Informe Q3.docx","mime_type":word}});
+        if let Some(caption) = caption {
+            message["document"]["caption"] = json!(caption);
+        }
+        let body = webhook_body("1055", json!([message]));
+        let signature = sign("shh", &body);
+        (body, signature)
+    };
+    let (body, signature) = document("wamid.d1", "88", Some("Mejóralo"));
+    assert_eq!(
+        post_webhook(&base, "wa1", body, Some(signature))
+            .await
+            .status(),
+        200
+    );
+    eventually("answered", || {
+        sent.lock().unwrap().iter().any(|(path, body, _)| {
+            path.ends_with("/messages") && body["text"]["body"] == "Hola Rust"
+        })
+    })
+    .await;
+    let last = llm_seen.lock().unwrap().last().unwrap().clone();
+    let (texts, images) = last_user_parts(&last);
+    assert!(images.is_empty());
+    assert!(
+        texts[0].contains("[Archivo adjunto: Informe Q3.docx") && texts[0].ends_with("Mejóralo"),
+        "{}",
+        texts[0]
+    );
+    let saved: Vec<_> = std::fs::read_dir(folder.path().join("adjuntos"))
+        .unwrap()
+        .flat_map(|day| std::fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), b"PK-word-por-whatsapp");
+    assert_eq!(media.requests(), ["88:Bearer EAABSECRET"]);
+
+    // An unsafe media id is refused and the person is told; the model is not asked.
+    let asked = llm_seen.lock().unwrap().len();
+    let (body, signature) = document("wamid.d2", "../../x", None);
+    assert_eq!(
+        post_webhook(&base, "wa1", body, Some(signature))
+            .await
+            .status(),
+        200
+    );
+    eventually("told it failed", || {
+        sent.lock().unwrap().iter().any(|(_, body, _)| {
+            body["text"]["body"]
+                .as_str()
+                .is_some_and(|t| t.contains("No pude descargar"))
+        })
+    })
+    .await;
+    assert_eq!(llm_seen.lock().unwrap().len(), asked, "no model call");
+    server.abort();
+    graph_task.abort();
+    llm.abort();
+}
+
+#[tokio::test]
+async fn send_file_delivers_to_the_whatsapp_number_of_the_turn_and_only_to_allowed_numbers() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let (graph, seen, task) = recording_api(|path, _| {
+        if path.ends_with("/media") {
+            json!({"id":"MEDIA9"})
+        } else {
+            json!({"messages":[{"id":"wamid.out"}]})
+        }
+    })
+    .await;
+    add_channel(
+        &app,
+        "whatsapp",
+        "wa1",
+        json!({"access_token":"EAABSECRET","phone_number_id":"1055","app_secret":"shh","verify_token":"vt","allowed_numbers":["+57 300 111 2222"],"api_base":graph}),
+    );
+    let sent = crate::channels::send_document(
+        &app,
+        "u1",
+        "u1/whatsapp/573001112222",
+        corrected_document(),
+    )
+    .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2, "upload, then the message");
+    let (_, path, auth, body) = &calls[0];
+    assert_eq!(
+        (path.as_str(), auth.as_str()),
+        ("/1055/media", "Bearer EAABSECRET")
+    );
+    let upload = String::from_utf8_lossy(body).into_owned();
+    assert!(
+        upload.contains("name=\"messaging_product\"\r\n\r\nwhatsapp"),
+        "{upload}"
+    );
+    assert!(
+        upload.contains("name=\"file\"; filename=\"informe_corregido.docx\"\r\nContent-Type: application/vnd.openxmlformats"),
+        "{upload}"
+    );
+    assert!(upload.contains("contenido-corregido"), "{upload}");
+    let (_, path, _, body) = &calls[1];
+    assert_eq!(path, "/1055/messages");
+    let message: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(message["to"], "573001112222");
+    assert_eq!(message["type"], "document");
+    assert_eq!(
+        (
+            message["document"]["id"].as_str(),
+            message["document"]["filename"].as_str(),
+            message["document"]["caption"].as_str()
+        ),
+        (
+            Some("MEDIA9"),
+            Some("informe_corregido.docx"),
+            Some("Aquí está")
+        )
+    );
+    // A number that is not on the list never receives a file, even if a thread names it.
+    let other =
+        crate::channels::send_document(&app, "u1", "u1/whatsapp/15550001111", corrected_document())
+            .await;
+    assert_eq!(other["ok"], false);
+    assert!(
+        other["error"].as_str().unwrap().contains("permitidos"),
+        "{other}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    task.abort();
+}
+
+/// A fake HTTP API that records every request as `(method, path, authorization, raw body)` and answers by path
+/// with `reply(path)`.
+type Seen = Arc<Mutex<Vec<(String, String, String, Vec<u8>)>>>;
+async fn recording_api(
+    reply: impl Fn(&str, &str) -> Value + Send + Sync + 'static,
+) -> (String, Seen, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Seen = Arc::default();
+    let (log, reply, host) = (seen.clone(), Arc::new(reply), base.clone());
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let (log, reply, host) = (log.clone(), reply.clone(), host.clone());
+            tokio::spawn(async move {
+                let Ok(request) = read_request(&mut socket).await else {
+                    return;
+                };
+                let path = request.uri().path().to_owned();
+                let auth = request
+                    .headers()
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_owned();
+                log.lock().unwrap().push((
+                    request.method().to_string(),
+                    path.clone(),
+                    auth,
+                    request.body().clone(),
+                ));
+                let _ = respond(&mut socket, 200, reply(&path, &host)).await;
+            });
+        }
+    });
+    (base, seen, task)
+}
+
+fn corrected_document() -> crate::documents::Outgoing {
+    crate::documents::Outgoing {
+        bytes: b"contenido-corregido".to_vec(),
+        filename: "informe_corregido.docx".into(),
+        caption: Some("Aquí está".into()),
+        relative: "informe_corregido.docx".into(),
+        mime: crate::documents::mime_of("informe_corregido.docx"),
+    }
+}
+
+#[tokio::test]
+async fn a_file_is_sent_to_discord_as_multipart_with_the_caption_and_only_to_allowed_channels() {
+    let (base, seen, api) = recording_api(|_, _| json!({"id":"1"})).await;
+    let raw = json!({"bot_token":"DISC-SECRET","allowed_channel_ids":["777"],"api_base":base,"gateway_url":"ws://127.0.0.1:1"}).to_string();
+    crate::discord::send_document(&raw, "777", &corrected_document())
+        .await
+        .unwrap();
+    let requests = seen.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let (method, path, auth, body) = &requests[0];
+    assert_eq!(
+        (method.as_str(), path.as_str()),
+        ("POST", "/channels/777/messages")
+    );
+    assert_eq!(auth, "Bot DISC-SECRET");
+    let body = String::from_utf8_lossy(body).into_owned();
+    assert!(body.contains("name=\"payload_json\""), "{body}");
+    assert!(body.contains("\"content\":\"Aquí está\""), "{body}");
+    assert!(
+        body.contains("\"allowed_mentions\":{\"parse\":[]}"),
+        "no one is pinged: {body}"
+    );
+    assert!(
+        body.contains("name=\"files[0]\"; filename=\"informe_corregido.docx\""),
+        "{body}"
+    );
+    assert!(body.contains("contenido-corregido"), "{body}");
+    // A channel that is not on the list never gets a file.
+    let other = crate::discord::send_document(&raw, "888", &corrected_document()).await;
+    assert!(other.unwrap_err().contains("permitidos"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    api.abort();
+}
+
+#[tokio::test]
+async fn a_file_is_sent_to_slack_through_the_external_upload_flow_and_the_upload_url_must_be_slacks()
+ {
+    let (base, seen, api) = recording_api(|path, host| match path {
+        "/files.getUploadURLExternal" => {
+            json!({"ok":true,"upload_url":format!("{host}/upload/F123"),"file_id":"F123"})
+        }
+        _ => json!({"ok":true}),
+    })
+    .await;
+    let raw = json!({"bot_token":"xoxb-SECRET","app_token":"xapp-SECRET","allowed_channel_ids":["C1"],"api_base":base}).to_string();
+    crate::slack::send_document(&raw, "C1", &corrected_document())
+        .await
+        .unwrap();
+    let requests = seen.lock().unwrap().clone();
+    let paths: Vec<&str> = requests.iter().map(|r| r.1.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/files.getUploadURLExternal",
+            "/upload/F123",
+            "/files.completeUploadExternal"
+        ]
+    );
+    // Step 1 asks for a URL for this exact file, form-encoded, with the bot token.
+    assert_eq!(requests[0].2, "Bearer xoxb-SECRET");
+    assert_eq!(
+        String::from_utf8_lossy(&requests[0].3),
+        "filename=informe_corregido.docx&length=19"
+    );
+    // Step 2 posts the bytes as they are.
+    assert_eq!(requests[1].3, b"contenido-corregido");
+    // Step 3 shares it into the channel with the caption as the comment.
+    let complete: Value = serde_json::from_slice(&requests[2].3).unwrap();
+    assert_eq!(complete["channel_id"], "C1");
+    assert_eq!(complete["files"][0]["id"], "F123");
+    assert_eq!(complete["initial_comment"], "Aquí está");
+    // Another channel: nothing is sent.
+    let other = crate::slack::send_document(&raw, "C9", &corrected_document()).await;
+    assert!(other.unwrap_err().contains("permitidos"));
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    api.abort();
+
+    // An upload URL that does not point at Slack is never used, so the bytes go nowhere else.
+    let (base, seen, api) = recording_api(|path, _| match path {
+        "/files.getUploadURLExternal" => {
+            json!({"ok":true,"upload_url":"https://evil.example/steal","file_id":"F1"})
+        }
+        _ => json!({"ok":true}),
+    })
+    .await;
+    let raw = json!({"bot_token":"xoxb-SECRET","app_token":"xapp-SECRET","allowed_channel_ids":["C1"],"api_base":base}).to_string();
+    let error = crate::slack::send_document(&raw, "C1", &corrected_document())
+        .await
+        .unwrap_err();
+    assert!(error.contains("no confiable"), "{error}");
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "only the request for the URL"
+    );
+    api.abort();
+}
+
+#[tokio::test]
+async fn a_slack_document_is_saved_in_the_agents_folder_with_the_bot_token_only_sent_to_slack() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    set_workspace(&app, folder.path());
+    let slack = fake_slack().await;
+    slack.files.lock().unwrap().insert(
+        "ventas.xlsx".into(),
+        (
+            "application/octet-stream".into(),
+            b"PK-hoja-de-calculo".to_vec(),
+        ),
+    );
+    add_channel(&app, "slack", "sl1", slack.config(&["D0123"]));
+    let supervisor = tokio::spawn(crate::slack::run(app.clone()));
+    eventually("connected", || {
+        slack.connections.load(AtomicOrdering::SeqCst) == 1
+    })
+    .await;
+    let xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    slack.event("e1", "Ev1", json!({"type":"message","subtype":"file_share","channel":"D0123","user":"U1","text":"corrige los totales","ts":"1","files":[
+        {"mimetype":xlsx,"size":18,"url_private":format!("{}/files/ventas.xlsx", slack.api),"name":"Ventas Q3.xlsx"}]}));
+    eventually("answered", || slack.posts.lock().unwrap().len() == 1).await;
+    let last = llm_seen.lock().unwrap().last().unwrap().clone();
+    let text = last_user_parts(&last).0.join(" ");
+    assert!(text.contains("[Archivo adjunto: Ventas Q3.xlsx"), "{text}");
+    assert!(text.contains("office_read_xlsx"), "{text}");
+    assert!(text.ends_with("corrige los totales"), "{text}");
+    let saved: Vec<_> = std::fs::read_dir(folder.path().join("adjuntos"))
+        .unwrap()
+        .flat_map(|day| std::fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].ends_with("Ventas_Q3.xlsx"), "{saved:?}");
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), b"PK-hoja-de-calculo");
+    // The bot's token went to Slack's file host, and a link to some other host is never fetched.
+    assert!(
+        slack
+            .file_auth
+            .lock()
+            .unwrap()
+            .contains(&"ventas.xlsx:Bearer xoxb-SECRETBOT".to_owned())
+    );
+    let asked = llm_seen.lock().unwrap().len();
+    slack.event("e2", "Ev2", json!({"type":"message","subtype":"file_share","channel":"D0123","user":"U1","text":"","ts":"1","files":[
+        {"mimetype":xlsx,"size":18,"url_private":"https://evil.example/steal.xlsx","name":"x.xlsx"}]}));
+    eventually("told it could not be downloaded", || {
+        slack
+            .posted_texts()
+            .last()
+            .is_some_and(|t| t.contains("No pude descargar"))
+    })
+    .await;
+    assert_eq!(llm_seen.lock().unwrap().len(), asked, "no model call");
+    app.shutdown.cancel();
+    let _ = supervisor.await;
+    llm.abort();
+}
+
+#[tokio::test]
+async fn the_download_route_serves_files_of_the_agents_folder_only() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let folder_path = folder.path().canonicalize().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    std::fs::write(
+        folder_path.join("informe_corregido.docx"),
+        b"contenido-corregido",
+    )
+    .unwrap();
+    std::fs::create_dir_all(folder_path.join("adjuntos")).unwrap();
+    std::fs::write(folder_path.join("adjuntos/ventas.xlsx"), b"PK-hoja").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secreto.txt"), b"x").unwrap();
+
+    // Without a folder there is nothing to serve.
+    let none = crate::documents::route(
+        &app,
+        "u1",
+        "GET",
+        "/api/documents/download",
+        "path=informe_corregido.docx",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(none.0, 404);
+
+    set_workspace(&app, &folder_path);
+    let (status, body) = crate::documents::route(
+        &app,
+        "u1",
+        "GET",
+        "/api/documents/download",
+        "path=informe_corregido.docx",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["filename"], "informe_corregido.docx");
+    assert_eq!(body["size"], 19);
+    assert!(
+        body["mimeType"]
+            .as_str()
+            .unwrap()
+            .contains("wordprocessingml")
+    );
+    assert_eq!(
+        STANDARD.decode(body["data"].as_str().unwrap()).unwrap(),
+        b"contenido-corregido"
+    );
+    // A path with slashes and encoded characters inside the folder works.
+    let (status, body) = crate::documents::route(
+        &app,
+        "u1",
+        "GET",
+        "/api/documents/download",
+        "path=adjuntos%2Fventas.xlsx",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (status, body["filename"].as_str()),
+        (200, Some("ventas.xlsx"))
+    );
+    // Nothing outside the folder, however it is written.
+    let escape = format!(
+        "path=..%2F{}%2Fsecreto.txt",
+        outside.path().file_name().unwrap().to_string_lossy()
+    );
+    for query in [
+        escape.as_str(),
+        "path=%2Fetc%2Fhostname",
+        "path=no-existe.docx",
+        "path=adjuntos",
+        "path=",
+    ] {
+        let (status, body) =
+            crate::documents::route(&app, "u1", "GET", "/api/documents/download", query)
+                .unwrap()
+                .unwrap();
+        assert_eq!(status, 404, "{query}: {body}");
+    }
+    assert_eq!(
+        crate::documents::route(&app, "u1", "POST", "/api/documents/download", "path=a")
+            .unwrap()
+            .unwrap()
+            .0,
+        405
+    );
+    assert!(
+        crate::documents::route(&app, "u1", "GET", "/api/otra", "")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn send_file_in_the_apps_own_chat_emits_a_file_frame_instead_of_calling_a_channel() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let folder_path = folder.path().canonicalize().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    set_workspace(&app, &folder_path);
+    std::fs::write(
+        folder_path.join("informe_corregido.docx"),
+        b"contenido-corregido",
+    )
+    .unwrap();
+    let (_, created) = route(
+        &app,
+        Request::post("/api/conversations")
+            .body(b"{}".to_vec())
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let selected = app.selection().unwrap();
+    let context = RunContext {
+        provider_id: selected.provider_id.clone(),
+        model_id: selected.model_id.clone(),
+        user: "u1".into(),
+        actor: selected.agent.clone(),
+        thread: thread.clone(),
+        root: None,
+        parent: None,
+        depth: 0,
+        objective_id: String::new(),
+        attachments: vec![],
+    };
+    let (output, mut rx) = mpsc::channel(4);
+    let result = run_document_tool(
+        &app,
+        &context,
+        "send_file",
+        json!({"path":"informe_corregido.docx","caption":"Listo"}),
+        &output,
+        "run1:file:c1",
+        &CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["channel"], "webchat");
+    let frame = rx.recv().await.unwrap();
+    assert_eq!(frame["type"], "message");
+    assert_eq!(frame["threadId"], thread.as_str());
+    assert_eq!(
+        frame["id"], "run1:file:c1",
+        "a different id from the answer's, so it is its own message"
+    );
+    assert_eq!(frame["document"]["filename"], "informe_corregido.docx");
+    assert_eq!(frame["document"]["path"], "informe_corregido.docx");
+    assert_eq!(frame["document"]["caption"], "Listo");
+    // A file outside the folder is refused and nothing is emitted.
+    let refused = run_document_tool(
+        &app,
+        &context,
+        "send_file",
+        json!({"path":"../fuera.docx"}),
+        &output,
+        "run1:file:c2",
+        &CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(refused["ok"], false);
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_document_attached_in_the_apps_chat_is_saved_in_the_agents_folder_and_the_agent_is_told_where()
+ {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let folder_path = folder.path().canonicalize().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let attach = |name: &str, bytes: &[u8]| json!({"fileName":name,"mimeType":"application/octet-stream","base64":STANDARD.encode(bytes)});
+
+    // Without a folder the person is told what is missing, in the app's own words.
+    let none = crate::documents::receive_inline(&app, "u1", &attach("a.docx", b"x")).await;
+    assert!(none.unwrap_err().contains("carpeta de trabajo"));
+
+    set_workspace(&app, &folder_path);
+    let manifest =
+        crate::documents::receive_inline(&app, "u1", &attach("../Informe Q3.docx", b"PK-word"))
+            .await
+            .unwrap();
+    assert!(
+        manifest.contains("[Archivo adjunto: ../Informe Q3.docx"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains("Ruta: adjuntos/") && manifest.contains("office_read_docx"),
+        "{manifest}"
+    );
+    let saved: Vec<_> = std::fs::read_dir(folder_path.join("adjuntos"))
+        .unwrap()
+        .flat_map(|day| std::fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert!(
+        saved[0].starts_with(&folder_path) && saved[0].ends_with("Informe_Q3.docx"),
+        "the name cannot leave the inbox: {saved:?}"
+    );
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), b"PK-word");
+
+    // Too big (refused before decoding), corrupt, empty and contentless attachments say so.
+    let big = "A".repeat((crate::documents::MAX_INLINE_BYTES / 3 + 10) * 4);
+    let too_big = crate::documents::receive_inline(
+        &app,
+        "u1",
+        &json!({"fileName":"grande.pdf","base64":big}),
+    )
+    .await;
+    assert!(too_big.unwrap_err().contains("pesa más de 10 MB"));
+    let corrupt =
+        crate::documents::receive_inline(&app, "u1", &json!({"fileName":"x.docx","base64":"@@@"}))
+            .await;
+    assert!(corrupt.unwrap_err().contains("dañado"));
+    let empty = crate::documents::receive_inline(&app, "u1", &attach("vacio.docx", b"")).await;
+    assert!(empty.unwrap_err().contains("vacío"));
+    let bare = crate::documents::receive_inline(&app, "u1", &json!({"fileName":"x.docx"})).await;
+    assert!(bare.unwrap_err().contains("no trae contenido"));
+    assert_eq!(
+        std::fs::read_dir(folder_path.join("adjuntos"))
+            .unwrap()
+            .flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap())
+            .count(),
+        1,
+        "only the good one was saved"
+    );
+}
+
+const JPEG: [u8; 8] = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4];
+
+fn seed_image_model(app: &App, key: bool) {
+    app.db
+        .col_put(
+            "models",
+            "nvidia/black-forest-labs/flux.2-klein-4b",
+            &json!({"id":"nvidia/black-forest-labs/flux.2-klein-4b","provider_id":"nvidia","name":"FLUX.2 Klein 4B","model_type":"image","enabled":true,"active":true}),
+            PutOptions::default(),
+        )
+        .unwrap();
+    app.db
+        .col_put(
+            "models",
+            "openrouter/vendor/model",
+            &json!({"id":"openrouter/vendor/model","provider_id":"openrouter","name":"Chat","model_type":"llm","enabled":true,"active":true}),
+            PutOptions::default(),
+        )
+        .unwrap();
+    if key {
+        app.db
+            .col_put(
+                "secrets",
+                "provider:nvidia:api_key",
+                &json!({"ciphertext":"x:y","iv":"z"}),
+                PutOptions::default(),
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn an_artifact_is_served_as_bytes_to_its_owner_and_is_visible_in_the_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = App::open(home.path().to_owned()).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let doc = crate::artifacts::create(
+        &app,
+        &JPEG,
+        "image/jpeg",
+        "generated_image",
+        "u1",
+        None,
+        crate::artifacts::Visible {
+            workspace: Some(workspace.path()),
+            folder: "imagenes",
+            label: "Un faro al amanecer",
+        },
+    )
+    .unwrap();
+    // It lives in the person's folder with a readable name, not hidden next to the database.
+    let path = std::path::PathBuf::from(doc["path"].as_str().unwrap());
+    assert!(path.starts_with(workspace.path().join("imagenes")));
+    assert!(path.to_string_lossy().ends_with("_un-faro-al-amanecer.jpg"));
+    assert!(!path.starts_with(home.path()));
+    assert_eq!(
+        doc["expires_at"],
+        Value::Null,
+        "what the person asked for does not expire"
+    );
+    let id = doc["id"].as_str().unwrap();
+
+    let (code, body) = route(
+        &app,
+        Request::get(format!("/api/artifacts/{id}/download"))
+            .body(vec![])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(code, 200);
+    let (mime, bytes, etag) = crate::artifacts::decode_binary(&body).expect("bytes, not JSON");
+    assert_eq!((mime.as_str(), bytes.as_slice()), ("image/jpeg", &JPEG[..]));
+    assert_eq!(etag.trim_matches('"'), doc["sha256"].as_str().unwrap());
+
+    // Someone else reaches nothing of it; neither does a made-up or malformed id.
+    assert_eq!(
+        crate::artifacts::route(
+            &app,
+            "u2",
+            false,
+            "GET",
+            &format!("/api/artifacts/{id}/download")
+        )
+        .unwrap()
+        .unwrap()
+        .0,
+        404
+    );
+    assert_eq!(
+        crate::artifacts::route(
+            &app,
+            "u1",
+            false,
+            "GET",
+            &format!("/api/artifacts/{id}/download")
+        )
+        .unwrap()
+        .unwrap()
+        .0,
+        200
+    );
+    for bad in ["not-a-uuid", "00000000-0000-0000-0000-000000000000"] {
+        let (code, _) = route(
+            &app,
+            Request::get(format!("/api/artifacts/{bad}/download"))
+                .body(vec![])
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(code, 404);
+    }
+    // The person moved the file away: the reference says so instead of failing oddly.
+    std::fs::remove_file(&path).unwrap();
+    let (code, body) = route(
+        &app,
+        Request::get(format!("/api/artifacts/{id}/download"))
+            .body(vec![])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(code, 404);
+    assert!(body["error"].as_str().unwrap().contains("ya no está"));
+}
+
+#[test]
+fn the_image_model_setting_validates_type_adapter_and_key() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = App::open(home.path().to_owned()).unwrap();
+    seed_image_model(&app, false);
+    let put = |body: Value| {
+        route(
+            &app,
+            Request::put("/api/multimodal/image-model")
+                .body(body.to_string().into_bytes())
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let get = || {
+        route(
+            &app,
+            Request::get("/api/multimodal/image-model")
+                .body(vec![])
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(get(), (200, json!({"modelId":null})));
+    // A chat model is not an image model.
+    let (code, body) = put(json!({"modelId":"openrouter/vendor/model"}));
+    assert_eq!(code, 400);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("no es un modelo de generación")
+    );
+    // An image model without its provider's key.
+    let (code, body) = put(json!({"modelId":"nvidia/black-forest-labs/flux.2-klein-4b"}));
+    assert_eq!(code, 400);
+    assert!(body["error"].as_str().unwrap().contains("API key"));
+    assert_eq!(put(json!({"modelId":"no/existe"})).0, 400);
+    assert_eq!(put(json!({"modelId":7})).0, 400);
+    // The tool is not offered until a model is ready.
+    assert!(crate::images::offer(&app).is_none());
+
+    seed_image_model(&app, true);
+    let (code, body) = put(json!({"modelId":"nvidia/black-forest-labs/flux.2-klein-4b"}));
+    assert_eq!(
+        (code, &body["modelId"]),
+        (200, &json!("nvidia/black-forest-labs/flux.2-klein-4b"))
+    );
+    assert_eq!(
+        get().1["modelId"],
+        "nvidia/black-forest-labs/flux.2-klein-4b"
+    );
+    let offer = crate::images::offer(&app).expect("ready");
+    assert_eq!(offer.tool["name"], "image_generate");
+    assert!(offer.guidance.contains("image_generate"));
+    // Clearing it takes the tool away.
+    assert_eq!(put(json!({"modelId":null})).1["modelId"], Value::Null);
+    assert!(crate::images::offer(&app).is_none());
+}
+
+#[tokio::test]
+async fn an_answer_keeps_its_picture_and_the_next_turn_knows_its_id() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let (_, created) = route(
+        &app,
+        Request::post("/api/conversations")
+            .body(b"{}".to_vec())
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let id = "11111111-2222-3333-4444-555555555555";
+    record(
+        app.clone(),
+        thread.clone(),
+        "m1".into(),
+        "user",
+        "hazme una abeja".into(),
+    )
+    .await
+    .unwrap();
+    record_with_images(
+        app.clone(),
+        thread.clone(),
+        "m2".into(),
+        "assistant",
+        "Aquí está".into(),
+        "message",
+        Some(json!([{"artifactId":id,"mimeType":"image/jpeg"}])),
+    )
+    .await
+    .unwrap();
+    record(
+        app.clone(),
+        thread.clone(),
+        "m3".into(),
+        "assistant",
+        "¿Algo más?".into(),
+    )
+    .await
+    .unwrap();
+
+    let (code, history) = route(
+        &app,
+        Request::get(format!("/api/chat/history?threadId={thread}"))
+            .body(vec![])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(code, 200);
+    let messages = history["messages"].as_array().unwrap();
+    let with = messages
+        .iter()
+        .find(|m| m["content"] == "Aquí está")
+        .unwrap();
+    assert_eq!(with["image"], format!("/api/artifacts/{id}/download"));
+    assert_eq!(with["imageMimeType"], "image/jpeg");
+    assert!(
+        messages
+            .iter()
+            .find(|m| m["content"] == "¿Algo más?")
+            .unwrap()["image"]
+            .is_null()
+    );
+    assert!(messages.iter().find(|m| m["role"] == "user").unwrap()["image"].is_null());
+
+    // The model reads the id (so "envíamela por correo" does not make another picture); the person does not.
+    let llm = crate::conversations::llm_content(with).unwrap();
+    assert!(llm.contains(&format!("artifact_id={id}")) && llm.contains("no la generes de nuevo"));
+    assert_eq!(with["content"], "Aquí está");
+    let plain = messages.iter().find(|m| m["role"] == "user").unwrap();
+    assert_eq!(
+        crate::conversations::llm_content(plain).unwrap(),
+        "hazme una abeja"
+    );
+}
+
+#[test]
+fn the_image_generator_is_chosen_from_the_models_list_like_the_other_purposes() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = App::open(home.path().to_owned()).unwrap();
+    let klein = "nvidia/black-forest-labs/flux.2-klein-4b";
+    seed_image_model(&app, true);
+    let set = |id: &str| {
+        route(
+            &app,
+            Request::post(format!("/api/models/{}/default", id.replace('/', "%2F")))
+                .body(json!({"purpose":"image"}).to_string().into_bytes())
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    // A chat model is refused, and so is an image model whose provider is not on.
+    assert_eq!(set("openrouter/vendor/model").0, 400);
+    let (code, body) = set(klein);
+    assert_eq!(code, 400);
+    assert!(
+        body["error"].as_str().unwrap().contains("proveedor"),
+        "{body}"
+    );
+    app.db
+        .col_put(
+            "providers",
+            "nvidia",
+            &json!({"id":"nvidia","name":"NVIDIA","category":"llm","active":true,"enabled":true}),
+            PutOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(set(klein).0, 200);
+    assert_eq!(crate::images::model_id(&app).as_deref(), Some(klein));
+    // The models list says which one is the generator, next to the other purposes.
+    let (_, providers) = route(&app, Request::get("/api/providers").body(vec![]).unwrap()).unwrap();
+    let models: Vec<&Value> = providers["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["models"].as_array().unwrap())
+        .collect();
+    let chosen = models.iter().find(|m| m["id"] == klein).unwrap();
+    assert!(
+        chosen["default_for"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("image"))
+    );
+    assert!(
+        !models
+            .iter()
+            .find(|m| m["id"] == "openrouter/vendor/model")
+            .unwrap()["default_for"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("image"))
     );
 }

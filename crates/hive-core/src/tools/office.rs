@@ -6,6 +6,7 @@
 //! sheet counts and processing time are all capped. Legacy binary formats
 //! (.doc, .xls, .ppt), macros, embedded objects and PDF are not handled.
 mod docx;
+mod edit;
 mod pdf_crypt;
 mod pdf_metrics;
 mod pdf_read;
@@ -142,6 +143,10 @@ pub(super) fn specs() -> Vec<(&'static str, &'static str, Value, Vec<&'static st
         json!({"type":"array","maxItems":32,"items":{"type":"number","exclusiveMinimum":0}});
     block["rows"] = json!({"type":"array","maxItems":5000,"items":{"type":"array","maxItems":32,"items":{"type":["string","object","null"]}}});
     pdf["blocks"] = json!({"type":"array","maxItems":10000,"items":{"type":"object","additionalProperties":false,"properties":block}});
+    let replacements = json!({"type":"array","minItems":1,"maxItems":2000,"items":{"type":"object","additionalProperties":false,"required":["find","replace"],"properties":{
+        "find":text(1000000),"replace":text(1000000)}}});
+    let mut slide_replacements = replacements.clone();
+    slide_replacements["items"]["properties"]["slide"] = json!({"type":"integer","minimum":1});
     vec![
         (
             "office_read_docx",
@@ -187,7 +192,7 @@ pub(super) fn specs() -> Vec<(&'static str, &'static str, Value, Vec<&'static st
         (
             "office_read_pdf",
             "Extract text from a PDF by page, with its metadata. Opens encrypted PDFs (RC4, AES-128, AES-256) with the empty password or the user `password` you give; fonts without a Unicode mapping and scanned images are reported in warnings, not guessed, and there is no OCR.",
-            json!({"path":path,"start_page":{"type":"integer","minimum":1},"end_page":{"type":"integer","minimum":1},"password":{"type":"string","maxLength":127}}),
+            json!({"path":path,"start_page":{"type":"integer","minimum":1},"end_page":{"type":"integer","minimum":1},"password":{"type":"string","maxLength":127},"max_chars":{"type":"integer","minimum":1000,"maximum":4000000}}),
             vec!["path"],
         ),
         (
@@ -217,12 +222,33 @@ pub(super) fn specs() -> Vec<(&'static str, &'static str, Value, Vec<&'static st
                     "title":text(100000),"content":text(100000),"points":{"type":"array","maxItems":100,"items":text(100000)},"notes":text(100000)}}}}),
             vec!["path", "slides"],
         ),
+        (
+            "office_edit_docx",
+            "Edit an existing Word (.docx) file in place: replace text (it works even when Word split it across runs) and/or append paragraphs, keeping styles, tables, images, headers and footers. Only the document body is edited.",
+            json!({"path":path,"output_path":path,"create_dirs":create_dirs,"replacements":replacements,
+                "append_paragraphs":{"type":"array","maxItems":2000,"items":text(1000000)}}),
+            vec!["path"],
+        ),
+        (
+            "office_edit_xlsx",
+            "Edit an existing Excel (.xlsx) file in place: set the value (text, number, boolean, null to clear) or formula of the given cells, keeping every other cell, style, chart, image and merged range. Formulas are calculated when the file is opened in Excel.",
+            json!({"path":path,"output_path":path,"create_dirs":create_dirs,"changes":{"type":"array","minItems":1,"maxItems":2000,"items":{"type":"object","additionalProperties":false,"required":["sheet","cell"],"properties":{
+                "sheet":text(31),"cell":text(12),"value":{"type":["string","number","boolean","null"]},"formula":text(8000)}}}}),
+            vec!["path", "changes"],
+        ),
+        (
+            "office_edit_pptx",
+            "Edit an existing PowerPoint (.pptx) file in place: replace text on the slides (optionally only on one `slide`, 1-based, in presentation order) and, with include_notes, in the speaker notes. Design, images and charts are kept; slides are not added or removed.",
+            json!({"path":path,"output_path":path,"create_dirs":create_dirs,"replacements":slide_replacements,"include_notes":{"type":"boolean"}}),
+            vec!["path", "replacements"],
+        ),
     ]
 }
 
 fn extension_of(name: &str) -> &str {
     name.strip_prefix("office_read_")
         .or_else(|| name.strip_prefix("office_write_"))
+        .or_else(|| name.strip_prefix("office_edit_"))
         .unwrap_or_default()
 }
 
@@ -273,12 +299,18 @@ pub(super) fn run(inner: &Inner, name: &str, arguments: &Value) -> Result<Value>
                 arguments["start_page"].as_u64(),
                 arguments["end_page"].as_u64(),
                 arguments["password"].as_str(),
+                arguments["max_chars"]
+                    .as_u64()
+                    .map_or(pdf_read::DEFAULT_MAX_CHARS, |n| n.clamp(1_000, 4_000_000) as usize),
                 &deadline,
             )?,
             _ => pptx::read(&bytes, arguments["only_slide"].as_u64(), &deadline)?,
         };
         result["path"] = json!(fs::display(&inner.root, &path));
         return Ok(result);
+    }
+    if name.starts_with("office_edit_") {
+        return edit(inner, policy, name, format, relative, arguments, &deadline);
     }
     let mut details = json!({});
     let bytes = match format {
@@ -299,6 +331,65 @@ pub(super) fn run(inner: &Inner, name: &str, arguments: &Value) -> Result<Value>
         arguments["create_dirs"].as_bool() == Some(true),
     )?;
     let mut result = json!({"path":written,"bytes":bytes.len()});
+    if let (Some(result), Some(details)) = (result.as_object_mut(), details.as_object()) {
+        result.extend(details.clone());
+    }
+    Ok(result)
+}
+
+/// Edit an existing document in place and save a copy: `output_path`, or `<name>_corregido.<ext>` next to the
+/// original. The original is never written, and the copy may not be the original.
+fn edit(
+    inner: &Inner,
+    policy: &OfficePolicy,
+    name: &str,
+    format: &str,
+    relative: &str,
+    arguments: &Value,
+    deadline: &Deadline,
+) -> Result<Value> {
+    let source = fs::resolve(&inner.root, relative, false)?;
+    let metadata = std::fs::metadata(&source).map_err(|_| invalid("path is not readable"))?;
+    if !metadata.is_file() {
+        return Err(invalid("path must be a regular file"));
+    }
+    if metadata.len() > policy.max_input_bytes as u64 {
+        return Err(invalid(&format!(
+            "file exceeds the {} byte limit",
+            policy.max_input_bytes
+        )));
+    }
+    let output = match arguments["output_path"].as_str().filter(|p| !p.is_empty()) {
+        Some(path) => path.to_owned(),
+        None => {
+            let stem = relative
+                .strip_suffix(&format!(".{format}"))
+                .or_else(|| relative.get(..relative.len().saturating_sub(format.len() + 1)))
+                .unwrap_or(relative);
+            format!("{stem}_corregido.{format}")
+        }
+    };
+    if !output.to_ascii_lowercase().ends_with(&format!(".{format}")) {
+        return Err(invalid(&format!("output_path must end with .{format}")));
+    }
+    let target = fs::resolve(&inner.root, &output, true)?;
+    if target == source {
+        return Err(invalid("the copy cannot overwrite the original"));
+    }
+    let bytes = std::fs::read(&source).map_err(|_| invalid("path is not readable"))?;
+    let (edited, details) = match name {
+        "office_edit_docx" => edit::edit_docx(&bytes, arguments, deadline)?,
+        "office_edit_xlsx" => edit::edit_xlsx(&bytes, arguments, deadline)?,
+        _ => edit::edit_pptx(&bytes, arguments, deadline)?,
+    };
+    deadline.check("saving the edited document")?;
+    let written = fs::write_bytes(
+        inner,
+        &output,
+        &edited,
+        arguments["create_dirs"].as_bool() == Some(true),
+    )?;
+    let mut result = json!({"path":written,"bytes":edited.len(),"original":fs::display(&inner.root, &source)});
     if let (Some(result), Some(details)) = (result.as_object_mut(), details.as_object()) {
         result.extend(details.clone());
     }

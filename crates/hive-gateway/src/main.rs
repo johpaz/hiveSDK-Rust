@@ -1,11 +1,18 @@
+#![recursion_limit = "512"]
 mod activity;
+mod analyzer;
+mod artifacts;
 mod channels;
 mod computer;
 mod config;
 mod conversations;
 mod dashboard;
 mod discord;
+mod documents;
+mod google;
+mod images;
 mod integrations;
+mod kitten;
 mod management;
 mod mcp_servers;
 mod meetings;
@@ -14,13 +21,14 @@ mod model_defaults;
 mod ocr;
 mod oracle;
 mod panel;
-mod piper;
 mod ratelimit;
 mod realtime;
 mod scheduler;
+mod seed;
 mod server;
 mod slack;
 mod telegram;
+mod video;
 mod whatsapp;
 mod whatsapp_qr;
 
@@ -69,6 +77,10 @@ async fn run() -> Result<()> {
     }
     let home = config::home()?;
     let state = Arc::new(config::App::open(home)?);
+    // The rows this gateway needs when it runs alone, and Piper's move to Kitten (only what is absent).
+    seed::ensure(&state)?;
+    // The local voice comes up by itself only when it is already installed (a download is the person's call).
+    kitten::autostart(&state);
     if args == ["--check-config"] {
         state.selection()?;
         println!("HiveDB y configuración de chat Rust válidas (sin llamadas al modelo)");

@@ -285,6 +285,21 @@ pub(crate) fn route(
             if !owned(&row.doc, &user) {
                 return fail(404, "Agente desconocido");
             }
+            // The Google specialists only make sense while their service is connected.
+            if body.get("enabled").is_some_and(|e| *e == true)
+                && let Some(service) = match id.as_str() {
+                    "google_mail_agent" => Some("gmail"),
+                    "google_calendar_agent" => Some("calendar"),
+                    "google_drive_agent" => Some("drive"),
+                    _ => None,
+                }
+                && !crate::google::connected_services(app, &user).contains(&service)
+            {
+                return fail(
+                    409,
+                    "Conecta tu cuenta de Google en tu perfil antes de activar este agente.",
+                );
+            }
             if body
                 .get("maxIterations")
                 .is_some_and(|n| n.as_u64().is_none_or(|n| !(1..=200).contains(&n)))

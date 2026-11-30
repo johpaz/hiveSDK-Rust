@@ -673,3 +673,223 @@ pub(crate) async fn fetch_image(
     }
     Some(attachment)
 }
+
+/// Download a document of any type, up to `max_bytes`, without following redirects (a credential may travel in
+/// `request`). A failed request or a body that is too big is an error the person can be told about.
+pub(crate) async fn fetch_document(
+    request: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
+    max_bytes: usize,
+) -> std::result::Result<Vec<u8>, String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())?;
+    let mut response = request(&client)
+        .send()
+        .await
+        .map_err(|_| "no se pudo descargar el archivo".to_owned())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "la descarga falló ({})",
+            response.status().as_u16()
+        ));
+    }
+    let mut bytes: Vec<u8> = vec![];
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if bytes.len() + chunk.len() > max_bytes {
+            return Err(format!(
+                "el archivo pesa más de {} MB",
+                max_bytes / 1_048_576
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// A `multipart/form-data` body: text `fields` and one file. Returns the `Content-Type` and the body. Quotes and
+/// line breaks are stripped from names so a file name cannot add headers.
+pub(crate) fn multipart(
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> (String, Vec<u8>) {
+    multipart_typed(
+        fields,
+        file_field,
+        filename,
+        "application/octet-stream",
+        bytes,
+    )
+}
+
+/// Like [`multipart`], with the file's own media type (WhatsApp checks it against the declared one).
+pub(crate) fn multipart_typed(
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> (String, Vec<u8>) {
+    let boundary = format!("hive{}", uuid::Uuid::new_v4().simple());
+    let clean = |text: &str| text.replace(['"', '\r', '\n', '\\'], "_");
+    let mut body = Vec::with_capacity(bytes.len() + 512);
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{value}\r\n",
+                clean(name)
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+            clean(file_field),
+            clean(filename),
+            clean(mime)
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+/// The agent's own folder for a document that arrives, or the reason in words for the person: without a folder
+/// the old answer about pictures stays, with a hint.
+pub(crate) async fn agent_folder(
+    app: &Arc<App>,
+    user: &str,
+) -> std::result::Result<std::path::PathBuf, String> {
+    crate::documents::folder_for_user(app, user).await.ok_or_else(|| {
+        format!(
+            "{NOT_AN_IMAGE_TEXT} Para recibir otros documentos, configura una carpeta de trabajo para el agente."
+        )
+    })
+}
+
+/// Save a document that arrived in the agent's folder and return what the agent reads in its place.
+pub(crate) fn save_document(
+    folder: &std::path::Path,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> std::result::Result<String, String> {
+    let saved = crate::documents::save_incoming(folder, name, bytes)
+        .map_err(|reason| format!("No pude guardar «{name}»: {reason}."))?;
+    Ok(crate::documents::manifest(name, mime, &saved))
+}
+
+/// Put the manifest of a received document before the person's own words.
+pub(crate) fn with_manifest(manifest: &str, words: &str) -> String {
+    if words.trim().is_empty() {
+        format!("{manifest}\n\nRevisa el archivo adjunto.")
+    } else {
+        format!("{manifest}\n\n{}", words.trim())
+    }
+}
+
+/// The stored configuration of the first active channel of `kind` that belongs to `user`.
+fn channel_config(app: &App, user: &str, kind: &str) -> Result<Option<String>> {
+    let first = app.owner_id()?;
+    for row in config::docs(&app.db, "channels")? {
+        if row["type"].as_str() != Some(kind) || row["enabled"] != true || row["active"] != true {
+            continue;
+        }
+        if row["user_id"]
+            .as_str()
+            .filter(|u| !u.is_empty())
+            .unwrap_or(&first)
+            != user
+        {
+            continue;
+        }
+        let id = config::string(&row, "id")?.to_owned();
+        return config::secret(&app.db, &app.home, &format!("channel:{id}:config"));
+    }
+    Ok(None)
+}
+
+/// Send a file of the agent's folder to the chat a turn belongs to (`thread` is `user/kind/peer`). Only the
+/// channels that can deliver files say yes; the others say so plainly, so the agent tells the person instead of
+/// pretending it was sent.
+pub(crate) async fn send_document(
+    app: &Arc<App>,
+    user: &str,
+    thread: &str,
+    outgoing: crate::documents::Outgoing,
+) -> serde_json::Value {
+    let mut parts = thread.splitn(3, '/');
+    let (_, kind, peer) = (
+        parts.next(),
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let fail = |error: &str| json!({"ok":false,"error":error});
+    match kind {
+        "telegram" => {
+            let host = app.clone();
+            let owner = user.to_owned();
+            let raw =
+                tokio::task::spawn_blocking(move || channel_config(&host, &owner, "telegram"))
+                    .await
+                    .ok()
+                    .and_then(|found| found.ok())
+                    .flatten();
+            let Some(raw) = raw else {
+                return fail("el canal de Telegram no está activo");
+            };
+            match crate::telegram::send_document(&raw, peer, &outgoing).await {
+                Ok(()) => json!({"ok":true,"sent":outgoing.filename,"channel":"telegram"}),
+                Err(error) => fail(&error),
+            }
+        }
+        "discord" | "slack" => {
+            let host = app.clone();
+            let owner = user.to_owned();
+            let wanted = kind.to_owned();
+            let raw = tokio::task::spawn_blocking(move || channel_config(&host, &owner, &wanted))
+                .await
+                .ok()
+                .and_then(|found| found.ok())
+                .flatten();
+            let Some(raw) = raw else {
+                return fail(&format!("el canal de {kind} no está activo"));
+            };
+            let result = if kind == "discord" {
+                crate::discord::send_document(&raw, peer, &outgoing).await
+            } else {
+                crate::slack::send_document(&raw, peer, &outgoing).await
+            };
+            match result {
+                Ok(()) => json!({"ok":true,"sent":outgoing.filename,"channel":kind}),
+                Err(error) => fail(&error),
+            }
+        }
+        "whatsapp" => {
+            let host = app.clone();
+            let owner = user.to_owned();
+            let raw =
+                tokio::task::spawn_blocking(move || channel_config(&host, &owner, "whatsapp"))
+                    .await
+                    .ok()
+                    .and_then(|found| found.ok())
+                    .flatten();
+            let Some(raw) = raw else {
+                return fail("el canal de WhatsApp no está activo");
+            };
+            match crate::whatsapp::send_document(&raw, peer, &outgoing).await {
+                Ok(()) => json!({"ok":true,"sent":outgoing.filename,"channel":"whatsapp"}),
+                Err(error) => fail(&error),
+            }
+        }
+        "" => fail("esta conversación no viene de un canal"),
+        other => fail(&format!(
+            "el envío de archivos todavía no está disponible en el canal «{other}»"
+        )),
+    }
+}

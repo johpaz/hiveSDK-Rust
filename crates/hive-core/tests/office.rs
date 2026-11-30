@@ -952,7 +952,10 @@ async fn office_tools_exist_only_when_configured_and_validate_arguments() {
             "office_read_pdf",
             "office_write_pdf",
             "office_read_pptx",
-            "office_write_pptx"
+            "office_write_pptx",
+            "office_edit_docx",
+            "office_edit_xlsx",
+            "office_edit_pptx"
         ]
     );
     for (name, args) in [

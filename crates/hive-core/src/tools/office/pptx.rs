@@ -23,22 +23,61 @@ fn slide_number(name: &str) -> Option<u32> {
         .ok()
 }
 
+/// The slide parts in presentation order. The file number (`slide7.xml`) is not the position: PowerPoint keeps
+/// the file names when slides are reordered, and the order lives in `ppt/presentation.xml` (`sldIdLst`),
+/// resolved through its relationships. Falls back to the file number when those parts are missing.
+pub(super) fn slides_in_order(archive: &Archive) -> Result<Vec<String>> {
+    let by_number = || {
+        let mut parts: Vec<(u32, String)> = archive
+            .names()
+            .filter_map(|name| slide_number(name).map(|number| (number, name.to_owned())))
+            .collect();
+        parts.sort();
+        parts.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+    };
+    if !archive.contains("ppt/presentation.xml") || !archive.contains("ppt/_rels/presentation.xml.rels")
+    {
+        return Ok(by_number());
+    }
+    let mut targets = std::collections::BTreeMap::new();
+    for event in xml::parse(&archive.read_text("ppt/_rels/presentation.xml.rels")?)? {
+        if let Event::Empty { name, attrs } | Event::Start { name, attrs } = event
+            && name == "Relationship"
+            && let (Some(id), Some(target)) = (attr(&attrs, "Id"), attr(&attrs, "Target"))
+        {
+            targets.insert(id.to_owned(), target.to_owned());
+        }
+    }
+    let mut ordered = Vec::new();
+    for event in xml::parse(&archive.read_text("ppt/presentation.xml")?)? {
+        if let Event::Empty { name, attrs } | Event::Start { name, attrs } = event
+            && name == "p:sldId"
+            && let Some(target) = attr(&attrs, "r:id").and_then(|id| targets.get(id))
+        {
+            let part = target.strip_prefix('/').map_or_else(
+                || format!("ppt/{}", target.trim_start_matches("./")),
+                str::to_owned,
+            );
+            if archive.contains(&part) {
+                ordered.push(part);
+            }
+        }
+    }
+    Ok(if ordered.is_empty() { by_number() } else { ordered })
+}
+
 pub(super) fn read(bytes: &[u8], only: Option<u64>, deadline: &Deadline) -> Result<Value> {
     let archive = Archive::open(bytes)?;
-    let mut parts: Vec<(u32, &str)> = archive
-        .names()
-        .filter_map(|name| slide_number(name).map(|number| (number, name)))
-        .collect();
+    let parts = slides_in_order(&archive)?;
     if parts.is_empty() {
         return Err(invalid("not a PowerPoint presentation (no slides found)"));
     }
-    parts.sort();
     if parts.len() > MAX_SLIDES * 4 {
         return Err(invalid("presentation has too many slides"));
     }
     let total = parts.len();
     let mut slides = Vec::new();
-    for (position, (_, name)) in parts.into_iter().enumerate() {
+    for (position, name) in parts.iter().enumerate() {
         let number = position as u64 + 1;
         if only.is_some_and(|wanted| wanted != number) {
             continue;
@@ -108,8 +147,8 @@ pub(super) fn read(bytes: &[u8], only: Option<u64>, deadline: &Deadline) -> Resu
     Ok(json!({"total_slides":total,"slides":slides}))
 }
 
-/// The speaker notes of a slide part, if it has a notes page: the paragraphs of its body placeholder.
-fn notes_of(archive: &Archive, slide_part: &str) -> Result<Option<String>> {
+/// The part path of the notes page of a slide, if it has one.
+pub(super) fn notes_part(archive: &Archive, slide_part: &str) -> Result<Option<String>> {
     let rels = format!(
         "ppt/slides/_rels/{}.rels",
         slide_part.rsplit('/').next().unwrap_or_default()
@@ -139,9 +178,14 @@ fn notes_of(archive: &Archive, slide_part: &str) -> Result<Option<String>> {
             |rest| format!("ppt/{rest}"),
         ),
     };
-    if !archive.contains(&part) {
+    Ok(archive.contains(&part).then_some(part))
+}
+
+/// The speaker notes of a slide part, if it has a notes page: the paragraphs of its body placeholder.
+fn notes_of(archive: &Archive, slide_part: &str) -> Result<Option<String>> {
+    let Some(part) = notes_part(archive, slide_part)? else {
         return Ok(None);
-    }
+    };
     let (mut paragraphs, mut current, mut in_text) = (Vec::<String>::new(), String::new(), false);
     let (mut in_shape, mut in_body) = (false, false);
     for event in xml::parse(&archive.read_text(&part)?)? {
@@ -760,4 +804,51 @@ pub(super) fn write(input: &Value) -> Result<Vec<u8>> {
         }
     }
     zip.finish()
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    fn deck(order: &[&str]) -> Vec<u8> {
+        let mut writer = Writer::default();
+        let ids: String = order
+            .iter()
+            .map(|rid| format!("<p:sldId id=\"256\" r:id=\"{rid}\"/>"))
+            .collect();
+        writer
+            .add(
+                "ppt/presentation.xml",
+                format!("<p:presentation xmlns:r=\"r\"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>").as_bytes(),
+            )
+            .unwrap();
+        writer
+            .add(
+                "ppt/_rels/presentation.xml.rels",
+                b"<Relationships><Relationship Id=\"rId1\" Target=\"slides/slide1.xml\"/><Relationship Id=\"rId2\" Target=\"slides/slide2.xml\"/></Relationships>",
+            )
+            .unwrap();
+        for (file, text) in [("slide1", "Primera"), ("slide2", "Segunda")] {
+            writer
+                .add(
+                    &format!("ppt/slides/{file}.xml"),
+                    format!("<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>").as_bytes(),
+                )
+                .unwrap();
+        }
+        writer.finish().unwrap()
+    }
+
+    #[test]
+    fn slides_follow_the_presentation_order_not_the_file_number() {
+        let deadline = Deadline::new(10_000);
+        let natural = read(&deck(&["rId1", "rId2"]), None, &deadline).unwrap();
+        assert_eq!(natural["slides"][0]["text"], "Primera");
+        // The user moved the second slide to the front in PowerPoint: the files keep their names.
+        let reordered = read(&deck(&["rId2", "rId1"]), None, &deadline).unwrap();
+        assert_eq!(reordered["slides"][0]["text"], "Segunda");
+        assert_eq!(reordered["slides"][1]["text"], "Primera");
+        let only_second = read(&deck(&["rId2", "rId1"]), Some(2), &deadline).unwrap();
+        assert_eq!(only_second["slides"][0]["text"], "Primera");
+    }
 }

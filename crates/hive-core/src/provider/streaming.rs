@@ -149,6 +149,19 @@ impl Accumulator {
             }
             if let Some(reasoning) = delta.get("reasoning_content").and_then(Value::as_str) {
                 self.reasoning.push_str(reasoning);
+                if !reasoning.is_empty() {
+                    events.push(ModelEvent::ReasoningDelta {
+                        text: reasoning.into(),
+                    });
+                }
+            } else if let Some(reasoning) = delta.get("reasoning").and_then(Value::as_str) {
+                // OpenRouter and some other gateways name the field `reasoning`. It is shown but not stored: only
+                // `reasoning_content` is replayed to the provider.
+                if !reasoning.is_empty() {
+                    events.push(ModelEvent::ReasoningDelta {
+                        text: reasoning.into(),
+                    });
+                }
             }
             if let Some(content) = delta.get("content").filter(|v| !v.is_null()) {
                 let text = content

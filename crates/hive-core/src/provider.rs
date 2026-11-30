@@ -77,6 +77,11 @@ pub enum ModelEvent {
     TextDelta {
         text: String,
     },
+    /// A piece of the model's reasoning ("thinking"), streamed as it arrives so a client can show it. It is for
+    /// display only: the reasoning that must be sent back with the next request travels in the reply.
+    ReasoningDelta {
+        text: String,
+    },
     ToolCallDelta {
         index: usize,
         id: Option<String>,

@@ -796,6 +796,13 @@
             "transcription",
             "realtime"
           ]
+        },
+        {
+          "wire_id": "scribe_v2",
+          "model_type": "stt",
+          "capabilities": [
+            "transcription"
+          ]
         }
       ]
     },
@@ -934,6 +941,20 @@
           "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls).",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true
+        },
+        {
+          "wire_id": "black-forest-labs/flux.2-klein-4b",
+          "model_type": "image",
+          "capabilities": [
+            "image_generation"
+          ]
+        },
+        {
+          "wire_id": "black-forest-labs/flux.1-schnell",
+          "model_type": "image",
+          "capabilities": [
+            "image_generation"
+          ]
         }
       ]
     },
@@ -1148,31 +1169,13 @@
       "models": []
     },
     {
-      "id": "piper",
-      "source_url": "https://github.com/rhasspy/piper/releases/tag/2023.11.14-2",
-      "reviewed_at": "2026-11-13",
-      "note": "Original Hive native binary contract retained. Upstream development moved to OHF-Voice/piper1-gpl; no Python dependency introduced.",
+      "id": "kitten",
+      "source_url": "https://huggingface.co/KittenML/kitten-tts-2-mini",
+      "reviewed_at": "2026-11-24",
+      "note": "Local voice: Kitten TTS 2 Mini (Spanish, int4) in a Python worker packaged per platform with each Hive release (sha256 checked); built from the official sources with uv when the release has no package yet.",
       "models": [
         {
-          "wire_id": "es_MX-claude-14947-epoch-high",
-          "model_type": "tts",
-          "capabilities": [
-            "tts",
-            "speech",
-            "local"
-          ]
-        },
-        {
-          "wire_id": "es_MX-cortana-19669-epoch-high",
-          "model_type": "tts",
-          "capabilities": [
-            "tts",
-            "speech",
-            "local"
-          ]
-        },
-        {
-          "wire_id": "es_MX-gevy-10196-epoch-high",
+          "wire_id": "kitten-tts-2-mini",
           "model_type": "tts",
           "capabilities": [
             "tts",

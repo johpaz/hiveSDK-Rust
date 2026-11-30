@@ -8,7 +8,7 @@
 //! Tool calls arrive whole (not in fragments) and carry no stable id on older servers, so ids are
 //! made here; a tool result is matched to its call by position and sent with the tool's name.
 //! Images travel as inline base64 on user messages; audio, documents and image URLs are refused
-//! rather than dropped. The model's `thinking` text is not kept or replayed.
+//! rather than dropped. The model's `thinking` text is streamed for display but not kept or replayed.
 use super::{HttpProvider, ModelEvent, ModelStream, OpenAiConfig, Protocol, send};
 use crate::{Error, Message, ModelReply, ModelRequest, Result, ToolCall, Usage};
 use serde::Deserialize;
@@ -344,6 +344,12 @@ pub(super) async fn stream(
         }
         let mut events = vec![];
         let message = &value["message"];
+        // The model's `thinking` is shown as it arrives; it is not kept or replayed.
+        if let Some(thought) = message["thinking"].as_str().filter(|d| !d.is_empty()) {
+            events.push(ModelEvent::ReasoningDelta {
+                text: thought.to_owned(),
+            });
+        }
         if let Some(delta) = message["content"].as_str().filter(|d| !d.is_empty()) {
             text.push_str(delta);
             events.push(ModelEvent::TextDelta {

@@ -632,7 +632,7 @@ async fn read_with_ocr_endpoint(
 
 /// A model that can see: the document or picture as an attachment, with a literal-transcription instruction.
 /// One request to a vision model with one attachment; the text it answers, or a plain error.
-async fn ask_vision(
+pub(crate) async fn ask_vision(
     app: &Arc<App>,
     provider_id: &str,
     model_id: &str,
