@@ -6429,6 +6429,95 @@ fn desktop_views_read_and_write_canonical_settings_without_exposing_secrets() {
 }
 
 #[test]
+fn channels_that_name_nobody_are_the_owners_and_the_list_says_what_they_are_doing() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = App::open(home.path().to_owned()).unwrap();
+    for (id, kind, user) in [
+        // What the TypeScript app seeds: `__none__` means nobody, so the row is the owner's.
+        ("telegram", "telegram", "__none__"),
+        ("slack", "slack", "__none__"),
+        ("webchat", "webchat", "u1"),
+        ("otro", "telegram", "u2"),
+    ] {
+        app.db
+            .col_put(
+                "channels",
+                id,
+                &json!({"id":id,"type":kind,"user_id":user,"enabled":true,"active":true}),
+                PutOptions::default(),
+            )
+            .unwrap();
+    }
+    app.channel_status
+        .lock()
+        .unwrap()
+        .insert("telegram".into(), json!({"status":"connected","error":null}));
+    let (status, body) = call(&app, Some(&app.token), "GET", "/api/channels", json!({}));
+    assert_eq!(status, 200, "{body}");
+    let rows = body["channels"].as_array().unwrap();
+    let mut listed: Vec<&str> = rows.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    listed.sort_unstable();
+    assert_eq!(
+        listed,
+        ["slack", "telegram", "webchat"],
+        "another user's channel stays out of the owner's list"
+    );
+    let row = |id: &str| rows.iter().find(|c| c["id"] == id).unwrap().clone();
+    assert_eq!(
+        (row("telegram")["status"].clone(), row("telegram")["error"].clone()),
+        (json!("connected"), Value::Null),
+        "the list says what the adapter is doing, not a fixed `disconnected`"
+    );
+    assert_eq!(row("slack")["status"], json!("disconnected"));
+    // The owner can switch and read a channel that names nobody.
+    assert_eq!(
+        call(
+            &app,
+            Some(&app.token),
+            "POST",
+            "/api/channels/telegram/toggle",
+            json!({"active": false})
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            &app,
+            Some(&app.token),
+            "GET",
+            "/api/channels/telegram/telegram/status",
+            json!({})
+        )
+        .0,
+        200
+    );
+    // Switched off, it is not doing anything, whatever its adapter said before it stopped.
+    let (_, body) = call(&app, Some(&app.token), "GET", "/api/channels", json!({}));
+    let telegram = body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "telegram")
+        .unwrap()
+        .clone();
+    assert_eq!(telegram["status"], json!("disconnected"));
+    // Another user's channel is out of reach.
+    assert_eq!(
+        call(
+            &app,
+            Some(&app.token),
+            "GET",
+            "/api/channels/telegram/otro/status",
+            json!({})
+        )
+        .0,
+        404
+    );
+}
+
+#[test]
 fn desktop_panel_surfaces_are_persisted_scoped_idempotent_and_actionable() {
     let home = tempfile::tempdir().unwrap();
     seed(home.path(), "http://127.0.0.1:9/v1");

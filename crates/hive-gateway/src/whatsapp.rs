@@ -120,10 +120,7 @@ fn channel(app: &App, id: &str) -> Option<(String, Settings)> {
         return None;
     }
     let owner = app.owner_id().ok()?;
-    let user = row["user_id"]
-        .as_str()
-        .filter(|u| !u.is_empty())
-        .map_or(owner, str::to_owned);
+    let user = config::row_owner(&row).map_or(owner, str::to_owned);
     let raw = config::secret(&app.db, &app.home, &format!("channel:{id}:config"))
         .ok()
         .flatten()?;

@@ -391,10 +391,7 @@ where
                         continue;
                     }
                     let id = config::string(&row, "id")?.to_owned();
-                    let user = row["user_id"]
-                        .as_str()
-                        .filter(|u| !u.is_empty())
-                        .map_or(owner.clone(), str::to_owned);
+                    let user = config::row_owner(&row).map_or(owner.clone(), str::to_owned);
                     out.push((
                         id.clone(),
                         user,
@@ -519,12 +516,7 @@ pub(crate) async fn deliver(
                 {
                     continue;
                 }
-                if row["user_id"]
-                    .as_str()
-                    .filter(|u| !u.is_empty())
-                    .unwrap_or(&first)
-                    != owner
-                {
+                if config::row_owner(&row).unwrap_or(&first) != owner {
                     continue;
                 }
                 let id = config::string(&row, "id")?.to_owned();
@@ -800,12 +792,7 @@ fn channel_config(app: &App, user: &str, kind: &str) -> Result<Option<String>> {
         if row["type"].as_str() != Some(kind) || row["enabled"] != true || row["active"] != true {
             continue;
         }
-        if row["user_id"]
-            .as_str()
-            .filter(|u| !u.is_empty())
-            .unwrap_or(&first)
-            != user
-        {
+        if config::row_owner(&row).unwrap_or(&first) != user {
             continue;
         }
         let id = config::string(&row, "id")?.to_owned();

@@ -1004,6 +1004,12 @@ fn reference<'a>(v: &'a Value, field: &str) -> Option<&'a str> {
         .as_str()
         .filter(|s| !s.is_empty() && *s != "__none__")
 }
+/// The user a row names as its owner, if it names one. The TypeScript app seeds its channel rows
+/// with the `__none__` sentinel in `user_id`, so those rows name nobody and belong to the profile's
+/// owner — never to a user called `__none__`.
+pub(crate) fn row_owner(row: &Value) -> Option<&str> {
+    reference(row, "user_id")
+}
 pub fn wire_model<'a>(provider: &str, model: &'a str) -> &'a str {
     if ["nvidia", "openrouter", "opencode-go", "groq", "modelscope"].contains(&provider) {
         model.strip_prefix(&format!("{provider}/")).unwrap_or(model)
@@ -1546,5 +1552,20 @@ mod ollama_ctx_tests {
         );
         assert_eq!(super::ollama_num_ctx(&json!({}), &json!({})), None);
         assert_eq!(super::ollama_num_ctx(&json!({}), &model(0)), None);
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_none_sentinel_names_nobody_and_a_real_id_names_its_user() {
+        assert_eq!(super::row_owner(&json!({"user_id": "u1"})), Some("u1"));
+        // What the TypeScript app seeds its channel rows with: nobody's, so the owner's.
+        assert_eq!(super::row_owner(&json!({"user_id": "__none__"})), None);
+        assert_eq!(super::row_owner(&json!({"user_id": ""})), None);
+        assert_eq!(super::row_owner(&json!({"user_id": null})), None);
+        assert_eq!(super::row_owner(&json!({})), None);
     }
 }

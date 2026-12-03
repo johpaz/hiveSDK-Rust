@@ -6,6 +6,7 @@ use crate::{
 };
 use hivedb_core::{ColOp, PutOptions};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 type Reply = Option<(u16, Value)>;
 fn ok(value: Value) -> Result<Reply> {
     Ok(Some((200, value)))
@@ -23,9 +24,7 @@ pub(crate) fn owner(app: &App) -> Result<String> {
     .into())
 }
 pub(crate) fn owned(row: &Value, user: &str) -> bool {
-    row["user_id"]
-        .as_str()
-        .is_none_or(|id| id.is_empty() || id == user)
+    config::row_owner(row).is_none_or(|id| id == user)
 }
 pub(crate) fn patch(
     app: &App,
@@ -44,6 +43,21 @@ fn parse(body: &[u8]) -> Result<Value> {
     } else {
         Ok(serde_json::from_slice(body)?)
     }
+}
+/// What a channel is doing right now: what its adapter reports, or — for a webhook channel, which
+/// has no connection to watch — whether its stored configuration is usable. A channel that is
+/// switched off is not doing anything, whatever its adapter said before it stopped.
+fn live_state(app: &App, channel: &Value, id: &str, live: &HashMap<String, Value>) -> Value {
+    if channel["enabled"] != true || channel["active"] != true {
+        return json!({"status":"disconnected","error":null});
+    }
+    if let Some(state) = live.get(id) {
+        return state.clone();
+    }
+    if channel["type"] == "whatsapp" {
+        return crate::whatsapp::status(app, id);
+    }
+    json!({"status":"disconnected","error":null})
 }
 pub(crate) fn route(
     app: &App,
@@ -129,6 +143,11 @@ pub(crate) fn route(
             }
             "/api/agents" => return ok(json!({"agents":crate::activity::agents(&app.db,&user)?})),
             "/api/channels" => {
+                let live: HashMap<String, Value> = app
+                    .channel_status
+                    .lock()
+                    .map(|all| all.clone())
+                    .unwrap_or_default();
                 let mut rows = vec![];
                 for channel in config::docs(&app.db, "channels")?
                     .into_iter()
@@ -144,7 +163,8 @@ pub(crate) fn route(
                             .db
                             .col_get("secrets", &format!("channel:{id}:config"))?
                             .is_some();
-                    rows.push(json!({"id":id,"type":channel["type"],"enabled":channel["enabled"]==true,"active":channel["active"]==true,"status":"disconnected","isConfigured":configured}));
+                    let state = live_state(app, &channel, &id, &live);
+                    rows.push(json!({"id":id,"type":channel["type"],"enabled":channel["enabled"]==true,"active":channel["active"]==true,"status":state["status"],"error":state["error"],"isConfigured":configured}));
                 }
                 return ok(json!({"channels":rows}));
             }
