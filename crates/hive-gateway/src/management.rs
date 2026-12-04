@@ -44,6 +44,10 @@ fn parse(body: &[u8]) -> Result<Value> {
         Ok(serde_json::from_slice(body)?)
     }
 }
+/// The channel types this gateway has a connection adapter for.
+const ADAPTERS: [&str; 5] = ["telegram", "discord", "slack", "whatsapp", "whatsapp_qr"];
+/// The types that need no adapter: the gateway itself serves them.
+const BUILT_IN: [&str; 1] = ["webchat"];
 /// What a channel is doing right now: what its adapter reports, or — for a webhook channel, which
 /// has no connection to watch — whether its stored configuration is usable. A channel that is
 /// switched off is not doing anything, whatever its adapter said before it stopped.
@@ -54,8 +58,12 @@ fn live_state(app: &App, channel: &Value, id: &str, live: &HashMap<String, Value
     if let Some(state) = live.get(id) {
         return state.clone();
     }
-    if channel["type"] == "whatsapp" {
+    let kind = channel["type"].as_str().unwrap_or_default();
+    if kind == "whatsapp" {
         return crate::whatsapp::status(app, id);
+    }
+    if !ADAPTERS.contains(&kind) && !BUILT_IN.contains(&kind) {
+        return json!({"status":"disconnected","error":"Adaptador de canal pendiente en Rust"});
     }
     json!({"status":"disconnected","error":null})
 }
@@ -485,31 +493,19 @@ pub(crate) fn route(
         }
         if col == "channels" && parts.last() == Some(&"status") && method == "GET" {
             let concrete = server::decode(parts.get(3).copied().unwrap_or_default())?;
-            if !app
+            let Some(row) = app
                 .db
                 .col_get("channels", &concrete)?
-                .is_some_and(|row| owned(&row.doc, &user))
-            {
+                .filter(|row| owned(&row.doc, &user))
+            else {
                 return fail(404, "Canal desconocido");
-            }
-            if app
-                .db
-                .col_get("channels", &concrete)?
-                .is_some_and(|row| row.doc["type"] == "whatsapp")
-            {
-                return ok(crate::whatsapp::status(app, &concrete));
-            }
-            if let Some(live) = app
+            };
+            let live: HashMap<String, Value> = app
                 .channel_status
                 .lock()
-                .map_err(|_| "Estado de canales bloqueado")?
-                .get(&concrete)
-            {
-                return ok(live.clone());
-            }
-            return ok(
-                json!({"status":"disconnected","error":"Adaptador de canal pendiente en Rust"}),
-            );
+                .map(|all| all.clone())
+                .unwrap_or_default();
+            return ok(live_state(app, &row.doc, &concrete, &live));
         }
     }
     Ok(None)
