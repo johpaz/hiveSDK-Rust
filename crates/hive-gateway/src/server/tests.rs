@@ -5812,6 +5812,14 @@ async fn delegation_narrates_real_child_execution_and_office_states_without_netw
     );
     assert!(steps.values().all(|status| *status == "done"));
     assert_eq!(turns.len(), 1);
+    // La delegación queda como `tasks` de la corrida, visibles en su detalle.
+    let runs = call(&app, Some(&app.token), "GET", "/api/runs", json!({})).1;
+    let id = runs["runs"][0]["id"].as_str().unwrap().to_owned();
+    let detail = call(&app, Some(&app.token), "GET", &format!("/api/runs/{id}"), json!({})).1;
+    let tasks = detail["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{detail}");
+    assert_eq!(tasks[0]["status"], "completed");
+    assert!(tasks[0]["name"].as_str().unwrap().contains("w1"));
 }
 
 #[tokio::test]
@@ -13396,4 +13404,46 @@ fn the_image_generator_is_chosen_from_the_models_list_like_the_other_purposes() 
             .unwrap()
             .contains(&json!("image"))
     );
+}
+
+#[tokio::test]
+async fn a_turn_is_persisted_as_a_run_with_its_traces_and_readable_through_the_runs_api() {
+    crate::mcp_servers::speed_up(100, 300);
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let server = fake_mcp(false).await;
+    put_mcp(
+        &app,
+        "ok",
+        json!({"enabled":true,"transport":"sse","url":server.url}),
+    );
+    let supervisor = tokio::spawn(crate::mcp_servers::run(app.clone()));
+    eventually("connected", || mcp_row(&app, "ok")["status"] == "connected").await;
+    let (result, _fixture, _frames) = mcp_turn(&app).await;
+    result.unwrap();
+    let get = |path: &str| call(&app, Some(&app.token), "GET", path, json!({}));
+    let list = get("/api/runs").1;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "{list}");
+    let run = &runs[0];
+    assert_eq!((run["status"].as_str(), run["kind"].as_str(), run["channel"].as_str()), (Some("completed"), Some("chat"), Some("webchat")));
+    assert_eq!(run["iterationsUsed"], 2, "una llamada a tool más la respuesta final");
+    assert!(run["finishedAt"].as_u64().is_some() && run["threadId"].as_str().unwrap().contains("/webchat/"));
+    let stats = get("/api/runs/stats").1;
+    assert_eq!((stats["total"].clone(), stats["byStatus"].clone()), (json!(1), json!({"completed":1})));
+    let detail = get(&format!("/api/runs/{}", run["id"].as_str().unwrap())).1;
+    let traces = detail["traces"].as_array().unwrap();
+    assert_eq!(traces.len(), 1, "{detail}");
+    assert_eq!(traces[0]["tool"], "mcp_ok__echo");
+    assert_eq!(traces[0]["success"], true);
+    assert!(traces[0]["input"].as_str().unwrap().contains("hola"));
+    // Nada de checkpoints en el JSON, y una corrida huérfana de otro arranque se marca interrumpida.
+    assert!(!detail.to_string().contains("state_json"));
+    app.db.col_put("agentRuns", "zombie", &json!({"id":"zombie","user_id":"u1","thread_id":"t","agent_id":"a","kind":"chat",
+        "status":"running","boot_id":"otro","created_at":1,"updated_at":1,"finished_at":null}), PutOptions::default()).unwrap();
+    crate::runs::reconcile(&app.db).unwrap();
+    assert_eq!(app.db.col_get("agentRuns", "zombie").unwrap().unwrap().doc["status"], "interrupted");
+    app.shutdown.cancel();
+    let _ = supervisor.await;
 }

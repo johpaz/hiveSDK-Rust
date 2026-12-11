@@ -42,7 +42,7 @@ const BASE: &str = "https://www.googleapis.com/auth/";
 
 pub(crate) const SERVICES: [&str; 3] = ["gmail", "calendar", "drive"];
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -223,7 +223,7 @@ pub(crate) fn connected_services(app: &App, user: &str) -> Vec<&'static str> {
 
 // ─── OAuth: code + PKCE ──────────────────────────────────────────────────────
 
-fn random_url_safe(bytes: usize) -> String {
+pub(crate) fn random_url_safe(bytes: usize) -> String {
     let mut buffer = vec![0u8; bytes];
     SystemRandom::new()
         .fill(&mut buffer)
@@ -232,7 +232,7 @@ fn random_url_safe(bytes: usize) -> String {
 }
 
 /// `(verifier, challenge)`: the challenge is the verifier's SHA-256 (method S256).
-fn pkce() -> (String, String) {
+pub(crate) fn pkce() -> (String, String) {
     let verifier = random_url_safe(32);
     let challenge = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()));
     (verifier, challenge)
@@ -290,7 +290,7 @@ pub(crate) fn rewrite(url: &str) -> String {
 }
 
 /// `a=1&b=2`, percent-encoded (reqwest is built here without its `form` and `query` helpers).
-fn encode_pairs<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
+pub(crate) fn encode_pairs<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
     let mut url = reqwest::Url::parse("http://localhost/").expect("URL fija");
     url.query_pairs_mut()
         .extend_pairs(pairs.iter().map(|(k, v)| (k.as_ref(), v.as_ref())));
@@ -601,7 +601,7 @@ struct OAuthState {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Ticket {
+pub(crate) enum Ticket {
     Pending,
     Done { purpose: &'static str },
     Failed(String),
@@ -638,7 +638,7 @@ fn take_state(state: Option<&str>) -> Option<OAuthState> {
     (found.expires_at > now_ms()).then_some(found)
 }
 
-fn create_ticket() -> String {
+pub(crate) fn create_ticket() -> String {
     let id = random_url_safe(32);
     if let Ok(mut h) = host().lock() {
         sweep(&mut h);
@@ -648,7 +648,7 @@ fn create_ticket() -> String {
     id
 }
 
-fn resolve_ticket(id: &str, result: Ticket) {
+pub(crate) fn resolve_ticket(id: &str, result: Ticket) {
     if let Ok(mut h) = host().lock()
         && let Some(entry) = h.tickets.get_mut(id)
     {
@@ -657,7 +657,7 @@ fn resolve_ticket(id: &str, result: Ticket) {
 }
 
 /// The state of a ticket; a final result is handed over once.
-fn poll_ticket(id: Option<&str>) -> Ticket {
+pub(crate) fn poll_ticket(id: Option<&str>) -> Ticket {
     let expired = || Ticket::Failed("expired".into());
     let (Some(id), Ok(mut h)) = (id, host().lock()) else {
         return expired();
@@ -677,7 +677,7 @@ fn poll_ticket(id: Option<&str>) -> Ticket {
 
 // ─── Redirect URI ────────────────────────────────────────────────────────────
 
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let name = host
         .rsplit_once(':')
         .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
@@ -753,7 +753,7 @@ pub(crate) fn sync_capabilities(app: &App, user: &str) {
 
 // ─── HTTP: routes ────────────────────────────────────────────────────────────
 
-fn closing_page(ok: bool, error: Option<&str>) -> Value {
+pub(crate) fn closing_page(ok: bool, error: Option<&str>) -> Value {
     let detail = match (ok, error) {
         (true, _) => "Puedes cerrar esta pestaña.",
         (_, Some("denied")) => "Cancelaste la autorización en Google.",
@@ -783,7 +783,7 @@ fn closing_page(ok: bool, error: Option<&str>) -> Value {
 const HTML: &str = "$html";
 
 /// A route reply that is a web page (the callback's closing page). See `server::respond`.
-fn html_reply(page: &str) -> Value {
+pub(crate) fn html_reply(page: &str) -> Value {
     json!({HTML: page})
 }
 

@@ -142,6 +142,7 @@ impl App {
         let db_path = fs::canonicalize(db_path)?;
         let db = Arc::new(HiveDB::open(&db_path)?);
         crate::activity::reconcile(&db)?;
+        crate::runs::reconcile(&db)?;
         let users = docs(&db, "users")?;
         let user = users
             .first()
@@ -638,6 +639,13 @@ impl App {
         Ok((key, headers))
     }
 
+    /// Identidad del usuario para el system prompt (como `# IDENTIDAD DEL USUARIO` del núcleo TS):
+    /// nombre, idioma y zona horaria del perfil. El idioma (`es`/`en`) manda sobre el idioma en que
+    /// responden el coordinador y los especialistas; sin idioma en el perfil no se añade nada.
+    pub(crate) fn identity_section(&self, user: &str) -> String {
+        identity_text(self.db.col_get("users", user).ok().flatten().map(|e| e.doc).as_ref())
+    }
+
     fn select(&self, for_user: Option<&str>, requested: Option<&str>) -> Result<Selection> {
         let Resolved {
             user,
@@ -698,6 +706,11 @@ impl App {
                 system.push_str(&format!("\nTienes {} herramientas de servidores MCP externos (prefijo mcp_). Úsalas cuando la petición lo requiera. Las que envían, crean, modifican o cancelan algo actúan sobre cuentas reales: antes de usarlas confirma con la persona los datos importantes (destinatario, fechas, contenido) y no repitas una acción cuyo resultado sea incierto.", mcp_tools.len()));
                 tools.extend(mcp_tools);
             }
+            let connector_tools = crate::connectors::tool_specs(self);
+            if !connector_tools.is_empty() {
+                system.push_str(&crate::connectors::prompt_section(self));
+                tools.extend(connector_tools);
+            }
             if let Some(offer) = crate::ocr::offer(self) {
                 system.push_str(&offer.guidance);
                 tools.push(offer.tool);
@@ -753,6 +766,7 @@ impl App {
             }
             system.push_str("\nPuedes crear formularios y tarjetas en el Panel interactivo con las herramientas a2ui. Crea la superficie, envía componentes completos con raíz root y datos enlazados. Las acciones de los botones llegarán como un nuevo turno. No afirmes que una acción externa se ejecutó por mostrar un panel.");
         }
+        system.push_str(&self.identity_section(&user));
         let policy = turn_policy(&agent, workers.len())?;
         let mut engine_policy = json!({"max_output_tokens":output_cap(provider, model),"max_tool_calls":policy.max_tool_calls});
         let mut max_turns = agent_iterations(&agent)?;
@@ -1567,5 +1581,47 @@ mod owner_tests {
         assert_eq!(super::row_owner(&json!({"user_id": ""})), None);
         assert_eq!(super::row_owner(&json!({"user_id": null})), None);
         assert_eq!(super::row_owner(&json!({})), None);
+    }
+}
+
+/// Texto de [`App::identity_section`] a partir de la fila del usuario.
+pub(crate) fn identity_text(user: Option<&Value>) -> String {
+    let Some(user) = user else { return String::new() };
+    let field = |name: &str| user[name].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let mut lines = vec![];
+    if let Some(name) = field("name") {
+        lines.push(format!("Nombre: {name}"));
+    }
+    let language = field("language");
+    if let Some(language) = language {
+        lines.push(format!("Idioma: {language}"));
+    }
+    if let Some(zone) = field("timezone") {
+        lines.push(format!("ZonaHoraria: {zone}"));
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    let rule = match language.map(|l| l.to_lowercase()) {
+        Some(l) if l.starts_with("en") => "\nReply to the user in English, whatever language the instructions above are written in.",
+        Some(l) if l.starts_with("es") => "\nResponde a la persona en español neutro, sin voseo.",
+        _ => "",
+    };
+    format!("\n# IDENTIDAD DEL USUARIO\n\n{}{rule}\n", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::identity_text;
+    use serde_json::json;
+
+    #[test]
+    fn el_idioma_del_perfil_manda_sobre_la_respuesta() {
+        let es = identity_text(Some(&json!({"name":"Ana","language":"es","timezone":"America/Bogota"})));
+        assert!(es.contains("Idioma: es") && es.contains("español neutro") && es.contains("ZonaHoraria: America/Bogota"));
+        let en = identity_text(Some(&json!({"name":"Ana","language":"en"})));
+        assert!(en.contains("Idioma: en") && en.contains("Reply to the user in English"));
+        assert_eq!(identity_text(Some(&json!({"name":null,"language":""}))), "");
+        assert_eq!(identity_text(None), "");
     }
 }

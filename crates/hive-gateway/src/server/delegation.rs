@@ -86,6 +86,7 @@ pub(super) async fn execute<P: TurnProvider>(
         Ok((queue, group))
     })
     .await?;
+    let tracked = (app.clone(), context.thread.clone(), context.actor.clone());
     let mut pool = WorkerPool::new(queue.clone(), format!("gateway:{execution_id}"))?;
     let kind = config::string(&group, "specialist_kind")?;
     let executor = Arc::new(ChildExecutor {
@@ -136,7 +137,9 @@ pub(super) async fn execute<P: TurnProvider>(
             return Err(format!("Delegación incierta; requiere reconciliación: {details}").into());
         }
         if report["ready"] == true {
-            return Ok(tool_result(&report, grouped));
+            let result = tool_result(&report, grouped);
+            crate::runs::record_tasks(&tracked.0, &tracked.1, &tracked.2, &result);
+            return Ok(result);
         }
         if report["cancelled"] == true {
             return Err("Grupo de delegación cancelado".into());

@@ -64,7 +64,12 @@ fn desired(app: &App) -> (Value, HashMap<String, String>) {
                     notes.insert(id.to_owned(), "falta la URL".into());
                     continue;
                 };
-                let headers: BTreeMap<String, String> = row["headers"]
+                // Un conector OAuth sin tokens aún no se conecta: queda a la espera de la autorización.
+                if row["auth"] == "oauth" && !crate::connectors::has_tokens(app, id) {
+                    notes.insert(id.to_owned(), "needs_auth".into());
+                    continue;
+                }
+                let mut headers: BTreeMap<String, String> = row["headers"]
                     .as_object()
                     .map(|h| {
                         h.iter()
@@ -72,6 +77,11 @@ fn desired(app: &App) -> (Value, HashMap<String, String>) {
                             .collect()
                     })
                     .unwrap_or_default();
+                if row["auth"] == "oauth"
+                    && let Some(token) = crate::connectors::bearer(app, id)
+                {
+                    headers.insert("Authorization".into(), token);
+                }
                 set.insert(
                     id.to_owned(),
                     json!({"transport":transport,"url":url,"headers":headers,"timeout_ms":20_000,
@@ -92,12 +102,19 @@ fn desired(app: &App) -> (Value, HashMap<String, String>) {
     (Value::Object(set), notes)
 }
 
+/// Aplica ya el conjunto deseado (al terminar la autorización de un conector, sin esperar al ciclo).
+pub(crate) async fn sync_now(app: &App) {
+    let (set, _) = desired(app);
+    let _ = tokio::time::timeout(Duration::from_secs(60), app.mcp.apply(set, 2_000)).await;
+}
+
 /// Keeps the manager in step with the rows: applies a changed set, and tries a failed or closed server
 /// again now and then (the manager itself never reconnects on its own).
 pub(crate) async fn run(app: Arc<App>) {
     let mut applied = String::new();
     let mut attempts: HashMap<String, Instant> = HashMap::new();
     loop {
+        crate::connectors::refresh_due(&app).await;
         let (set, notes) = desired(&app);
         if let Ok(mut all) = app.mcp_notes.lock() {
             *all = notes;
@@ -207,6 +224,10 @@ pub(crate) fn tool_specs(app: &App) -> Vec<Value> {
         let (Some(server), Some(name)) = (tool["server"].as_str(), tool["tool"].as_str()) else {
             continue;
         };
+        // Las tools de los conectores se descubren con connector_search, no van en la lista inicial.
+        if crate::connectors::is_connector_server(app, server) {
+            continue;
+        }
         let Some(wire) = wire(server, name) else {
             continue;
         };
@@ -243,6 +264,11 @@ fn tool_failed(result: &Value) -> bool {
 
 /// Run one call and say what happened in terms the model can act on. Never retried.
 pub(crate) async fn execute(app: &Arc<App>, server: &str, tool: &str, arguments: Value) -> Value {
+    // Los conectores piden confirmación de las acciones de escritura; `confirmed` no llega al servidor.
+    let arguments = match crate::connectors::gate_call(app, server, tool, &arguments) {
+        Ok(clean) => clean,
+        Err(pending) => return pending,
+    };
     let request =
         match app
             .mcp

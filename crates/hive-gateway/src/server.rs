@@ -168,6 +168,21 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return respond(&mut socket, code, value).await;
     }
     // Google: the browser comes back to the callback and the app polls its ticket, neither with a token.
+    if crate::connectors::is_public(request.method().as_str(), request.uri().path()) {
+        let host = request
+            .headers()
+            .get("host")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("127.0.0.1")
+            .to_owned();
+        let forwarded = request.headers().contains_key("x-forwarded-for")
+            || request.headers().contains_key("x-forwarded-host");
+        let query = query(request.uri().query().unwrap_or_default())?;
+        let host = if forwarded { "proxied.invalid".to_owned() } else { host };
+        let (code, value) =
+            crate::connectors::public(&app, &host, request.uri().path(), &query).await;
+        return respond(&mut socket, code, value).await;
+    }
     if crate::google::is_public(request.method().as_str(), request.uri().path()) {
         let host = request
             .headers()
@@ -267,6 +282,18 @@ async fn respond<S: AsyncWrite + Unpin>(socket: &mut S, code: u16, value: Value)
     }
     // A string body is sent as plain text (WhatsApp's verification must echo its challenge as is); a page (the
     // Google callback's closing one) as HTML.
+    if let Some(target) = value["$redirect"].as_str() {
+        let head = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
+            target.replace(['\r', '\n'], "")
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            socket.write_all(head.as_bytes()).await?;
+            socket.shutdown().await
+        })
+        .await??;
+        return Ok(());
+    }
     let (body, kind) = match (&value, crate::google::decode_html(&value)) {
         (_, Some(page)) => (page.to_owned(), "text/html; charset=utf-8"),
         (Value::String(text), _) => (text.clone(), "text/plain; charset=utf-8"),
@@ -414,6 +441,9 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
         .get("host")
         .and_then(|h| h.to_str().ok())
         .unwrap_or("127.0.0.1");
+    if let Some(response) = crate::connectors::route(app, host, method, path, req.body(), user)? {
+        return Ok(response);
+    }
     if let Some(response) = crate::google::route(app, host, method, path, req.body())? {
         return Ok(response);
     }
@@ -473,6 +503,17 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
     if method == "GET"
         && let Some(response) =
             crate::conversations::route(app, path, &query(req.uri().query().unwrap_or(""))?, user)?
+    {
+        return Ok(response);
+    }
+    if method == "GET"
+        && let Some(response) = crate::runs::route(
+            app,
+            path,
+            req.uri().query().unwrap_or(""),
+            user,
+            now(),
+        )?
     {
         return Ok(response);
     }
@@ -1451,6 +1492,9 @@ async fn drive_turn<P: TurnProvider>(
         attachments,
     };
     let root_id = context.objective_id.clone();
+    let run_thread = context.thread.clone();
+    let run_max = config::string(&context.actor, "id").ok().and(context.actor["max_iterations"].as_u64()).unwrap_or(10);
+    crate::runs::begin(&app, &run_thread, &context.actor, run_max);
     let result = run_engine(
         app.clone(),
         handle,
@@ -1461,6 +1505,11 @@ async fn drive_turn<P: TurnProvider>(
         cancel.clone(),
     )
     .await;
+    match (&result, cancel.is_cancelled()) {
+        (_, true) => crate::runs::finish(&app, &run_thread, "aborted", None),
+        (Err(e), false) => crate::runs::finish(&app, &run_thread, "failed", Some(&e.to_string())),
+        (Ok(_), false) => crate::runs::finish(&app, &run_thread, "completed", None),
+    }
     if cancel.is_cancelled() {
         tokio::task::spawn_blocking(move || -> Result<()> {
             app.store_handle(&turn_user)?
@@ -2112,7 +2161,7 @@ async fn run_loop<P: TurnProvider>(
                         )
                         .await?;
                     let result = crate::ocr::execute(&app, call.arguments.clone(), cancel).await;
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2171,7 +2220,7 @@ async fn run_loop<P: TurnProvider>(
                         _ = cancel.cancelled() => json!({"ok":false,"error":"cancelado"}),
                         result = crate::google::execute(&app, &context.user, folder.as_deref(), &call.name, call.arguments.clone()) => result,
                     };
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     let pending = result["needs_confirmation"] == true;
                     output
                         .send(
@@ -2228,7 +2277,7 @@ async fn run_loop<P: TurnProvider>(
                         )
                         .await?;
                     let result = crate::video::tool::execute(&app, &context.user, &call.arguments);
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2286,7 +2335,7 @@ async fn run_loop<P: TurnProvider>(
                         &mut turn_images,
                     )
                     .await;
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2345,7 +2394,7 @@ async fn run_loop<P: TurnProvider>(
                         cancel,
                     )
                     .await;
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2394,7 +2443,7 @@ async fn run_loop<P: TurnProvider>(
                     let result =
                         crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel)
                             .await;
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2426,6 +2475,27 @@ async fn run_loop<P: TurnProvider>(
                 }
                 // A tool of an MCP server (the policy already had its say above). Claimed first, run once,
                 // never retried: its outcome may be unknown, and it may have sent an email.
+                if crate::connectors::is_tool(&call.name) && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    let result = if call.name == crate::connectors::SEARCH_TOOL {
+                        crate::connectors::search(&app, &call.arguments)
+                    } else {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => return Err("Turno cancelado durante un conector".into()),
+                            result = crate::connectors::call(&app, &call.arguments) => result,
+                        }
+                    };
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
                 if call.name.starts_with(crate::mcp_servers::TOOL_PREFIX)
                     && context.depth == 0
                     && let Some((server, tool)) = crate::mcp_servers::resolve(&app, &call.name)
@@ -2452,7 +2522,7 @@ async fn run_loop<P: TurnProvider>(
                         _ = cancel.cancelled() => return Err("Turno cancelado durante una herramienta MCP".into()),
                         result = crate::mcp_servers::execute(&app, &server, &tool, call.arguments.clone()) => result,
                     };
-                    evidence.push(crate::oracle::evidence(&call.name, &result));
+                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
                     output
                         .send(
                             progress
@@ -2504,7 +2574,7 @@ async fn run_loop<P: TurnProvider>(
                     cancel.clone(),
                 )
                 .await?;
-                evidence.push(crate::oracle::evidence(&tool_name, &result));
+                evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &tool_name, &Value::Null, &result));
                 frame = dispatch(
                     &handle,
                     json!({"op":"advance","execution_id":execution_id,
