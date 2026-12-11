@@ -1,6 +1,16 @@
 # Changelog
 
-## Sin publicar
+## 0.1.2
+
+### Conectores, ejecuciones e idioma
+
+Llevado desde la app `hive` 1.2.6 y 1.2.7.
+
+- **Conectores.** Catálogo de 29 conectores MCP remotos con OAuth (descubrimiento RFC 9728/8414, registro dinámico como cliente público y PKCE S256) más los 3 de Google. Rutas `GET /api/connectors`, `POST /api/connectors/<id>/connect|disconnect`, `PUT /api/connectors/<id>/confirm` y las públicas `GET /api/connectors/oauth/callback|ticket`. Tokens cifrados en el almacén de secretos; el conector se crea deshabilitado y se habilita al terminar la autorización. Confirmación de tools de escritura (`writes`, `always`, `never`; `always` por defecto en dinero e infraestructura). El coordinador los usa con `connector_search` y `connector_call`.
+- **Ejecuciones.** `GET /api/runs`, `/api/runs/stats` y `/api/runs/<id>`, con el mismo JSON que el gateway TypeScript. El gateway guarda cada turno en `agentRuns`, `traces` y `tasks`. Las corridas `running` de un arranque anterior pasan a `interrupted`. Por ahora todas se guardan como `chat` y `tokens_used` queda en 0.
+- **Idioma.** El prompt del coordinador y de los especialistas incluye nombre, idioma y zona horaria del perfil, con la regla de responder en ese idioma.
+
+## 0.1.1
 
 ### Imágenes, voz local con Kitten y archivos visibles
 
