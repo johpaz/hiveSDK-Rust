@@ -84,7 +84,7 @@ pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
     }) {
         return Err("allowed_numbers: números con prefijo de país (6 a 15 dígitos)".into());
     }
-    // Sin lista el canal escucha pero no ejecuta nada: a quien escribe solo se le dice su número.
+    // Sin lista el canal responde a cualquier número que le escriba (como en Hive).
     if value["allowed_numbers"]
         .as_array()
         .is_some_and(|n| n.len() > 1000)
@@ -388,10 +388,6 @@ async fn answer(
     else {
         return;
     };
-    if settings.allowed.is_empty() {
-        let _ = send(&client, &settings, &from, &format!("Tu número es {from}. Añádelo en Ajustes → Canales → WhatsApp (números permitidos) para que pueda responderte.")).await;
-        return;
-    }
     let mut text = text;
     let mut attachments = vec![];
     match media {
@@ -455,7 +451,8 @@ async fn answer(
         reply = turn => reply,
         () = typing => unreachable!("the typing loop never ends"),
     };
-    let _ = send(&client, &settings, &from, &channels::reply_text(reply)).await;
+    let formatted = crate::markup::convert(&channels::reply_text(reply), crate::markup::Dialect::WhatsApp);
+    let _ = send(&client, &settings, &from, &formatted).await;
 }
 
 /// `(status, body)` for a request to `/webhook/whatsapp/{id}`. A string body is sent as plain text.

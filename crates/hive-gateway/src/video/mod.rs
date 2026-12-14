@@ -896,7 +896,7 @@ pub(crate) fn route(
         },
         ("POST", [id, "approve"]) => reply(approve_project(app, user, id), 200),
         ("POST", [id, "revoke"]) => reply(revoke_approval(app, user, id), 200),
-        ("POST", [id, job @ ("music" | "redub" | "produce")]) => {
+        ("POST", [id, job @ ("music" | "voice" | "redub" | "produce")]) => {
             // The production runs in the background and needs the shared handle of the gateway (set by the server).
             let Some(shared) = current() else {
                 return Ok(Some((
@@ -907,6 +907,7 @@ pub(crate) fn route(
             reply(
                 match *job {
                     "music" => produce::start_music(&shared, user, id),
+                    "voice" => produce::start_voice(&shared, user, id),
                     "redub" => produce::start_redub(&shared, user, id),
                     _ => produce::start_production(&shared, user, id),
                 },

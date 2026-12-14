@@ -9126,13 +9126,14 @@ async fn every_channel_shares_the_approval_question_and_an_expired_one_stops_cat
 }
 
 #[tokio::test]
-async fn a_telegram_bot_without_allowed_chats_only_tells_each_chat_its_id() {
+async fn a_telegram_bot_without_allowed_chats_answers_any_private_chat_but_never_a_group() {
     let (llm_url, llm_seen, llm) = provider().await;
     let home = tempfile::tempdir().unwrap();
     seed(home.path(), &llm_url);
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
     let telegram = fake_telegram().await;
     telegram.push(10, 777, "hola", false);
+    telegram.push(11, -100, "hola grupo", false);
     add_telegram(
         &app,
         "tg1",
@@ -9140,14 +9141,16 @@ async fn a_telegram_bot_without_allowed_chats_only_tells_each_chat_its_id() {
         json!({"botToken":"123:SECRET","allowed_chat_ids":[],"api_base":telegram.base,"poll_timeout_s":1}),
     );
     let supervisor = tokio::spawn(crate::telegram::run(app.clone()));
-    eventually("the chat is told its id", || {
+    eventually("the private chat gets the agent's answer", || {
         telegram
             .sent()
             .iter()
-            .any(|(chat, text)| *chat == 777 && text.contains("777"))
+            .any(|(chat, text)| *chat == 777 && text == "Hola Rust")
     })
     .await;
-    assert!(llm_seen.lock().unwrap().is_empty(), "the model is never asked");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(telegram.sent().len(), 1, "a group is never answered in open mode");
+    assert_eq!(llm_seen.lock().unwrap().len(), 1);
     supervisor.abort();
     telegram.task.abort();
     llm.abort();
@@ -9548,6 +9551,11 @@ async fn fake_discord() -> FakeDiscord {
                     .await;
                     return;
                 }
+                // `GET /guilds/<id>/members/<bot>`: the bot's own roles.
+                if request.uri().path().contains("/members/") {
+                    let _ = respond(&mut socket, 200, json!({"roles":["r1"]})).await;
+                    return;
+                }
                 // «escribiendo…» no es una respuesta.
                 if request.uri().path().ends_with("/typing") {
                     let _ = respond(&mut socket, 204, Value::Null).await;
@@ -9603,6 +9611,52 @@ fn status_of(app: &App, id: &str) -> Value {
         .get(id)
         .cloned()
         .unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn an_open_discord_bot_answers_direct_messages_and_mentions_but_not_other_server_talk() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let discord = fake_discord().await;
+    add_channel(&app, "discord", "dc1", discord.config(&[]));
+    let supervisor = tokio::spawn(crate::discord::run(app.clone()));
+    eventually("the bot is connected", || {
+        status_of(&app, "dc1")["status"] == "connected"
+    })
+    .await;
+    // Talk in a server that does not mention the bot: ignored.
+    let _ = discord.push.send(json!({"channel_id":"300","guild_id":"g1","author":{"id":"5"},"content":"charla entre personas","type":0}));
+    // Mentioned in a server: answered, and the mention is not part of the question.
+    let _ = discord.push.send(json!({"channel_id":"300","guild_id":"g1","author":{"id":"5"},"mentions":[{"id":"999"}],"content":"<@999> hola bot","type":0}));
+    eventually("the mention is answered", || {
+        !discord.posts.lock().unwrap().is_empty()
+    })
+    .await;
+    // The bot's own role (what the `@hive` of the picker may be): the same as mentioning it.
+    let _ = discord.push.send(json!({"channel_id":"300","guild_id":"g1","author":{"id":"5"},"mention_roles":["r1"],"content":"<@&r1> hola rol","type":0}));
+    eventually("the role mention is answered", || {
+        discord.posts.lock().unwrap().len() == 2
+    })
+    .await;
+    // Another role is not the bot.
+    let _ = discord.push.send(json!({"channel_id":"300","guild_id":"g1","author":{"id":"5"},"mention_roles":["otro"],"content":"<@&otro> aviso al equipo","type":0}));
+    // A direct message (no guild): answered too.
+    let _ = discord.push.send(json!({"channel_id":"400","author":{"id":"5"},"content":"hola por privado","type":0}));
+    eventually("the direct message is answered", || {
+        discord.posts.lock().unwrap().len() == 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(discord.posts.lock().unwrap().len(), 3);
+    let seen = llm_seen.lock().unwrap().to_vec();
+    let asked = seen.iter().map(|r| r["messages"].to_string()).collect::<Vec<_>>().join("|");
+    assert!(asked.contains("hola bot") && !asked.contains("<@999>"), "{asked}");
+    assert!(asked.contains("hola por privado") && !asked.contains("charla entre personas"), "{asked}");
+    assert!(asked.contains("hola rol") && !asked.contains("<@&r1>") && !asked.contains("aviso al equipo"), "{asked}");
+    supervisor.abort();
+    llm.abort();
 }
 
 #[tokio::test]

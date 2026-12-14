@@ -13,7 +13,11 @@ use crate::{channels, config::App};
 use futures_util::{SinkExt, StreamExt};
 use hive_agent_core::provider::CancellationToken;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio_tungstenite::tungstenite::Message;
 
 const MAX_MESSAGE_CHARS: usize = 2000;
@@ -55,8 +59,7 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
     }) {
         return Err("allowed_channel_ids: ids de canal como texto, solo dígitos".into());
     }
-    // Sin lista el bot conecta pero no ejecuta nada: a quien le escribe por mensaje directo solo le
-    // dice el id de ese canal para que lo añada.
+    // Sin lista el bot responde a mensajes directos (como en Hive); con lista, a esos canales.
     if value["allowed_channel_ids"]
         .as_array()
         .is_some_and(|ids| ids.len() > 1000)
@@ -91,6 +94,28 @@ fn network_error(error: reqwest::Error) -> String {
     } else {
         "error de red con Discord".into()
     }
+}
+
+/// The roles the bot has in a server (empty when Discord does not say).
+async fn member_roles(
+    client: &reqwest::Client,
+    settings: &Settings,
+    guild: &str,
+    bot_id: &str,
+) -> Vec<String> {
+    let response = client
+        .get(format!("{}/guilds/{guild}/members/{bot_id}", settings.api_base))
+        .header("Authorization", format!("Bot {}", settings.token))
+        .send()
+        .await;
+    let Ok(response) = response else {
+        return vec![];
+    };
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    body["roles"]
+        .as_array()
+        .map(|roles| roles.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
 }
 
 /// «escribiendo…» en el canal: Discord lo muestra unos 10 s, así que se repite cada 8.
@@ -357,6 +382,8 @@ async fn session(
     let mut heartbeat: Option<tokio::time::Interval> = None;
     let mut acknowledged = true;
     let mut bot_id = String::new();
+    // Roles del bot por servidor: una mención al rol del bot (`@hive` del selector) cuenta como mención.
+    let mut bot_roles: HashMap<String, Vec<String>> = HashMap::new();
     loop {
         let tick = async {
             match heartbeat.as_mut() {
@@ -422,20 +449,29 @@ async fn session(
                             if !ordinary || message["author"]["bot"] == true || message["webhook_id"].is_string() || author == bot_id {
                                 continue;
                             }
-                            if settings.allowed.is_empty() {
-                                // Sin lista: solo en mensajes directos, dice el id del canal para añadirlo.
-                                if message["guild_id"].is_null() {
-                                    let (client, settings, channel) = (client.clone(), settings.clone(), channel.to_owned());
-                                    tokio::spawn(async move {
-                                        let _ = send(&client, &settings, &channel, &format!("El id de este canal es {channel}. Añádelo en Ajustes → Canales → Discord (canales permitidos) para que pueda responderte.")).await;
-                                    });
+                            // Sin lista el bot responde a mensajes directos y a quien lo menciona en un
+                            // servidor (@bot); con lista, a esos canales.
+                            let mut mentioned = message["mentions"].as_array().is_some_and(|m| m.iter().any(|u| u["id"].as_str() == Some(bot_id.as_str())));
+                            if !mentioned
+                                && settings.allowed.is_empty()
+                                && let (Some(guild), Some(role_mentions)) = (message["guild_id"].as_str(), message["mention_roles"].as_array())
+                                && !role_mentions.is_empty()
+                            {
+                                if !bot_roles.contains_key(guild) {
+                                    let roles = member_roles(&client, &settings, guild, &bot_id).await;
+                                    bot_roles.insert(guild.to_owned(), roles);
                                 }
+                                mentioned = role_mentions.iter().filter_map(Value::as_str).any(|r| bot_roles[guild].iter().any(|own| own == r));
+                            }
+                            let permitted = settings.allowed.contains(channel) || (settings.allowed.is_empty() && (message["guild_id"].is_null() || mentioned));
+                            if !permitted {
                                 continue;
                             }
-                            if !settings.allowed.contains(channel) {
-                                continue;
+                            let mut cleaned = content.replace(&format!("<@{bot_id}>"), "").replace(&format!("<@!{bot_id}>"), "");
+                            for role in bot_roles.values().flatten() {
+                                cleaned = cleaned.replace(&format!("<@&{role}>"), "");
                             }
-                            let content = content.trim();
+                            let content = cleaned.trim();
                             let files: Vec<Value> = message["attachments"].as_array().map(|f| f.iter().take(channels::MAX_IMAGES).cloned().collect()).unwrap_or_default();
                             if (content.is_empty() && files.is_empty()) || content.chars().count() > 4000 {
                                 continue;

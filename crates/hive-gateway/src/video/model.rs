@@ -573,6 +573,8 @@ pub fn project_cost(p: &Value) -> Value {
         "music_usd": music,
         "total_usd": round4(estimated + images + music),
         "dialogue_chars": pending.iter().map(|s| dialogue(s)).sum::<usize>(),
+        // Scenes whose voice was never made or went stale (the voice, its settings or the text changed).
+        "voice_pending": scenes.iter().filter(|s| can_redub(s) && s["dub_key"].as_str() != Some(dub_key_for(p, s).as_str())).count(),
         "redub_stale": scenes.iter().filter(|s| can_redub(s) && s["dub_key"].as_str() != Some(dub_key_for(p, s).as_str())).count(),
         "redub_available": scenes.iter().filter(|s| can_redub(s)).count(),
         "redub_unavailable": scenes.iter().filter(|s| s["status"] == "done" && !text(s, "dialogue").trim().is_empty() && !can_redub(s)).count(),

@@ -27,6 +27,13 @@ const MAX_MESSAGE_CHARS: usize = 3500;
 const DEFAULT_API: &str = "https://slack.com/api";
 const REMEMBERED_EVENTS: usize = 500;
 
+impl Settings {
+    /// Sin lista el bot responde a mensajes directos (D…), como en Hive; con lista, a esos canales.
+    fn permits(&self, channel: &str) -> bool {
+        self.allowed.contains(channel) || (self.allowed.is_empty() && channel.starts_with('D'))
+    }
+}
+
 struct Settings {
     bot_token: String,
     /// Socket Mode only; empty in webhook mode.
@@ -94,8 +101,7 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
     }) {
         return Err("allowed_channel_ids: ids como C0123 o D0123".into());
     }
-    // Sin lista el bot conecta pero no ejecuta nada: a quien le escribe por mensaje directo solo le
-    // dice el id de ese canal para que lo añada.
+    // Sin lista el bot responde a mensajes directos (como en Hive); con lista, a esos canales.
     if value["allowed_channel_ids"]
         .as_array()
         .is_some_and(|ids| ids.len() > 1000)
@@ -551,7 +557,7 @@ async fn handle_message(
         notify,
     )
     .await;
-    let reply = channels::reply_text(answer);
+    let reply = crate::markup::convert(&channels::reply_text(answer), crate::markup::Dialect::Slack);
     match &command {
         Some(url) => {
             for part in channels::chunks(&defuse(&reply), MAX_MESSAGE_CHARS) {
@@ -590,17 +596,7 @@ fn on_event(ctx: &Ctx, event: &Value) {
     {
         return;
     }
-    if ctx.settings.allowed.is_empty() {
-        // Sin lista: solo en mensajes directos (D…), dice el id del canal para añadirlo.
-        if channel.starts_with('D') {
-            let (ctx, channel) = (ctx.clone(), channel.to_owned());
-            tokio::spawn(async move {
-                let _ = send(&ctx.client, &ctx.settings, &channel, &format!("El id de este canal es {channel}. Añádelo en Ajustes → Canales → Slack (canales permitidos) para que pueda responderte.")).await;
-            });
-        }
-        return;
-    }
-    if !ctx.settings.allowed.contains(channel) {
+    if !ctx.settings.permits(channel) {
         return;
     }
     // Answered in the thread the person wrote in.
@@ -627,7 +623,7 @@ fn on_slash(ctx: &Ctx, payload: &Value) {
     ) else {
         return;
     };
-    if !ctx.settings.allowed.contains(channel) {
+    if !ctx.settings.permits(channel) {
         return;
     }
     let text = payload["text"]
@@ -670,7 +666,7 @@ fn on_interactive(ctx: &Ctx, payload: &Value) {
         Some("hive_deny") => false,
         _ => return,
     };
-    if payload["type"] != "block_actions" || !ctx.settings.allowed.contains(channel) {
+    if payload["type"] != "block_actions" || !ctx.settings.permits(channel) {
         return;
     }
     let Some(id) = action["value"].as_str() else {

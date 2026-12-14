@@ -1335,13 +1335,17 @@ async fn produce_scene(
 
 /// Redoes ONLY the voice (and the subtitles that depend on it) of the scenes with dialogue, starting from the original
 /// clip of Gemini that was kept: no video or picture is generated again, so Gemini costs nothing (only ElevenLabs characters).
-async fn run_redub(job: Job) {
+/// `force`: redo every scene that can be redone; otherwise only the ones whose voice is missing or stale. Either way the
+/// background music is added if the reel asks for it and has none.
+async fn run_redub(job: Job, force: bool) {
     let result: Result<(), String> = async {
         let mut p = job.project().map_err(|e| e.message)?;
         let voice_ok = gemini::eleven_key(&job.app).is_some();
         let total = p["scenes"].as_array().map_or(0, Vec::len);
-        let targets: Vec<String> = p["scenes"].as_array().into_iter().flatten().filter(|s| can_redub(s)).filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
-        job.note("step", None, &format!("Rehago la voz de {} escena{} con el clip original de Gemini: no se vuelve a generar video.", targets.len(), if targets.len() == 1 { "" } else { "s" }));
+        let targets: Vec<String> = p["scenes"].as_array().into_iter().flatten().filter(|s| can_redub(s) && (force || s["dub_key"].as_str() != Some(dub_key_for(&p, s).as_str()))).filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
+        if !targets.is_empty() {
+            job.note("step", None, &format!("{} la voz de {} escena{} con el clip original de Gemini: no se vuelve a generar video.", if force { "Rehago" } else { "Pongo" }, targets.len(), if targets.len() == 1 { "" } else { "s" }));
+        }
         for sid in targets {
             let scene = p["scenes"].as_array().and_then(|a| a.iter().find(|s| s["id"] == sid)).cloned().ok_or("una escena desapareció")?;
             let n = scene_index(&p, &sid);
@@ -1364,9 +1368,10 @@ async fn run_redub(job: Job) {
                 Ok(())
             })
             .map_err(|e| e.message)?;
-            job.note("done", Some(n), &format!("{} · Voz rehecha.", label(n, total)));
+            job.note("done", Some(n), &format!("{} · {}", label(n, total), if force { "Voz rehecha." } else { "Voz lista." }));
             p = job.project().map_err(|e| e.message)?;
         }
+        ensure_music(&job, false).await;
         finalize_reel(&job).await
     }
     .await;
@@ -1399,7 +1404,8 @@ fn spawn(job: Job, kind: &'static str) {
         match rt {
             Ok(rt) => rt.block_on(async {
                 match kind {
-                    "redub" => run_redub(job).await,
+                    "redub" => run_redub(job, true).await,
+                    "voice" => run_redub(job, false).await,
                     "music" => run_music(job).await,
                     _ => run_production(job).await,
                 }
@@ -1508,6 +1514,28 @@ pub(crate) fn start_redub(app: &Arc<App>, user: &str, id: &str) -> Result<Value,
         return Err(busy());
     }
     begin(app, user, id, "redub")
+}
+
+/// Puts the voice where it is missing (and the music): no video is generated and it needs no cost approval.
+pub(crate) fn start_voice(app: &Arc<App>, user: &str, id: &str) -> Result<Value, StudioError> {
+    if is_producing(id) {
+        return Err(busy());
+    }
+    let (p, _) = load(app, user, id)?;
+    let scenes: Vec<&Value> = p["scenes"].as_array().into_iter().flatten().collect();
+    let music_possible = p["style"]["music"]["enabled"] == true && scenes.iter().any(|s| s["status"] == "done");
+    if !scenes.iter().any(|s| can_redub(s)) && !music_possible {
+        let message = if scenes.iter().any(|s| s["status"] == "done" && !text(s, "dialogue").trim().is_empty()) {
+            "Estas escenas se hicieron antes de guardar el clip original, así que para cambiarles la voz hay que volver a generarlas."
+        } else {
+            "No hay escenas terminadas con diálogo a las que ponerles la voz."
+        };
+        return Err(StudioError { message: message.into(), code: "invalid" });
+    }
+    if !claim(id) {
+        return Err(busy());
+    }
+    begin(app, user, id, "voice")
 }
 
 pub(crate) fn start_music(app: &Arc<App>, user: &str, id: &str) -> Result<Value, StudioError> {

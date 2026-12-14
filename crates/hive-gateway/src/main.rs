@@ -15,6 +15,7 @@ mod images;
 mod integrations;
 mod kitten;
 mod management;
+mod markup;
 mod mcp_servers;
 mod meetings;
 mod model_catalog;

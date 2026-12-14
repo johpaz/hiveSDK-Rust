@@ -21,6 +21,14 @@ const MAX_TEXT_CHARS: usize = 4096;
 /// Messages of one chat waiting behind a running turn.
 const WORKER_QUEUE: usize = 16;
 
+impl Settings {
+    /// Sin lista de chats el bot está abierto a cualquier chat privado (como en Hive); con lista,
+    /// solo a esos chats.
+    fn permits(&self, chat: i64) -> bool {
+        self.allowed.contains(&chat) || (self.allowed.is_empty() && chat > 0)
+    }
+}
+
 struct Settings {
     token: String,
     allowed: HashSet<i64>,
@@ -41,8 +49,7 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
         .as_array()
         .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
-    // Sin lista el bot conecta pero no ejecuta nada: solo le dice a quien le escribe cuál es su
-    // chat id, para que lo añada (en Hive el bot arrancaba abierto; aquí nunca).
+    // Sin lista el bot queda abierto a cualquier chat privado, como en Hive; con lista, solo a esos.
     if value["allowed_chat_ids"]
         .as_array()
         .is_some_and(|ids| ids.len() > 1000 || ids.iter().any(|id| !id.is_i64()))
@@ -110,6 +117,25 @@ async fn call(
             description.chars().take(200).collect::<String>()
         ),
     })
+}
+
+/// The agent's answer, as Telegram HTML (headings, bold, code, links…). Telegram refuses HTML it
+/// cannot parse, so that piece is sent again as plain text instead of being lost.
+async fn send_markdown(client: &reqwest::Client, settings: &Settings, chat: i64, markdown: &str) {
+    // Tags and escapes add length: cut the Markdown shorter than Telegram's limit.
+    for part in channels::chunks(markdown, 3000) {
+        let html = crate::markup::convert(&part, crate::markup::Dialect::Telegram);
+        let formatted = call(
+            client,
+            settings,
+            "sendMessage",
+            json!({"chat_id":chat,"text":html,"parse_mode":"HTML","link_preview_options":{"is_disabled":true}}),
+        )
+        .await;
+        if formatted.is_err() {
+            let _ = send(client, settings, chat, &part).await;
+        }
+    }
 }
 
 async fn send(
@@ -375,17 +401,7 @@ async fn handle(
     if message["from"]["is_bot"] == true {
         return;
     }
-    if settings.allowed.is_empty() && chat > 0 {
-        let _ = send(
-            client,
-            settings,
-            chat,
-            &format!("Tu chat id es {chat}. Añádelo en Ajustes → Canales → Telegram (chats permitidos) para que pueda responderte."),
-        )
-        .await;
-        return;
-    }
-    if !settings.allowed.contains(&chat) {
+    if !settings.permits(chat) {
         return;
     }
     let mut attachments = vec![];
@@ -463,7 +479,7 @@ async fn handle(
         answer = turn => answer,
         () = typing => unreachable!("the typing loop never ends"),
     };
-    reply(&channels::reply_text(answer)).await
+    send_markdown(client, settings, chat, &channels::reply_text(answer)).await;
 }
 
 async fn poll(
@@ -493,6 +509,11 @@ async fn poll(
     let mut offset = load_offset(&app, &id);
     let mut failures = 0u32;
     channels::set_status(&app, &id, "connecting", None);
+    // El token se valida con getMe: así el canal figura «connected» al instante y no hasta que
+    // termina la primera consulta larga (hasta 25 s).
+    if call(&client, &settings, "getMe", json!({})).await.is_ok() {
+        channels::set_status(&app, &id, "connected", None);
+    }
     while !cancel.is_cancelled() {
         let request =
             json!({"offset":offset,"timeout":settings.poll_seconds,"allowed_updates":["message"]});
@@ -540,7 +561,7 @@ async fn poll(
                     // The answer to an approval this chat was asked is read here, not queued behind
                     // the very turn that is waiting for it.
                     if let (Some(chat), Some(text)) = (chat, message["text"].as_str())
-                        && settings.allowed.contains(&chat)
+                        && settings.permits(chat)
                         && message["from"]["is_bot"] != true
                         && let Some(reply) = channels::answer_pending(
                             &app,
@@ -575,7 +596,7 @@ async fn poll(
                     });
                     if queue.try_send(update.clone()).is_err()
                         && let Some(chat) = chat
-                        && settings.allowed.contains(&chat)
+                        && settings.permits(chat)
                     {
                         let _ = send(
                             &client,

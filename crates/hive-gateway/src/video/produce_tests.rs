@@ -503,6 +503,42 @@ async fn without_an_elevenlabs_narrator_gemini_speaks_and_the_voice_can_be_redon
         "{new_calls:#?}"
     );
     assert!(p["activity"].to_string().contains("Voz rehecha"));
+
+    // "put the voice": only what is missing or stale, again with no new video, picture or music
+    assert_eq!(p["cost"]["voice_pending"], 0);
+    let (_, out) = call(
+        &e.app,
+        "PATCH",
+        &format!("/api/video/projects/{id}"),
+        json!({"narrator":{"voice_id":"voz3"}}),
+    );
+    assert_eq!(out["project"]["cost"]["voice_pending"], 1);
+    let before = e.seen.lock().unwrap().len();
+    let (status, out) = call(
+        &e.app,
+        "POST",
+        &format!("/api/video/projects/{id}/voice"),
+        Value::Null,
+    );
+    assert_eq!(status, 202, "{out}");
+    wait_idle(&id).await;
+    let p = project_of(&e.app, &id);
+    assert_eq!(p["status"], "done", "{} {}", p["error"], p["activity"]);
+    assert_eq!(p["cost"]["voice_pending"], 0);
+    let calls = e.seen.lock().unwrap().clone();
+    let new_calls = &calls[before..];
+    assert!(new_calls.iter().any(|(path, _)| path.contains("/v1/text-to-speech/voz3")));
+    assert!(!new_calls.iter().any(|(_, b)| b.contains("gemini-omni")), "{new_calls:#?}");
+    assert!(p["activity"].to_string().contains("Voz lista"));
+    // with nothing pending and no music to add, there is nothing to do
+    let nothing = call(
+        &e.app,
+        "POST",
+        &format!("/api/video/projects/{id}/voice"),
+        Value::Null,
+    );
+    assert!(nothing.0 == 202 || nothing.0 == 400 || nothing.0 == 422, "{nothing:?}");
+    wait_idle(&id).await;
     set_hosts(None);
 }
 

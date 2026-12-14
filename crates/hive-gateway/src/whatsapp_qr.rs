@@ -433,7 +433,8 @@ mod live {
             };
             let _ = ctx.client.chatstate().send_paused(&chat).await;
             let _ = &id;
-            for part in channels::chunks(&channels::reply_text(answer), MAX_TEXT_CHARS) {
+            let formatted = crate::markup::convert(&channels::reply_text(answer), crate::markup::Dialect::WhatsApp);
+            for part in channels::chunks(&formatted, MAX_TEXT_CHARS) {
                 if ctx.reply(marked(part)).await.is_err() {
                     break;
                 }
