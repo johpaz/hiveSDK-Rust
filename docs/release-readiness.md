@@ -58,9 +58,9 @@ La investigación está en third_party/review-evidence.json, ligada al hash de C
 
 Hay workflows preparados para las seis. GNU y musl x64 cuentan con evidencia local del código actual en versiones mínimas/recientes y contenedores limpios. Falta ejecutar las otras cuatro plataformas y la matriz remota completa. Estas compilaciones/instalaciones no certifican las demás.
 
-## 3. Dependencia Git y crates.io
+## 3. HiveDB y crates.io
 
-hivedb-core se fija a un commit remoto. Cargo package no permite publicar ese crate del motor con una dependencia exclusivamente Git sin resolver su distribución. Falta publicar versiones apropiadas de HiveDB en un registro compatible o elegir y validar un empaquetado permitido. Los consumidores de npm/wheel precompilados no necesitan compilar HiveDB; este punto afecta al build y a la publicación de los crates Rust acordados en el plan.
+**Actualización del 14 de diciembre:** `hivedb-core` (e `hivedb-index`) 0.7.3 ya están publicados en crates.io y el SDK los usa desde el registro (`hivedb-core = "0.7.3"`); la dependencia Git desapareció y ya no bloquea `cargo publish`. `cargo publish --dry-run -p hive-agent-core` pasa. `hive-gateway-rust` solo se puede verificar cuando `hive-agent-core` 0.1.2 esté publicado (hoy el registro tiene 0.1.0 y 0.1.1).
 
 ## 4. Repositorio, ejecución remota y publicación
 
