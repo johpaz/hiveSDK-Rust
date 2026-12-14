@@ -315,18 +315,13 @@ pub(crate) fn route(
             }
             // The Google specialists only make sense while their service is connected.
             if body.get("enabled").is_some_and(|e| *e == true)
-                && let Some(service) = match id.as_str() {
-                    "google_mail_agent" => Some("gmail"),
-                    "google_calendar_agent" => Some("calendar"),
-                    "google_drive_agent" => Some("drive"),
-                    _ => None,
-                }
+                && let Some(service) = crate::google::service_of_agent(&id)
                 && !crate::google::connected_services(app, &user).contains(&service)
             {
-                return fail(
+                return Ok(Some((
                     409,
-                    "Conecta tu cuenta de Google en tu perfil antes de activar este agente.",
-                );
+                    json!({"ok":false,"error":"Conecta tu cuenta de Google en Ajustes → Perfil para activar este agente.","needs_google":true}),
+                )));
             }
             if body
                 .get("maxIterations")

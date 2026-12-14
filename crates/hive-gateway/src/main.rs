@@ -81,6 +81,9 @@ async fn run() -> Result<()> {
     let state = Arc::new(config::App::open(home)?);
     // The rows this gateway needs when it runs alone, and Piper's move to Kitten (only what is absent).
     seed::ensure(&state)?;
+    if let Ok(owner) = state.owner_id() {
+        google::sync_capabilities(&state, &owner, google::SyncReason::Boot);
+    }
     // The local voice comes up by itself only when it is already installed (a download is the person's call).
     kitten::autostart(&state);
     if args == ["--check-config"] {

@@ -2196,7 +2196,9 @@ async fn run_loop<P: TurnProvider>(
                 // send is never run twice.
                 // Gmail, Calendar and Drive for the coordinator, as the person's own account. Claimed first so a
                 // send or a delete is never run twice; the confirmation convention lives in the tools.
-                if crate::google::is_tool(&call.name) && context.depth == 0 {
+                if crate::google::is_tool(&call.name)
+                    && (context.depth == 0 || crate::google::agent_allows(&context.actor, &call.name))
+                {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();

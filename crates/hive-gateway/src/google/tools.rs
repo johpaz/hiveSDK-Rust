@@ -129,10 +129,11 @@ fn confirmed() -> Value {
 }
 
 fn attachments_param() -> Value {
-    j!({"type":"array","description":"Files to attach, taken from Hive artifacts (artifact_id of a file already made or downloaded).",
-        "items":{"type":"object","additionalProperties":false,"required":["artifact_id","filename"],"properties":{
-            "artifact_id":{"type":"string"},
-            "filename":{"type":"string","description":"Name shown to the recipient, with extension."}}}})
+    j!({"type":"array","description":"Files to attach: each with the exact artifact_id of a file already made or downloaded, or a workspace path.",
+        "items":{"type":"object","additionalProperties":false,"properties":{
+            "artifact_id":{"type":"string","description":"Exact id of an artifact."},
+            "path":{"type":"string","description":"Relative path of a file in the agent's workspace (when there is no artifact_id)."},
+            "filename":{"type":"string","description":"Name shown to the recipient, with extension (optional)."}}}})
 }
 
 const ISO: &str = "ISO 8601. Prefer an explicit offset (2026-12-01T10:00:00-05:00); a bare date creates an all-day event.";
@@ -187,13 +188,13 @@ fn gmail_specs() -> Vec<Value> {
         tool(
             "gmail_send",
             "Send a NEW email from the user's Gmail (to reply use gmail_reply). IRREVERSIBLE: first call returns a preview and needs_confirmation; repeat with confirmed=true only after the user approves. Spanish: enviar correo, mandar email, escribir un correo, enviar con adjunto",
-            j!({"to":s("Recipients, comma separated."),"subject":{"type":"string"},"body":s("Plain-text body."),"cc":{"type":"string"},"bcc":{"type":"string"},"attachments":attachments_param(),"confirmed":confirmed()}),
+            j!({"to":s("Recipients, comma separated."),"subject":{"type":"string"},"body":s("Email body as clean HTML (<p>, <strong>, <ul><li>, <a href>, <table>); plain text is converted to paragraphs."),"cc":{"type":"string"},"bcc":{"type":"string"},"attachments":attachments_param(),"confirmed":confirmed()}),
             &["to", "subject", "body"],
         ),
         tool(
             "gmail_reply",
             "Reply to an email in its thread (keeps subject, In-Reply-To and recipients). reply_all=true also includes the other recipients. IRREVERSIBLE unless save_as_draft=true: first call returns a preview and needs_confirmation; repeat with confirmed=true after the user approves. Spanish: responder correo, contestar email, responder a todos",
-            j!({"message_id":s("Id of the message being answered (from gmail_search/gmail_read)."),"body":s("Plain-text reply."),
+            j!({"message_id":s("Id of the message being answered (from gmail_search/gmail_read)."),"body":s("Reply body as clean HTML; plain text is converted to paragraphs."),
                 "reply_all":s_bool("Include the original To/Cc recipients. Default false."),"save_as_draft":s_bool("Save the reply as a draft instead of sending."),
                 "attachments":attachments_param(),"confirmed":confirmed()}),
             &["message_id", "body"],
@@ -433,10 +434,10 @@ async fn run(app: &App, user: &str, workspace: Option<&Path>, name: &str, p: &Va
         "gmail_search" => gmail_search(app, user, p).await,
         "gmail_read" => gmail_read(app, user, p).await,
         "gmail_thread" => gmail_thread(app, user, p).await,
-        "gmail_send" => gmail_send(app, user, p).await,
-        "gmail_reply" => gmail_reply(app, user, p).await,
+        "gmail_send" => gmail_send(app, user, workspace, p).await,
+        "gmail_reply" => gmail_reply(app, user, workspace, p).await,
         "gmail_forward" => gmail_forward(app, user, p).await,
-        "gmail_draft_save" => gmail_draft_save(app, user, p).await,
+        "gmail_draft_save" => gmail_draft_save(app, user, workspace, p).await,
         "gmail_draft_list" => gmail_draft_list(app, user, p).await,
         "gmail_draft_send" => gmail_draft_send(app, user, p).await,
         "gmail_draft_delete" => gmail_draft_delete(app, user, p).await,
@@ -700,25 +701,35 @@ fn build_raw(m: &Raw) -> Result<String, GoogleError> {
         lines.push(format!("References: {}", header_safe(v, "References")?));
     }
     lines.push("MIME-Version: 1.0".into());
-    let body = wrap76(&STANDARD.encode(m.body.as_bytes()));
+    // El cuerpo siempre sale como HTML, con alternativa de texto: si llegó texto plano, se convierte en párrafos.
+    let html = to_html_body(&m.body);
+    let text = if looks_like_html(&m.body) { html_to_text(&m.body) } else { m.body.clone() };
+    let alt = format!("hive_alt_{}", uuid::Uuid::new_v4());
+    let alternative = vec![
+        format!("Content-Type: multipart/alternative; boundary=\"{alt}\""),
+        String::new(),
+        format!("--{alt}"),
+        "Content-Type: text/plain; charset=UTF-8".into(),
+        "Content-Transfer-Encoding: base64".into(),
+        String::new(),
+        wrap76(&STANDARD.encode(text.as_bytes())),
+        format!("--{alt}"),
+        "Content-Type: text/html; charset=UTF-8".into(),
+        "Content-Transfer-Encoding: base64".into(),
+        String::new(),
+        wrap76(&STANDARD.encode(html.as_bytes())),
+        format!("--{alt}--"),
+    ];
     if m.attachments.is_empty() {
-        lines.extend([
-            "Content-Type: text/plain; charset=UTF-8".into(),
-            "Content-Transfer-Encoding: base64".into(),
-            String::new(),
-            body,
-        ]);
+        lines.extend(alternative);
     } else {
         let boundary = format!("hive_{}", uuid::Uuid::new_v4());
         lines.extend([
             format!("Content-Type: multipart/mixed; boundary=\"{boundary}\""),
             String::new(),
             format!("--{boundary}"),
-            "Content-Type: text/plain; charset=UTF-8".into(),
-            "Content-Transfer-Encoding: base64".into(),
-            String::new(),
-            body,
         ]);
+        lines.extend(alternative);
         for file in &m.attachments {
             let name = encode_word(&header_safe(&file.filename, "filename")?).replace('"', "");
             lines.extend([
@@ -735,6 +746,120 @@ fn build_raw(m: &Raw) -> Result<String, GoogleError> {
     Ok(URL_SAFE_NO_PAD.encode(lines.join("\r\n").as_bytes()))
 }
 
+fn escape_html(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Whether the text has HTML markup of the usual mail kind (`<p>`, `<br>`, `<a …>`, `<table>`…).
+fn looks_like_html(t: &str) -> bool {
+    const TAGS: [&str; 20] = [
+        "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "a", "strong", "b", "em",
+        "span", "html", "body",
+    ];
+    let lower = t.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find('<') {
+        let mut k = at + found + 1;
+        if bytes.get(k) == Some(&b'/') {
+            k += 1;
+        }
+        let name: String = lower[k..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let after = bytes.get(k + name.len()).copied();
+        if TAGS.contains(&name.as_str()) && after.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+            return true;
+        }
+        at += found + 1;
+    }
+    false
+}
+
+/// The body always leaves as HTML: plain text becomes paragraphs.
+fn to_html_body(body: &str) -> String {
+    let inner = if looks_like_html(body) {
+        body.to_owned()
+    } else {
+        body.split("\n\n")
+            .flat_map(|chunk| chunk.split("\n\n"))
+            .map(|para| format!("<p>{}</p>", escape_html(para.trim()).replace('\n', "<br>")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if inner.to_ascii_lowercase().contains("<html") {
+        inner
+    } else {
+        format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222\">{inner}</body></html>"
+        )
+    }
+}
+
+/// Removes the blocks of `tag` (`<style>…</style>`), whatever the case.
+fn strip_block(html: &str, tag: &str) -> String {
+    let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+    let mut out = String::new();
+    let mut rest = html.to_owned();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = lower.find(&open) else {
+            out.push_str(&rest);
+            return out;
+        };
+        out.push_str(&rest[..start]);
+        match lower[start..].find(&close) {
+            Some(end) => rest = rest[start + end + close.len()..].to_owned(),
+            None => return out,
+        }
+    }
+}
+
+fn html_to_text(html: &str) -> String {
+    let mut text = html.to_owned();
+    for tag in ["style", "script", "head"] {
+        text = strip_block(&text, tag);
+    }
+    let mut out = String::new();
+    let mut link: Option<String> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '<' {
+            out.push(c);
+            continue;
+        }
+        let mut tag = String::new();
+        for t in chars.by_ref() {
+            if t == '>' {
+                break;
+            }
+            tag.push(t);
+        }
+        let name = tag.trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+        if name == "a" && !tag.starts_with('/') {
+            link = tag.split("href=\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_owned);
+        } else if name == "a" && let Some(href) = link.take() {
+            out.push_str(&format!(" ({href})"));
+        }
+        if name == "br" || (tag.starts_with('/') && matches!(name.as_str(), "p" | "div" | "li" | "tr") || tag.starts_with("/h") && name.len() == 2) {
+            out.push('\n');
+        }
+    }
+    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+    let mut collapsed = String::new();
+    let mut breaks = 0;
+    for c in out.chars() {
+        if c == '\n' {
+            breaks += 1;
+            if breaks <= 2 {
+                collapsed.push(c);
+            }
+        } else {
+            breaks = 0;
+            collapsed.push(c);
+        }
+    }
+    collapsed.trim().to_owned()
+}
+
 fn attach_names(p: &Value) -> Vec<String> {
     p["attachments"]
         .as_array()
@@ -744,27 +869,55 @@ fn attach_names(p: &Value) -> Vec<String> {
         .collect()
 }
 
-fn load_attachments(app: &App, user: &str, p: &Value) -> Result<Vec<Attachment>, GoogleError> {
+fn load_attachments(
+    app: &App,
+    user: &str,
+    workspace: Option<&Path>,
+    p: &Value,
+) -> Result<Vec<Attachment>, GoogleError> {
     let mut out = vec![];
     let mut total = 0usize;
     for a in p["attachments"].as_array().into_iter().flatten().take(10) {
-        let (Some(id), Some(filename)) = (s(&a["artifact_id"]), s(&a["filename"])) else {
-            return Err("Cada adjunto necesita artifact_id y filename.".into());
-        };
-        let Some((bytes, mime)) = crate::artifacts::read(app, user, &id) else {
-            return Err(format!("No existe el artifact {id} o ya no está disponible.").into());
+        let (bytes, mime, filename) = if let Some(id) = s(&a["artifact_id"]) {
+            let Some((bytes, mime)) = crate::artifacts::read(app, user, &id) else {
+                return Err(format!("No existe el artifact {id} o ya no está disponible.").into());
+            };
+            let filename = s(&a["filename"]).unwrap_or_else(|| format!("adjunto-{}", id.chars().take(8).collect::<String>()));
+            (bytes, mime, filename)
+        } else if let Some(rel) = s(&a["path"]) {
+            let file = in_workspace(workspace, &rel)?;
+            let bytes = std::fs::read(&file).map_err(|_| GoogleError::Other(format!("No existe el archivo {rel}.")))?;
+            let name = s(&a["filename"]).unwrap_or_else(|| {
+                file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "adjunto".into())
+            });
+            let mime = crate::documents::mime_of(&name).to_owned();
+            (bytes, mime, name)
+        } else {
+            return Err("Cada adjunto necesita artifact_id o path.".into());
         };
         total += bytes.len();
         if total > MAX_ATTACH_TOTAL {
             return Err("Los adjuntos superan los 18 MB permitidos por correo.".into());
         }
-        out.push(Attachment {
-            filename,
-            mime,
-            bytes,
-        });
+        out.push(Attachment { filename, mime, bytes });
     }
     Ok(out)
+}
+
+/// A file inside the agent's workspace: relative paths only, and nothing that leaves it.
+fn in_workspace(workspace: Option<&Path>, rel: &str) -> Result<std::path::PathBuf, GoogleError> {
+    let Some(root) = workspace else {
+        return Err("No hay una carpeta de trabajo configurada para adjuntar por path; usa artifact_id.".into());
+    };
+    let root = root.canonicalize().map_err(|_| GoogleError::Other("La carpeta de trabajo no existe.".into()))?;
+    let joined = root.join(rel);
+    let file = joined
+        .canonicalize()
+        .map_err(|_| GoogleError::Other(format!("No existe el archivo {rel}.")))?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return Err(format!("El archivo {rel} no está dentro de la carpeta de trabajo.").into());
+    }
+    Ok(file)
 }
 
 /// The headers needed to answer a message and keep the thread.
@@ -851,7 +1004,7 @@ fn text_field(p: &Value, key: &str) -> String {
     p[key].as_str().unwrap_or_default().to_owned()
 }
 
-async fn gmail_send(app: &App, user: &str, p: &Value) -> R {
+async fn gmail_send(app: &App, user: &str, workspace: Option<&Path>, p: &Value) -> R {
     let (Some(to), Some(subject)) = (s(&p["to"]), s(&p["subject"])) else {
         return Ok(j!({"ok":false,"error":"to, subject y body son obligatorios."}));
     };
@@ -872,7 +1025,7 @@ async fn gmail_send(app: &App, user: &str, p: &Value) -> R {
         bcc,
         subject,
         body,
-        attachments: load_attachments(app, user, p)?,
+        attachments: load_attachments(app, user, workspace, p)?,
         ..Default::default()
     })?;
     let sent = send(
@@ -888,7 +1041,7 @@ async fn gmail_send(app: &App, user: &str, p: &Value) -> R {
     Ok(j!({"ok":true,"id":sent["id"],"thread_id":sent["threadId"]}))
 }
 
-async fn gmail_reply(app: &App, user: &str, p: &Value) -> R {
+async fn gmail_reply(app: &App, user: &str, workspace: Option<&Path>, p: &Value) -> R {
     let Some(id) = s(&p["message_id"]) else {
         return Ok(j!({"ok":false,"error":"message_id y body son obligatorios."}));
     };
@@ -913,7 +1066,7 @@ async fn gmail_reply(app: &App, user: &str, p: &Value) -> R {
         body,
         in_reply_to: ctx.in_reply_to.clone(),
         references: ctx.references.clone(),
-        attachments: load_attachments(app, user, p)?,
+        attachments: load_attachments(app, user, workspace, p)?,
         ..Default::default()
     })?;
     if draft {
@@ -944,7 +1097,7 @@ async fn gmail_reply(app: &App, user: &str, p: &Value) -> R {
     Ok(j!({"ok":true,"id":sent["id"],"thread_id":sent["threadId"],"to":ctx.to,"cc":ctx.cc}))
 }
 
-async fn gmail_draft_save(app: &App, user: &str, p: &Value) -> R {
+async fn gmail_draft_save(app: &App, user: &str, workspace: Option<&Path>, p: &Value) -> R {
     let (Some(to), Some(subject)) = (s(&p["to"]), s(&p["subject"])) else {
         return Ok(j!({"ok":false,"error":"to, subject y body son obligatorios."}));
     };
@@ -958,7 +1111,7 @@ async fn gmail_draft_save(app: &App, user: &str, p: &Value) -> R {
         bcc: s(&p["bcc"]),
         subject,
         body,
-        attachments: load_attachments(app, user, p)?,
+        attachments: load_attachments(app, user, workspace, p)?,
         ..Default::default()
     })?;
     let id = s(&p["draft_id"]);
@@ -1801,4 +1954,14 @@ async fn gdrive_upload(app: &App, user: &str, p: &Value) -> R {
     )
     .await?;
     Ok(j!({"ok":true,"id":file["id"],"name":file["name"],"link":file["webViewLink"]}))
+}
+
+#[cfg(test)]
+pub(super) fn to_html_body_for_test(text: &str) -> bool {
+    let html = to_html_body(text);
+    html.contains("<p>Uno</p>") && html.contains("<p>Dos &amp; tres</p>") && html.starts_with("<!doctype html>")
+}
+#[cfg(test)]
+pub(super) fn html_to_text_for_test(html: &str) -> String {
+    html_to_text(html)
 }

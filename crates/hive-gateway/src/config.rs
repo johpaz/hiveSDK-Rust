@@ -688,7 +688,15 @@ impl App {
             }
             system.push_str(&format!("\nEspecialistas disponibles en HiveDB: {}. Para consultarles usa task_delegate con worker_id y task_description. La delegación espera resultados durables. Usa task_delegate_group para consultas independientes en paralelo. Los especialistas responden consultas de texto; sin comprobaciones, sus resultados no están verificados.", serde_json::to_string(&workers)?));
         } else if requested.is_some() {
-            system.push_str("\nResponde la consulta como especialista de texto. En esta integración no tienes herramientas externas. Explica los límites de lo que puedes comprobar.");
+            // A specialist with Google in its allowlist (the catalog's Gmail, Calendar and Drive operators) is
+            // offered those tools for the services connected now; any other is a text specialist.
+            let google_tools = crate::google::worker_specs(self, &user, &agent);
+            if google_tools.is_empty() {
+                system.push_str("\nResponde la consulta como especialista de texto. En esta integración no tienes herramientas externas. Explica los límites de lo que puedes comprobar.");
+            } else {
+                system.push_str("\nTrabajas sobre la cuenta de Google que la persona conectó, solo con las herramientas que tienes. Enviar, responder, reenviar, borrar o invitar a otras personas actúa en su cuenta real: la primera llamada devuelve una vista previa (needs_confirmation); no repitas con confirmed=true por tu cuenta. Entrega esa vista previa al agente principal con status=needs_input y repite con confirmed=true solo cuando él indique que la persona aprobó.");
+                tools.extend(google_tools);
+            }
         }
         if requested.is_none() {
             for tool in crate::panel::specs() {

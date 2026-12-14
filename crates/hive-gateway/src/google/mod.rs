@@ -1,20 +1,55 @@
-//! Google, natively: «Continuar con Google» and the person's Gmail, Calendar and Drive.
+//! Google, natively: connecting the person's Gmail, Calendar and Drive (never a way to sign in).
 //!
 //! * **Setup.** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (optional: `GOOGLE_SCOPES=gmail,calendar`,
 //!   `GOOGLE_REDIRECT_URI`). Without them nothing happens: the tools are not offered and the routes say so.
 //!   Use an OAuth client of type **Desktop app**: it accepts any loopback port, a Web client needs every URI
 //!   registered.
-//! * **One flow for two purposes.** Authorization code with PKCE; one redirect (`/api/google/oauth/callback`),
-//!   the purpose travels in the `state`. Signing in with Google only works for the account the person linked
-//!   before, from an already authenticated session: there is no open registration.
+//! * **Connecting only.** Authorization code with PKCE; one redirect (`/api/google/oauth/callback`). Google is
+//!   not a way to sign in: linking the account never turns on protected access, and there is no login route.
 //! * **Tokens** are encrypted in HiveDB's secret store, never in the clear. They renew by themselves.
-//! * **Who gets the tools.** This gateway's specialists only answer text, so the coordinator is offered the
+//! * **Who gets the tools.** The coordinator is offered the
 //!   Google tools directly while the account is connected (and only those of the services it authorized).
 //!   Anything with an irreversible effect — sending, replying, forwarding, deleting, inviting people — comes
 //!   back as `needs_confirmation` until the call is repeated with `confirmed=true`.
 //! * **The app opens the browser.** Google refuses OAuth inside embedded web views, so `connect` returns the
 //!   authorization URL (and a `ticket`) and the desktop app opens its system browser and polls the ticket.
 mod tools;
+
+/// Whether an agent's allowlist (`tool_allowlist_json` globs such as `gmail_*`, or the expanded `tools_json`) lets it
+/// use `tool`. A coordinator is not limited by one.
+pub(crate) fn agent_allows(agent: &Value, tool: &str) -> bool {
+    if agent["role"] == "coordinator" {
+        return true;
+    }
+    let list = |field: &str| -> Option<Vec<String>> {
+        serde_json::from_str::<Vec<String>>(agent[field].as_str()?).ok()
+    };
+    let Some(patterns) = list("tool_allowlist_json").or_else(|| list("tools_json")) else {
+        return false;
+    };
+    patterns.iter().any(|p| match p.strip_suffix('*') {
+        Some(prefix) => tool.starts_with(prefix),
+        None => p == tool,
+    })
+}
+
+/// The Google tools a specialist (depth > 0) is offered: those its allowlist names, for the services connected now.
+pub(crate) fn worker_specs(app: &App, user: &str, agent: &Value) -> Vec<Value> {
+    specs(&connected_services(app, user))
+        .into_iter()
+        .filter(|t| t["name"].as_str().is_some_and(|n| agent_allows(agent, n)))
+        .filter(|t| {
+            t["name"].as_str().is_some_and(|n| {
+                app.db.col_get("tools", n).ok().flatten().is_none_or(|r| r.doc["enabled"] != false)
+            })
+        })
+        .collect()
+}
+
+/// The names of the Google tools.
+pub(crate) fn tool_names() -> Vec<&'static str> {
+    tools::NAMES.iter().map(|(n, _)| *n).collect()
+}
 
 use crate::config::{self, App};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -588,10 +623,11 @@ pub(crate) async fn json(
         .map_err(|_| GoogleError::Other("Google devolvió una respuesta que no es JSON.".into()))
 }
 
-// ─── Flow state: states, tickets, login codes (in memory, short-lived) ───────
+// ─── Flow state: states and tickets (in memory, short-lived) ───────
 
 #[derive(Clone)]
 struct OAuthState {
+    #[allow(dead_code)]
     purpose: &'static str,
     user: Option<String>,
     verifier: String,
@@ -719,19 +755,65 @@ fn owner(app: &App) -> Result<(String, hivedb_core::DocEntry), GoogleError> {
 
 /// Align the Google tool rows (the list in the tools settings) with what is connected: active while their
 /// service is, inactive otherwise. Rows that are missing are created. Never touches anything else.
-pub(crate) fn sync_capabilities(app: &App, user: &str) {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SyncReason {
+    Connect,
+    Disconnect,
+    Boot,
+    Seed,
+}
+
+/// Agent of each service (the catalog specialists of `seed.rs`).
+pub(crate) const AGENT_BY_SERVICE: [(&str, &str); 3] = [
+    ("gmail", "google_mail_agent"),
+    ("calendar", "google_calendar_agent"),
+    ("drive", "google_drive_agent"),
+];
+
+/// The service whose specialist is `agent_id`, if it is one of the Google ones.
+pub(crate) fn service_of_agent(agent_id: &str) -> Option<&'static str> {
+    AGENT_BY_SERVICE.iter().find(|(_, a)| *a == agent_id).map(|(s, _)| *s)
+}
+
+/// Aligns the tool rows and the specialists' rows with the real connection (`syncGoogleCapabilities` in the TS core).
+///  * `Connect`: turns on what is connected and off the rest.
+///  * `Boot` / `Seed`: only turns off what is not connected, so a person's manual switch-off of something connected is
+///    respected. Exception, once: the first time an existing connection is seen (before the specialists were born
+///    off), its specialists and tools are turned on.
+pub(crate) fn sync_capabilities(app: &App, user: &str, reason: SyncReason) {
+    // The seed runs before the credentials are known: without them nothing can be said to be connected.
+    if reason == SyncReason::Seed && !configured() {
+        return;
+    }
     let connected = connected_services(app, user);
+    let initialized = app
+        .db
+        .col_get("system_settings", "google_capabilities")
+        .ok()
+        .flatten()
+        .is_some_and(|r| r.doc["initialized"] == true);
+    let adopt = !initialized && !connected.is_empty() && matches!(reason, SyncReason::Boot | SyncReason::Seed);
+    let enable = reason == SyncReason::Connect || adopt;
+    let put = |collection: &str, id: &str, doc: &Value, version: u64| {
+        let _ = app.db.col_put(
+            collection,
+            id,
+            doc,
+            hivedb_core::PutOptions { expected_version: Some(version) },
+        );
+    };
     for (name, service) in tools::NAMES {
         let on = connected.contains(&service);
         let row = app.db.col_get("tools", name).ok().flatten();
         let doc = match &row {
             Some(row) => {
+                let wanted = if on { enable || row.doc["active"] == true } else { false };
                 let mut doc = row.doc.clone();
-                if doc["active"] == on && doc["enabled"] == on {
+                if doc["active"] == wanted && doc["enabled"] == wanted {
                     continue;
                 }
-                doc["active"] = json!(on);
-                doc["enabled"] = json!(on);
+                doc["active"] = json!(wanted);
+                doc["enabled"] = json!(wanted);
                 doc["updated_at"] = json!(now_ms());
                 doc
             }
@@ -740,14 +822,25 @@ pub(crate) fn sync_capabilities(app: &App, user: &str) {
                 "enabled":on,"active":on,"created_at":now_ms(),"updated_at":now_ms()})
             }
         };
-        let _ = app.db.col_put(
-            "tools",
-            name,
-            &doc,
-            hivedb_core::PutOptions {
-                expected_version: Some(row.map_or(0, |r| r.version)),
-            },
-        );
+        put("tools", name, &doc, row.map_or(0, |r| r.version));
+    }
+    for (service, agent) in AGENT_BY_SERVICE {
+        let Some(row) = app.db.col_get("agents", agent).ok().flatten() else {
+            continue;
+        };
+        let on = connected.contains(&service);
+        let wanted = if on { enable || row.doc["enabled"] == true } else { false };
+        if row.doc["enabled"] == wanted {
+            continue;
+        }
+        let mut doc = row.doc.clone();
+        doc["enabled"] = json!(wanted);
+        doc["updated_at"] = json!(now_ms());
+        put("agents", agent, &doc, row.version);
+    }
+    if enable && !connected.is_empty() && !initialized {
+        let version = app.db.col_get("system_settings", "google_capabilities").ok().flatten().map_or(0, |r| r.version);
+        put("system_settings", "google_capabilities", &json!({"initialized":true}), version);
     }
 }
 
@@ -763,7 +856,6 @@ pub(crate) fn closing_page(ok: bool, error: Option<&str>) -> Value {
         }
         (_, Some("unverified_email")) => "La cuenta de Google no tiene el correo verificado.",
         (_, Some("other_account")) => "Ya hay otra cuenta de Google vinculada a este Hive.",
-        (_, Some("not_linked")) => "Esa cuenta de Google no está vinculada a este Hive.",
         (_, Some("no_user")) => "Primero completa tu perfil en Hive.",
         (_, Some("not_configured")) => "Google no está configurado en este servidor.",
         _ => "Vuelve a intentarlo desde Hive.",
@@ -808,8 +900,7 @@ pub(crate) fn auth_fields(app: &App) -> Value {
     let doc = user.as_ref().map(|u| &u.doc);
     let has_password =
         doc.is_some_and(|d| d["password_hash"].as_str().is_some_and(|s| !s.is_empty()));
-    let linked = doc.is_some_and(|d| d["google_sub"].as_str().is_some_and(|s| !s.is_empty()));
-    json!({"hasPassword":has_password,"googleConfigured":configured(),"googleLogin":configured() && linked})
+    json!({"hasPassword":has_password,"googleConfigured":configured()})
 }
 
 /// Routes that need a session (administrator): `status`, `connect`, `disconnect`.
@@ -930,7 +1021,7 @@ fn disconnect(app: &App) -> crate::Result<(u16, Value)> {
         });
     }
     delete_tokens(app, &user)?;
-    sync_capabilities(app, &user);
+    sync_capabilities(app, &user, SyncReason::Disconnect);
     Ok((200, json!({"ok":true})))
 }
 
@@ -939,15 +1030,13 @@ fn disconnect(app: &App) -> crate::Result<(u16, Value)> {
 pub(crate) fn is_public(method: &str, path: &str) -> bool {
     matches!(
         (method, path),
-        ("GET", CALLBACK_PATH)
-            | ("GET", "/api/google/ticket")
-            | ("POST", "/api/auth/google/start-external")
+        ("GET", CALLBACK_PATH) | ("GET", "/api/google/ticket")
     )
 }
 
 pub(crate) async fn public(
     app: &App,
-    host: &str,
+    _host: &str,
     method: &str,
     path: &str,
     query: &HashMap<String, String>,
@@ -956,53 +1045,16 @@ pub(crate) async fn public(
     match (method, path) {
         ("GET", CALLBACK_PATH) => callback(app, query).await,
         ("GET", "/api/google/ticket") => ticket_route(app, query),
-        ("POST", "/api/auth/google/start-external") => start_external(host),
         _ => (404, json!({"error":"No encontrado"})),
     }
 }
 
-/// `POST /api/auth/google/start-external` (public, loopback only): «Continuar con Google» from the desktop app.
-fn start_external(host: &str) -> (u16, Value) {
-    let Some(creds) = credentials() else {
-        return not_configured();
-    };
-    if !is_loopback_host(host) {
-        return (
-            403,
-            json!({"error":"Solo disponible en la app de escritorio."}),
-        );
-    }
-    let (verifier, challenge) = pkce();
-    let state = random_url_safe(24);
-    let ticket = create_ticket();
-    let redirect = redirect_uri(host);
-    save_state(
-        &state,
-        OAuthState {
-            purpose: "login",
-            user: None,
-            verifier,
-            redirect_uri: redirect.clone(),
-            ticket: Some(ticket.clone()),
-            expires_at: now_ms() + STATE_TTL_MS,
-        },
-    );
-    (
-        200,
-        json!({"url":build_auth_url(&creds, &state, &challenge, &[], &redirect, None),"ticket":ticket}),
-    )
-}
-
 /// `GET /api/google/ticket?id=…`: what the app polls. The ticket is a 256-bit secret.
-fn ticket_route(app: &App, query: &HashMap<String, String>) -> (u16, Value) {
+fn ticket_route(_app: &App, query: &HashMap<String, String>) -> (u16, Value) {
     (
         200,
         match poll_ticket(query.get("id").map(String::as_str)) {
             Ticket::Pending => json!({"status":"pending"}),
-            // Signing in hands the app its token, as a password login does.
-            Ticket::Done { purpose: "login" } => {
-                json!({"status":"done","purpose":"login","authToken":app.token})
-            }
             Ticket::Done { purpose } => json!({"status":"done","purpose":purpose}),
             Ticket::Failed(error) => json!({"status":"error","error":error}),
         },
@@ -1059,14 +1111,6 @@ async fn callback(app: &App, query: &HashMap<String, String>) -> (u16, Value) {
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    if state.purpose == "login" {
-        // Only the account already linked gets in: nobody else is ever registered.
-        return finish(if linked.as_deref() == Some(sub.as_str()) {
-            Ok("login")
-        } else {
-            Err("not_linked")
-        });
-    }
     // connect: the session that asked must be the owner, and an account already linked is the only one that reconnects.
     if state.user.as_deref() != Some(user_id.as_str()) {
         return finish(Err("invalid_state"));
@@ -1100,7 +1144,7 @@ async fn callback(app: &App, query: &HashMap<String, String>) -> (u16, Value) {
     {
         return finish(Err("exchange_failed"));
     }
-    sync_capabilities(app, &user_id);
+    sync_capabilities(app, &user_id, SyncReason::Connect);
     // Linking Google never turns on sign-in (only a password does), so there is no login to hand over.
     finish(Ok("connect"))
 }
