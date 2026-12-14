@@ -9126,6 +9126,34 @@ async fn every_channel_shares_the_approval_question_and_an_expired_one_stops_cat
 }
 
 #[tokio::test]
+async fn a_telegram_bot_without_allowed_chats_only_tells_each_chat_its_id() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let telegram = fake_telegram().await;
+    telegram.push(10, 777, "hola", false);
+    add_telegram(
+        &app,
+        "tg1",
+        "u1",
+        json!({"botToken":"123:SECRET","allowed_chat_ids":[],"api_base":telegram.base,"poll_timeout_s":1}),
+    );
+    let supervisor = tokio::spawn(crate::telegram::run(app.clone()));
+    eventually("the chat is told its id", || {
+        telegram
+            .sent()
+            .iter()
+            .any(|(chat, text)| *chat == 777 && text.contains("777"))
+    })
+    .await;
+    assert!(llm_seen.lock().unwrap().is_empty(), "the model is never asked");
+    supervisor.abort();
+    telegram.task.abort();
+    llm.abort();
+}
+
+#[tokio::test]
 async fn telegram_answers_only_allowed_chats_through_the_agent_and_never_twice() {
     let (llm_url, llm_seen, llm) = provider().await;
     let home = tempfile::tempdir().unwrap();
@@ -9246,7 +9274,7 @@ async fn a_channel_without_an_allowlist_never_polls_and_errors_never_leak_to_the
         &app,
         "open",
         "u1",
-        json!({"bot_token":"999:OPEN","api_base":telegram.base}),
+        json!({"bot_token":"999:OPEN","allowed_chat_ids":["no-numerico"],"api_base":telegram.base}),
     );
     telegram.push(1, 7, "fail", false);
     add_telegram(
@@ -9520,6 +9548,11 @@ async fn fake_discord() -> FakeDiscord {
                     .await;
                     return;
                 }
+                // «escribiendo…» no es una respuesta.
+                if request.uri().path().ends_with("/typing") {
+                    let _ = respond(&mut socket, 204, Value::Null).await;
+                    return;
+                }
                 posts
                     .lock()
                     .unwrap()
@@ -9759,7 +9792,7 @@ async fn a_discord_channel_without_an_allowlist_never_connects() {
         &app,
         "discord",
         "open",
-        json!({"bot_token":"DISCORDTOKEN","gateway_url":discord.gateway,"api_base":discord.api}),
+        json!({"bot_token":"DISCORDTOKEN","allowed_channel_ids":["abc"],"gateway_url":discord.gateway,"api_base":discord.api}),
     );
     let supervisor = tokio::spawn(crate::discord::run(app.clone()));
     eventually("the problem is reported", || {
@@ -10408,7 +10441,7 @@ async fn a_slack_channel_without_an_allowlist_never_connects() {
         &app,
         "slack",
         "open",
-        json!({"bot_token":"xoxb-SECRETBOT","app_token":"xapp-SECRETAPP","api_base":slack.api}),
+        json!({"bot_token":"xoxb-SECRETBOT","app_token":"xapp-SECRETAPP","allowed_channel_ids":["D-1"],"api_base":slack.api}),
     );
     let supervisor = tokio::spawn(crate::slack::run(app.clone()));
     eventually("the problem is reported", || {
@@ -10479,9 +10512,15 @@ async fn fake_graph_with_media() -> (
                 {
                     return;
                 }
+                let body: Value = serde_json::from_slice(request.body()).unwrap_or(Value::Null);
+                // The «typing…» indicator is a read receipt with `typing_indicator`: not an answer.
+                if body["typing_indicator"].is_object() {
+                    let _ = respond(&mut socket, 200, json!({"success":true})).await;
+                    return;
+                }
                 seen.lock().unwrap().push((
                     request.uri().path().to_owned(),
-                    serde_json::from_slice(request.body()).unwrap_or(Value::Null),
+                    body,
                     auth,
                 ));
                 // `GET /<media id>`: where the file is, for ids the test stored as `media-<id>`.
@@ -10832,7 +10871,7 @@ async fn a_whatsapp_channel_without_numbers_or_a_secret_never_answers_and_its_st
         &app,
         "whatsapp",
         "nonum",
-        json!({"access_token":"EAABSECRET","phone_number_id":"1055","app_secret":"shh","verify_token":"vt"}),
+        json!({"access_token":"EAABSECRET","phone_number_id":"1055","app_secret":"shh","verify_token":"vt","allowed_numbers":["abc"]}),
     );
     add_channel(
         &app,

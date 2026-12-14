@@ -47,12 +47,21 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if allowed.is_empty()
-        || value["allowed_channel_ids"]
-            .as_array()
-            .is_some_and(|ids| ids.len() > 1000)
+    if value["allowed_channel_ids"].as_array().is_some_and(|ids| {
+        ids.iter().any(|id| {
+            !id.as_str()
+                .is_some_and(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit()))
+        })
+    }) {
+        return Err("allowed_channel_ids: ids de canal como texto, solo dígitos".into());
+    }
+    // Sin lista el bot conecta pero no ejecuta nada: a quien le escribe por mensaje directo solo le
+    // dice el id de ese canal para que lo añada.
+    if value["allowed_channel_ids"]
+        .as_array()
+        .is_some_and(|ids| ids.len() > 1000)
     {
-        return Err("allowed_channel_ids es obligatorio (ids de canal como texto): sin una lista de canales permitidos el bot no arranca".into());
+        return Err("allowed_channel_ids: hasta 1000 ids de canal".into());
     }
     let gateway_url = value["gateway_url"]
         .as_str()
@@ -81,6 +90,19 @@ fn network_error(error: reqwest::Error) -> String {
         "tiempo de espera agotado".into()
     } else {
         "error de red con Discord".into()
+    }
+}
+
+/// «escribiendo…» en el canal: Discord lo muestra unos 10 s, así que se repite cada 8.
+async fn typing(client: &reqwest::Client, settings: &Settings, channel: &str) {
+    loop {
+        let _ = client
+            .post(format!("{}/channels/{channel}/typing", settings.api_base))
+            .header("Authorization", format!("Bot {}", settings.token))
+            .header("Content-Length", "0")
+            .send()
+            .await;
+        tokio::time::sleep(Duration::from_secs(8)).await;
     }
 }
 
@@ -286,7 +308,7 @@ async fn handle_message(
     let notify = |question: String| async move {
         let _ = send(client_ref, settings_ref, channel_ref, &question).await;
     };
-    let answer = channels::ask_agent_with(
+    let turn = channels::ask_agent_with(
         &app,
         &user,
         "discord",
@@ -295,8 +317,11 @@ async fn handle_message(
         &text,
         attachments,
         notify,
-    )
-    .await;
+    );
+    let answer = tokio::select! {
+        answer = turn => answer,
+        () = typing(&client, &settings, &channel) => unreachable!("the typing loop never ends"),
+    };
     let _ = send(&client, &settings, &channel, &channels::reply_text(answer)).await;
 }
 
@@ -394,7 +419,20 @@ async fn session(
                             let message = &value["d"];
                             let (Some(channel), Some(author), Some(content)) = (message["channel_id"].as_str(), message["author"]["id"].as_str(), message["content"].as_str()) else { continue };
                             let ordinary = matches!(message["type"].as_u64().unwrap_or(0), 0 | 19);
-                            if !ordinary || message["author"]["bot"] == true || message["webhook_id"].is_string() || author == bot_id || !settings.allowed.contains(channel) {
+                            if !ordinary || message["author"]["bot"] == true || message["webhook_id"].is_string() || author == bot_id {
+                                continue;
+                            }
+                            if settings.allowed.is_empty() {
+                                // Sin lista: solo en mensajes directos, dice el id del canal para añadirlo.
+                                if message["guild_id"].is_null() {
+                                    let (client, settings, channel) = (client.clone(), settings.clone(), channel.to_owned());
+                                    tokio::spawn(async move {
+                                        let _ = send(&client, &settings, &channel, &format!("El id de este canal es {channel}. Añádelo en Ajustes → Canales → Discord (canales permitidos) para que pueda responderte.")).await;
+                                    });
+                                }
+                                continue;
+                            }
+                            if !settings.allowed.contains(channel) {
                                 continue;
                             }
                             let content = content.trim();
@@ -479,11 +517,6 @@ mod tests {
             (2, DEFAULT_GATEWAY, DEFAULT_API)
         );
         for (config, why) in [
-            (r#"{"bot_token":"x"}"#, "no allowlist"),
-            (
-                r#"{"bot_token":"x","allowed_channel_ids":[]}"#,
-                "empty allowlist",
-            ),
             (
                 r#"{"bot_token":"x","allowed_channel_ids":[123]}"#,
                 "ids must be strings, as Discord's are too big for JSON numbers",
@@ -517,6 +550,9 @@ mod tests {
         ] {
             assert!(parse(config).is_err(), "{why}");
         }
+        // Sin lista el bot conecta, pero no ejecuta nada.
+        assert!(parse(r#"{"bot_token":"x"}"#).unwrap().allowed.is_empty());
+        assert!(parse(r#"{"bot_token":"x","allowed_channel_ids":[]}"#).unwrap().allowed.is_empty());
         assert!(parse(r#"{"bot_token":"x","allowed_channel_ids":["1"],"gateway_url":"ws://127.0.0.1:9/?v=10","api_base":"http://127.0.0.1:9"}"#).is_ok());
     }
 }

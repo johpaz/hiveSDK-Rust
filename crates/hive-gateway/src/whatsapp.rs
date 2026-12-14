@@ -77,12 +77,19 @@ pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if allowed.is_empty()
-        || value["allowed_numbers"]
-            .as_array()
-            .is_some_and(|n| n.len() > 1000)
+    if value["allowed_numbers"].as_array().is_some_and(|numbers| {
+        numbers
+            .iter()
+            .any(|n| !n.as_str().is_some_and(|s| (6..=15).contains(&digits(s).len())))
+    }) {
+        return Err("allowed_numbers: números con prefijo de país (6 a 15 dígitos)".into());
+    }
+    // Sin lista el canal escucha pero no ejecuta nada: a quien escribe solo se le dice su número.
+    if value["allowed_numbers"]
+        .as_array()
+        .is_some_and(|n| n.len() > 1000)
     {
-        return Err("allowed_numbers es obligatorio (números con prefijo de país): sin una lista de números permitidos el canal no responde".into());
+        return Err("allowed_numbers: hasta 1000 números".into());
     }
     let api_base = value["api_base"]
         .as_str()
@@ -373,6 +380,7 @@ async fn answer(
     from: String,
     text: String,
     media: Option<Media>,
+    message_id: String,
 ) {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -380,6 +388,10 @@ async fn answer(
     else {
         return;
     };
+    if settings.allowed.is_empty() {
+        let _ = send(&client, &settings, &from, &format!("Tu número es {from}. Añádelo en Ajustes → Canales → WhatsApp (números permitidos) para que pueda responderte.")).await;
+        return;
+    }
     let mut text = text;
     let mut attachments = vec![];
     match media {
@@ -414,7 +426,22 @@ async fn answer(
     let notify = |question: String| async move {
         let _ = send(client_ref, settings_ref, from_ref, &question).await;
     };
-    let reply = channels::ask_agent_with(
+    // «escribiendo…»: WhatsApp lo muestra hasta 25 s o hasta que llega la respuesta.
+    let typing = async {
+        loop {
+            let _ = client
+                .post(format!(
+                    "{}/{}/messages",
+                    settings.api_base, settings.phone_number_id
+                ))
+                .bearer_auth(&settings.access_token)
+                .json(&json!({"messaging_product":"whatsapp","status":"read","message_id":message_id,"typing_indicator":{"type":"text"}}))
+                .send()
+                .await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    };
+    let turn = channels::ask_agent_with(
         &app,
         &user,
         "whatsapp",
@@ -423,8 +450,11 @@ async fn answer(
         &text,
         attachments,
         notify,
-    )
-    .await;
+    );
+    let reply = tokio::select! {
+        reply = turn => reply,
+        () = typing => unreachable!("the typing loop never ends"),
+    };
     let _ = send(&client, &settings, &from, &channels::reply_text(reply)).await;
 }
 
@@ -538,7 +568,7 @@ pub(crate) async fn handle(app: Arc<App>, request: Request<Vec<u8>>) -> (u16, Va
                                 _ => continue,
                             };
                             let from = digits(from);
-                            if settings.allowed.contains(&from)
+                            if (settings.allowed.contains(&from) || settings.allowed.is_empty())
                                 && (!text.is_empty() || media.is_some())
                                 && text.chars().count() <= MAX_TEXT_CHARS
                             {
@@ -566,6 +596,7 @@ pub(crate) async fn handle(app: Arc<App>, request: Request<Vec<u8>>) -> (u16, Va
                         from,
                         text,
                         media,
+                        mid,
                     ));
                 }
             }
@@ -593,8 +624,6 @@ mod tests {
             "numbers are normalised to digits"
         );
         for (config, why) in [
-            (format!("{{{BASE}}}"), "no numbers"),
-            (format!("{{{BASE},\"allowed_numbers\":[]}}"), "empty numbers"),
             (format!("{{{BASE},\"allowed_numbers\":[\"123\"]}}"), "too short to be a number"),
             (r#"{"access_token":"a","phone_number_id":"1","verify_token":"v","allowed_numbers":["15551234567"]}"#.into(), "no app_secret: unsigned webhooks would be accepted"),
             (r#"{"phone_number_id":"1","app_secret":"s","verify_token":"v","allowed_numbers":["15551234567"]}"#.into(), "no access token"),

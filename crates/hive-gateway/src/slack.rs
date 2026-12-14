@@ -86,12 +86,21 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if allowed.is_empty()
-        || value["allowed_channel_ids"]
-            .as_array()
-            .is_some_and(|ids| ids.len() > 1000)
+    if value["allowed_channel_ids"].as_array().is_some_and(|ids| {
+        ids.iter().any(|id| {
+            !id.as_str()
+                .is_some_and(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        })
+    }) {
+        return Err("allowed_channel_ids: ids como C0123 o D0123".into());
+    }
+    // Sin lista el bot conecta pero no ejecuta nada: a quien le escribe por mensaje directo solo le
+    // dice el id de ese canal para que lo añada.
+    if value["allowed_channel_ids"]
+        .as_array()
+        .is_some_and(|ids| ids.len() > 1000)
     {
-        return Err("allowed_channel_ids es obligatorio (ids como C0123 o D0123): sin una lista de canales permitidos el bot no arranca".into());
+        return Err("allowed_channel_ids: hasta 1000 ids de canal".into());
     }
     let api_base = value["api_base"]
         .as_str()
@@ -519,6 +528,18 @@ async fn handle_message(
             }
         }
     };
+    // Slack no da «escribiendo…» a los bots corrientes: en hilos de asistente se publica el estado
+    // (mejor esfuerzo; si la app no es de asistente, Slack lo rechaza y se ignora).
+    if let Some(thread) = thread.as_deref().filter(|ts| valid_ts(ts)) {
+        let _ = api(
+            &client,
+            &settings,
+            &settings.bot_token,
+            "assistant.threads.setStatus",
+            json!({"channel_id":channel,"thread_ts":thread,"status":"está escribiendo…"}),
+        )
+        .await;
+    }
     let answer = channels::ask_agent_with(
         &app,
         &user,
@@ -564,10 +585,22 @@ fn on_event(ctx: &Ctx, event: &Value) {
             .is_some_and(|kind| kind != "file_share")
         || event["bot_id"].is_string()
         || !event["user"].is_string()
-        || !ctx.settings.allowed.contains(channel)
         || (text.is_empty() && files.is_empty())
         || text.chars().count() > 4000
     {
+        return;
+    }
+    if ctx.settings.allowed.is_empty() {
+        // Sin lista: solo en mensajes directos (D…), dice el id del canal para añadirlo.
+        if channel.starts_with('D') {
+            let (ctx, channel) = (ctx.clone(), channel.to_owned());
+            tokio::spawn(async move {
+                let _ = send(&ctx.client, &ctx.settings, &channel, &format!("El id de este canal es {channel}. Añádelo en Ajustes → Canales → Slack (canales permitidos) para que pueda responderte.")).await;
+            });
+        }
+        return;
+    }
+    if !ctx.settings.allowed.contains(channel) {
         return;
     }
     // Answered in the thread the person wrote in.
@@ -1017,14 +1050,6 @@ mod tests {
         assert_eq!((ok.allowed.len(), ok.api_base.as_str()), (2, DEFAULT_API));
         for (config, why) in [
             (
-                r#"{"bot_token":"xoxb-1","app_token":"xapp-1"}"#,
-                "no allowlist",
-            ),
-            (
-                r#"{"bot_token":"xoxb-1","app_token":"xapp-1","allowed_channel_ids":[]}"#,
-                "empty allowlist",
-            ),
-            (
                 r#"{"bot_token":"xoxb-1","allowed_channel_ids":["D1"]}"#,
                 "no app token",
             ),
@@ -1052,6 +1077,8 @@ mod tests {
         ] {
             assert!(parse(config).is_err(), "{why}");
         }
+        // Sin lista el bot conecta, pero no ejecuta nada.
+        assert!(parse(r#"{"bot_token":"xoxb-1","app_token":"xapp-1"}"#).unwrap().allowed.is_empty());
     }
 
     #[test]

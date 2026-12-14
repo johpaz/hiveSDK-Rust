@@ -6,7 +6,7 @@
 //! created on purpose. Without the feature the channel reports why it does not start.
 //!
 //! Same rules as every other channel, because a linked number is reachable by anybody:
-//! - **Only numbers in `allowed_numbers` are ever answered**, and the list is mandatory. A
+//! - **Only numbers in `allowed_numbers` are ever answered**, and the list must be declared (an empty list links the phone but answers nobody). A
 //!   sender is matched by phone number only (never by a LID, which is not a number); a
 //!   message whose sender has no visible number is dropped.
 //! - Groups, our own messages, messages that are not text and messages older than two minutes
@@ -36,6 +36,18 @@ const SEEN_CAP: usize = 4096;
 
 pub(crate) struct Settings {
     pub allowed: HashSet<String>,
+    /// Like Hive's `selfMessagesOnly` (default on): only the chat with oneself is answered.
+    pub self_only: bool,
+    /// Like Hive's `acceptGroups` (default off); a group sender must still be in `allowed`.
+    pub groups: bool,
+}
+
+/// Every reply starts with this invisible mark, so the gateway never answers its own replies
+/// in the chat with oneself.
+const REPLY_MARK: char = '\u{200B}';
+
+fn marked(text: impl AsRef<str>) -> String {
+    format!("{REPLY_MARK}{}", text.as_ref())
 }
 
 pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
@@ -51,7 +63,9 @@ pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if allowed.is_empty() || list.is_some_and(|numbers| numbers.len() > 1000) {
+    // Una lista vacía (`[]`) es válida: el canal se vincula pero no contesta a nadie hasta que se
+    // añadan números. Lo que no vale es no declarar la lista.
+    if list.is_none_or(|numbers| numbers.len() > 1000 || numbers.iter().any(|n| !n.is_string())) {
         return Err("allowed_numbers es obligatorio: sin una lista de números permitidos el canal no arranca".into());
     }
     if let Some(bad) = allowed
@@ -62,7 +76,12 @@ pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
             "allowed_numbers: «{bad}» no es un número internacional (6 a 15 dígitos, sin espacios)"
         ));
     }
-    Ok(Settings { allowed })
+    let flag = |key: &str, default: bool| value[key].as_bool().unwrap_or(default);
+    Ok(Settings {
+        allowed,
+        self_only: flag("self_messages_only", true),
+        groups: flag("accept_groups", false),
+    })
 }
 
 /// The file name of a channel's link. Ids come from the gateway; this still refuses anything
@@ -84,6 +103,8 @@ pub(crate) struct Incoming {
     pub senders: Vec<String>,
     pub from_me: bool,
     pub group: bool,
+    /// The chat is the one with oneself ("Message yourself").
+    pub self_chat: bool,
     pub age_secs: i64,
     pub text: Option<String>,
 }
@@ -97,28 +118,46 @@ pub(crate) enum Verdict {
 /// Decides, per message, whether it is answered. Pure, so it is tested without WhatsApp.
 pub(crate) struct Gate {
     allowed: HashSet<String>,
+    self_only: bool,
+    groups: bool,
     order: VecDeque<String>,
     seen: HashSet<String>,
 }
 
 impl Gate {
     pub(crate) fn new(allowed: HashSet<String>) -> Self {
+        Self::with(allowed, false, false)
+    }
+
+    pub(crate) fn with(allowed: HashSet<String>, self_only: bool, groups: bool) -> Self {
         Self {
             allowed,
+            self_only,
+            groups,
             order: VecDeque::new(),
             seen: HashSet::new(),
         }
     }
 
     pub(crate) fn admit(&mut self, message: &Incoming) -> Verdict {
-        if message.from_me {
+        if message.text.as_deref().is_some_and(|t| t.starts_with(REPLY_MARK)) {
+            return Verdict::Ignore("own reply");
+        }
+        if message.self_chat {
+            // The owner writing to themselves: always theirs to command.
+        } else if message.from_me {
             return Verdict::Ignore("own message");
-        }
-        if message.group {
-            return Verdict::Ignore("group");
-        }
-        // Before remembering anything: strangers must not be able to fill the memory.
-        if !message.senders.iter().any(|n| self.allowed.contains(n)) {
+        } else if message.group {
+            if !self.groups {
+                return Verdict::Ignore("group");
+            }
+            if !message.senders.iter().any(|n| self.allowed.contains(n)) {
+                return Verdict::Ignore("sender not allowed");
+            }
+        } else if self.self_only {
+            return Verdict::Ignore("only the chat with oneself");
+        } else if !message.senders.iter().any(|n| self.allowed.contains(n)) {
+            // Before remembering anything: strangers must not be able to fill the memory.
             return Verdict::Ignore("sender not allowed");
         }
         if message.age_secs > STALE_SECS {
@@ -221,7 +260,7 @@ mod live {
         store: PathBuf,
         cancel: hive_agent_core::provider::CancellationToken,
     ) {
-        let gate = Arc::new(Mutex::new(Gate::new(settings.allowed.clone())));
+        let gate = Arc::new(Mutex::new(Gate::with(settings.allowed.clone(), settings.self_only, settings.groups)));
         loop {
             channels::set_status(&app, &id, "connecting", None);
             if private_dir(&store).is_err() {
@@ -347,9 +386,16 @@ mod live {
                 .collect(),
             from_me: source.is_from_me,
             group: source.is_group,
+            self_chat: source.is_from_me
+                && !source.is_group
+                && [Some(&source.sender), source.sender_alt.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|j| j.user == source.chat.user),
             age_secs: (chrono::Utc::now() - ctx.info.timestamp).num_seconds(),
             text: ctx.message.text_content().map(str::to_owned),
         };
+        let source_chat_user = source.chat.user.to_string();
         let verdict = match gate.lock() {
             Ok(mut gate) => gate.admit(&message),
             Err(_) => return,
@@ -357,7 +403,11 @@ mod live {
         let Verdict::Handle(text) = verdict else {
             return;
         };
-        let peer = message.senders.first().cloned().unwrap_or_default();
+        let peer = message
+            .senders
+            .first()
+            .cloned()
+            .unwrap_or_else(|| source_chat_user.clone());
         let title = if ctx.info.push_name.is_empty() {
             peer.clone()
         } else {
@@ -366,12 +416,25 @@ mod live {
         tokio::spawn(async move {
             let ctx_ref = &ctx;
             let notify = |question: String| async move {
-                let _ = ctx_ref.reply(question).await;
+                let _ = ctx_ref.reply(marked(question)).await;
             };
-            let answer = channels::ask_agent(&app, &user, KIND, &peer, &title, &text, notify).await;
+            // «escribiendo…» en el chat mientras el agente trabaja (se renueva cada pocos segundos).
+            let chat = ctx.info.source.chat.clone();
+            let typing = async {
+                loop {
+                    let _ = ctx.client.chatstate().send_composing(&chat).await;
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                }
+            };
+            let turn = channels::ask_agent(&app, &user, KIND, &peer, &title, &text, notify);
+            let answer = tokio::select! {
+                answer = turn => answer,
+                () = typing => unreachable!("the typing loop never ends"),
+            };
+            let _ = ctx.client.chatstate().send_paused(&chat).await;
             let _ = &id;
             for part in channels::chunks(&channels::reply_text(answer), MAX_TEXT_CHARS) {
-                if ctx.reply(part).await.is_err() {
+                if ctx.reply(marked(part)).await.is_err() {
                     break;
                 }
             }
@@ -422,6 +485,7 @@ mod tests {
             senders: vec![sender.into()],
             from_me: false,
             group: false,
+            self_chat: false,
             age_secs: 1,
             text: text.map(str::to_owned),
         }
@@ -431,9 +495,10 @@ mod tests {
     fn the_configuration_needs_an_allowlist_of_real_numbers() {
         let ok = parse(r#"{"allowed_numbers":["+573001112233","14155550123"]}"#).unwrap();
         assert_eq!(ok.allowed, allowed(&["573001112233", "14155550123"]));
+        // Vacía: se puede vincular, pero no contesta a nadie.
+        assert!(parse(r#"{"allowed_numbers":[]}"#).unwrap().allowed.is_empty());
         for (raw, why) in [
             (r#"{}"#, "no list"),
-            (r#"{"allowed_numbers":[]}"#, "empty"),
             (r#"{"allowed_numbers":["abc"]}"#, "not digits"),
             (r#"{"allowed_numbers":["123"]}"#, "too short"),
             (r#"{"allowed_numbers":["1234567890123456"]}"#, "too long"),
@@ -464,6 +529,46 @@ mod tests {
         for bad in ["", "../x", "a/b", "a\\b", "a.b", "a b", &"x".repeat(65)] {
             assert!(store_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_chat_with_oneself_is_answered_like_in_hive_and_groups_need_a_switch() {
+        // Por defecto: solo el chat contigo mismo.
+        let mut gate = Gate::with(allowed(&[]), true, false);
+        let mut mine = message("a", "573001112233", Some("hola"));
+        mine.from_me = true;
+        mine.self_chat = true;
+        assert_eq!(gate.admit(&mine), Verdict::Handle("hola".into()));
+        // Lo que el propio gateway responde lleva la marca y no vuelve a entrar.
+        let mut echo = message("b", "573001112233", Some(&marked("respuesta")));
+        echo.from_me = true;
+        echo.self_chat = true;
+        assert_eq!(gate.admit(&echo), Verdict::Ignore("own reply"));
+        // Un mensaje mío a otra persona nunca se contesta.
+        let mut other = message("c", "573001112233", Some("hola"));
+        other.from_me = true;
+        assert_eq!(gate.admit(&other), Verdict::Ignore("own message"));
+        // Otro número, aunque esté permitido, no entra mientras solo valga el chat propio.
+        let mut gate = Gate::with(allowed(&["573009998877"]), true, false);
+        assert_eq!(
+            gate.admit(&message("d", "573009998877", Some("hola"))),
+            Verdict::Ignore("only the chat with oneself")
+        );
+        // Con el interruptor apagado, sí entra el permitido.
+        let mut gate = Gate::with(allowed(&["573009998877"]), false, false);
+        assert_eq!(
+            gate.admit(&message("e", "573009998877", Some("hola"))),
+            Verdict::Handle("hola".into())
+        );
+        // Grupos: apagados por defecto; encendidos exigen remitente permitido.
+        let mut group = message("f", "573009998877", Some("hola"));
+        group.group = true;
+        assert_eq!(gate.admit(&group), Verdict::Ignore("group"));
+        let mut gate = Gate::with(allowed(&["573009998877"]), false, true);
+        assert_eq!(gate.admit(&group), Verdict::Handle("hola".into()));
+        let mut stranger = message("g", "573000000000", Some("hola"));
+        stranger.group = true;
+        assert_eq!(gate.admit(&stranger), Verdict::Ignore("sender not allowed"));
     }
 
     #[test]
@@ -587,7 +692,7 @@ mod tests {
         .await;
         assert_eq!(sent.destinations, 0);
         assert!(sent.error.unwrap().contains("no está conectado"));
-        let bad = broadcast("x", r#"{"allowed_numbers":[]}"#, "hola").await;
+        let bad = broadcast("x", r#"{}"#, "hola").await;
         assert!(bad.error.unwrap().contains("allowed_numbers"));
     }
 }

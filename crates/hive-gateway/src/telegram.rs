@@ -2,7 +2,7 @@
 //! user's coordinator agent.
 //!
 //! Safety rules, because a bot is reachable by anyone who finds it:
-//! - **Only chats in `allowed_chat_ids` are ever answered**, and the list is mandatory:
+//! - **Only chats in `allowed_chat_ids` are ever answered**, and the list should be set (empty: the bot only tells a chat its id):
 //!   a channel without one does not start. Anything else is dropped without a reply.
 //! - **At most once.** The update offset is saved *before* the messages are handled, so a
 //!   crash can lose a message but never runs the same user message (and its tools) twice.
@@ -31,23 +31,23 @@ struct Settings {
 fn parse(raw: &str) -> std::result::Result<Settings, String> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|_| "la configuración del canal no es JSON".to_owned())?;
+    // `botToken` es como lo guardaba el Hive original.
     let token = value["bot_token"]
         .as_str()
+        .or_else(|| value["botToken"].as_str())
         .filter(|t| !t.is_empty() && t.len() <= 200 && !t.chars().any(char::is_whitespace))
         .ok_or("falta bot_token")?;
     let allowed: HashSet<i64> = value["allowed_chat_ids"]
         .as_array()
         .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
-    if allowed.is_empty()
-        || value["allowed_chat_ids"]
-            .as_array()
-            .is_some_and(|ids| ids.len() > 1000)
+    // Sin lista el bot conecta pero no ejecuta nada: solo le dice a quien le escribe cuál es su
+    // chat id, para que lo añada (en Hive el bot arrancaba abierto; aquí nunca).
+    if value["allowed_chat_ids"]
+        .as_array()
+        .is_some_and(|ids| ids.len() > 1000 || ids.iter().any(|id| !id.is_i64()))
     {
-        return Err(
-            "allowed_chat_ids es obligatorio: sin una lista de chats permitidos el bot no arranca"
-                .into(),
-        );
+        return Err("allowed_chat_ids: hasta 1000 ids numéricos".into());
     }
     let api_base = value["api_base"]
         .as_str()
@@ -372,7 +372,20 @@ async fn handle(
     if words.is_none() && !has_media {
         return;
     }
-    if !settings.allowed.contains(&chat) || message["from"]["is_bot"] == true {
+    if message["from"]["is_bot"] == true {
+        return;
+    }
+    if settings.allowed.is_empty() && chat > 0 {
+        let _ = send(
+            client,
+            settings,
+            chat,
+            &format!("Tu chat id es {chat}. Añádelo en Ajustes → Canales → Telegram (chats permitidos) para que pueda responderte."),
+        )
+        .await;
+        return;
+    }
+    if !settings.allowed.contains(&chat) {
         return;
     }
     let mut attachments = vec![];
@@ -422,17 +435,34 @@ async fn handle(
     let notify = |question: String| async move {
         let _ = send(client, settings, chat, &question).await;
     };
-    let answer = channels::ask_agent_with(
+    // «escribiendo…» mientras el agente trabaja: la acción dura unos 5 s, así que se repite.
+    let typing = async {
+        loop {
+            let _ = call(
+                client,
+                settings,
+                "sendChatAction",
+                json!({"chat_id":chat,"action":"typing"}),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    };
+    let peer = chat.to_string();
+    let turn = channels::ask_agent_with(
         app,
         user,
         "telegram",
-        &chat.to_string(),
+        &peer,
         &title,
         text,
         attachments,
         notify,
-    )
-    .await;
+    );
+    let answer = tokio::select! {
+        answer = turn => answer,
+        () = typing => unreachable!("the typing loop never ends"),
+    };
     reply(&channels::reply_text(answer)).await
 }
 
@@ -583,12 +613,10 @@ mod tests {
             (ok.allowed.len(), ok.api_base.as_str(), ok.poll_seconds),
             (2, "https://api.telegram.org", 25)
         );
+        // Sin lista el bot arranca, pero solo dice a cada chat su id.
+        assert!(parse(r#"{"bot_token":"1:abc"}"#).unwrap().allowed.is_empty());
+        assert!(parse(r#"{"botToken":"1:abc","allowed_chat_ids":[]}"#).unwrap().allowed.is_empty());
         for (config, why) in [
-            (r#"{"bot_token":"1:abc"}"#, "no allowlist"),
-            (
-                r#"{"bot_token":"1:abc","allowed_chat_ids":[]}"#,
-                "empty allowlist",
-            ),
             (
                 r#"{"bot_token":"1:abc","allowed_chat_ids":["42"]}"#,
                 "ids must be numbers",

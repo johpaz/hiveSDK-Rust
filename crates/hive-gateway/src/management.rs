@@ -452,6 +452,62 @@ pub(crate) fn route(
             }
             return ok(json!({"ok":true,"active":active}));
         }
+        // WhatsApp por QR: los interruptores de Hive (solo mi chat, grupos) y desvincular.
+        if col == "channels" && action == "wa-config" && matches!(method, "GET" | "PUT") {
+            let Some(row) = app.db.col_get("channels", &id)?.filter(|r| owned(&r.doc, &user)) else {
+                return fail(404, "Canal desconocido");
+            };
+            if row.doc["type"] != "whatsapp_qr" {
+                return fail(400, "Solo para WhatsApp por QR");
+            }
+            let key = format!("channel:{id}:config");
+            let mut cfg: Value = config::secret(&app.db, &app.home, &key)?
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({"allowed_numbers":[]}));
+            if method == "PUT" {
+                for flag in ["self_messages_only", "accept_groups"] {
+                    if let Some(v) = body[flag].as_bool() {
+                        cfg[flag] = json!(v);
+                    }
+                }
+                if let Some(list) = body["allowed_numbers"].as_array() {
+                    cfg["allowed_numbers"] = json!(list);
+                }
+                if crate::whatsapp_qr::parse(&cfg.to_string()).is_err() {
+                    return fail(400, "allowed_numbers no es válido");
+                }
+                config::store_secret(app, &key, &cfg.to_string())?;
+                app.channel_wakeup.notify_one();
+            }
+            return ok(json!({
+                "ok": true,
+                "self_messages_only": cfg["self_messages_only"].as_bool().unwrap_or(true),
+                "accept_groups": cfg["accept_groups"].as_bool().unwrap_or(false),
+                "allowed_numbers": cfg["allowed_numbers"].clone(),
+            }));
+        }
+        if col == "channels" && action == "disconnect" && method == "POST" {
+            let Some(row) = app.db.col_get("channels", &id)?.filter(|r| owned(&r.doc, &user)) else {
+                return fail(404, "Canal desconocido");
+            };
+            patch(
+                app,
+                "channels",
+                &id,
+                &json!({"active":false,"enabled":false}),
+                &[("active", "active"), ("enabled", "enabled")],
+            )?;
+            app.channel_wakeup.notify_one();
+            // Desvincular: se borran las claves del dispositivo para que el siguiente QR sea nuevo.
+            if row.doc["type"] == "whatsapp_qr"
+                && body["clearSession"].as_bool().unwrap_or(false)
+                && let Ok(file) = crate::whatsapp_qr::store_name(&id)
+            {
+                let _ = std::fs::remove_file(app.home.join("whatsapp-qr").join(file));
+            }
+            return ok(json!({"ok":true}));
+        }
         if col == "channels" && action == "reconnect" && method == "POST" {
             if app.db.col_get("channels", &id)?.is_none() {
                 return fail(404, "Canal desconocido");
@@ -460,10 +516,26 @@ pub(crate) fn route(
                 .as_object()
                 .is_some_and(|config| !config.is_empty())
             {
-                config::store_secret(
+                let key = format!("channel:{id}:config");
+                let mut cfg = body["config"].clone();
+                // Guardar los números no debe borrar los interruptores de WhatsApp por QR.
+                if let Some(old) = config::secret(&app.db, &app.home, &key)?
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                {
+                    for flag in ["self_messages_only", "accept_groups"] {
+                        if cfg.get(flag).is_none() && old.get(flag).is_some() && cfg["allowed_numbers"].is_array() {
+                            cfg[flag] = old[flag].clone();
+                        }
+                    }
+                }
+                config::store_secret(app, &key, &cfg.to_string())?;
+                // Guardar la configuración de un canal apagado lo enciende, como en Hive.
+                patch(
                     app,
-                    &format!("channel:{id}:config"),
-                    &body["config"].to_string(),
+                    "channels",
+                    &id,
+                    &json!({"active":true,"enabled":true}),
+                    &[("active", "active"), ("enabled", "enabled")],
                 )?;
             }
             // Telegram, Discord, Slack and WhatsApp have adapters: apply the new configuration now.
