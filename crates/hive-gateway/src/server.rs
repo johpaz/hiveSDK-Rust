@@ -54,6 +54,8 @@ pub const CAPABILITIES: &[&str] = &[
     "cron",
 ];
 const MAX_BODY: usize = 1024 * 1024;
+/// Photos (up to 10 MB, sent as base64) and voice samples travel in the body of the studio's routes: only they get more room.
+const MAX_MEDIA_BODY: usize = 20 * 1024 * 1024;
 
 pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     app: Arc<App>,
@@ -252,7 +254,12 @@ async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Ve
         builder = builder.header(header.name, header.value);
     }
     let size = content_length.unwrap_or(0);
-    if size > MAX_BODY {
+    let limit = if parsed.path.is_some_and(|p| p.starts_with("/api/video/")) {
+        MAX_MEDIA_BODY
+    } else {
+        MAX_BODY
+    };
+    if size > limit {
         return Err("Petición demasiado grande".into());
     }
     let mut body = vec![0; size];

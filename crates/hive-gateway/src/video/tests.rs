@@ -450,7 +450,7 @@ fn the_status_describes_the_studio() {
     assert_eq!(s["enabled"], false);
     assert_eq!(s["voice_enabled"], false);
     assert_eq!(s["video_model"], "gemini-omni-1.2-flash");
-    assert_eq!(s["voice_defaults"]["stability"], 0.0);
+    assert_eq!(s["voice_defaults"]["stability"], 0.5);
     assert_eq!(s["limits"]["max_scenes"], 20);
     assert_eq!(s["voice_fx"].as_array().unwrap().len(), 9);
     assert_eq!(s["identity_presets"].as_array().unwrap().len(), 6);

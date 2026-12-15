@@ -187,16 +187,15 @@ fn build_ass(card: &Value, id: &Value, w: u32, h: u32, seconds: f64) -> String {
 
     // Soft glow behind the content, a hairline on top and a faint ghost word.
     let glow_d = 900.0 * u;
-    c.shape(
-        0,
-        0.0,
-        wf / 2.0 - glow_d / 2.0,
-        hf * 0.46 - glow_d / 2.0,
-        &c.accent.clone(),
-        if dark { 0xC7 } else { 0xD6 },
-        &circle(glow_d),
-        &format!("\\blur{:.0}", 140.0 * u),
-    );
+    // The glow drifts slowly for the whole card: with only the entrance animation the picture stood still for seconds
+    // while the narration went on, and it felt stuck.
+    {
+        let (x0, y0) = (wf / 2.0 - glow_d / 2.0 - 70.0 * u, hf * 0.46 - glow_d / 2.0 - 40.0 * u);
+        let (x1, y1) = (x0 + 140.0 * u, y0 + 80.0 * u);
+        let (accent, alpha) = (c.accent.clone(), if dark { 0xC7 } else { 0xD6 });
+        let ms = (seconds * 1000.0).round() as i64;
+        c.ev(0, 0.0, "Shape", format!("{{\\an7\\move({x0:.0},{y0:.0},{x1:.0},{y1:.0},0,{ms})\\bord0\\shad0\\1c{accent}\\1a&H{alpha:02X}&\\fad(300,350)\\blur{:.0}\\p1}}{}{{\\p0}}", 140.0 * u, circle(glow_d)));
+    }
     c.shape(
         0,
         0.0,
@@ -219,7 +218,11 @@ fn build_ass(card: &Value, id: &Value, w: u32, h: u32, seconds: f64) -> String {
     if !ghost.is_empty() {
         let size = (if vertical { 330.0 } else { 260.0 }) * u;
         let (head, fg) = (c.head, c.fg.clone());
-        c.ev(1, 0.0, "Shape", format!("{{\\an1\\pos({:.0},{:.0})\\fn{head}\\fs{size:.0}\\b1\\bord0\\shad0\\1c{fg}\\1a&HF5&\\fad(400,350)}}{}", -30.0 * u, hf - (if vertical { 150.0 } else { 40.0 }) * u + size * 0.15, esc(&ghost)));
+        c.ev(1, 0.0, "Shape", {
+            let y = hf - (if vertical { 150.0 } else { 40.0 }) * u + size * 0.15;
+            let ms = (seconds * 1000.0).round() as i64;
+            format!("{{\\an1\\move({:.0},{y:.0},{:.0},{y:.0},0,{ms})\\fn{head}\\fs{size:.0}\\b1\\bord0\\shad0\\1c{fg}\\1a&HF5&\\fad(400,350)}}{}", -30.0 * u, 50.0 * u, esc(&ghost))
+        });
     }
 
     // Content blocks, stacked and centered vertically between the top margin and the subtitle zone.
@@ -1009,6 +1012,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_card_keeps_moving_after_its_entrance_so_it_never_looks_stuck() {
+        if !super::super::media::have_ffmpeg() {
+            return;
+        }
+        let card = json!({"kind":"compare","columns":[{"label":"Antes","text":"A mano"},{"label":"Hoy","text":"Con IA"}]});
+        let bytes = render_card(&card, &identity(), "9:16", 6.0, "360p").await.unwrap();
+        let s = Scratch::new("cardmove").unwrap();
+        let p = s.write("c.mp4", &bytes).unwrap();
+        let frame = |at: &str| {
+            std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", at, "-i"])
+                .arg(&p)
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        let (a, b) = (frame("3.0"), frame("5.0"));
+        assert!(!a.is_empty() && a.len() == b.len());
+        let diff: u64 = a.iter().zip(&b).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs() as u64).sum();
+        assert!(diff > 0, "the frames at 3 s and 5 s are identical: the card stands still");
     }
 
     #[tokio::test]

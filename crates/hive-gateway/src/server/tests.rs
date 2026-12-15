@@ -920,6 +920,31 @@ fn native_endpoints_follow_hive_provider_defaults_and_preserve_custom_prefixes()
 }
 
 #[tokio::test]
+async fn only_the_studio_routes_take_a_body_over_one_megabyte() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let big = format!("{{\"image_b64\":\"{}\"}}", "A".repeat(1_500_000));
+    for (path, too_large) in [("/api/video/projects", false), ("/api/conversations", true)] {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let app = app.clone();
+        let task = tokio::spawn(async move {
+            connection(app, server).await.unwrap();
+        });
+        let raw = format!(
+            "POST {path} HTTP/1.1\r\nHost: fixture\r\nContent-Length: {}\r\n\r\n{big}",
+            big.len()
+        );
+        // The refused request closes early: ignore a broken pipe while writing, then read the answer.
+        let _ = client.write_all(raw.as_bytes()).await;
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).await.unwrap();
+        task.await.unwrap();
+        assert_eq!(reply.contains("demasiado grande"), too_large, "{path}: {}", &reply[..reply.len().min(300)]);
+    }
+}
+
+#[tokio::test]
 async fn http_parser_and_websocket_handshake_work_over_memory_transport() {
     let home = tempfile::tempdir().unwrap();
     seed(home.path(), "http://127.0.0.1:9/v1");

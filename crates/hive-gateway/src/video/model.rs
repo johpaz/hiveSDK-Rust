@@ -175,7 +175,8 @@ pub fn normalize_voice_settings(input: &Value) -> Value {
         Some(m) if VOICE_MODELS.iter().any(|v| v.0 == m) => m.to_owned(),
         _ => "eleven_v4".to_owned(),
     };
-    let mut stability = clamp(&input["stability"], 0.0, 1.0, 0.0);
+    // 0.5 is «Natural» (0 is «Creative», the most changeable): the default is a steady, natural voice.
+    let mut stability = clamp(&input["stability"], 0.0, 1.0, 0.5);
     if expressive(&model) {
         stability = [0.0, 0.5, 1.0]
             .into_iter()
@@ -625,7 +626,7 @@ mod tests {
         );
         assert_eq!(m["stability"], 0.4);
         assert_eq!(m["speed"], 0.7);
-        assert_eq!(normalize_voice_settings(&Value::Null)["stability"], 0.0);
+        assert_eq!(normalize_voice_settings(&Value::Null)["stability"], 0.5);
         assert_eq!(
             normalize_voice_settings(&json!({"model_id":"nope"}))["model_id"],
             "eleven_v4"

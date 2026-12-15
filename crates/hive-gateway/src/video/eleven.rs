@@ -143,7 +143,7 @@ pub(crate) fn tts_body(text: &str, settings: &Value) -> Value {
 /// The voices of the account, the person's own and cloned ones first.
 pub(crate) async fn list_voices(key: &str) -> ApiResult<Vec<Value>> {
     let res = client()
-        .get(format!("{}/v2/voices?page_size=100", hosts().eleven))
+        .get(format!("{}/v1/voices", hosts().eleven))
         .header("xi-api-key", key)
         .timeout(Duration::from_secs(30))
         .send()

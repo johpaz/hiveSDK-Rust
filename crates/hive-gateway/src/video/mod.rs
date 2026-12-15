@@ -844,7 +844,10 @@ pub(crate) fn route(
                 json!({"ok": false, "error": "El gateway no pudo llamar al modelo."}),
             )));
         };
-        let input: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        let mut input: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        // The client sends the people of the reel as `characters` (objects with id, name, look and voice): the writer
+        // reads them from `characters_detail`. Without this copy it wrote scenes for nobody.
+        writer::with_people(&mut input);
         // The model call is async and can take a while: it runs on a small runtime of its own, off the server's.
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
