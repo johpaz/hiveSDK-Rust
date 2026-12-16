@@ -161,7 +161,9 @@ fn format_label(input: &Value) -> &'static str {
 /// The people of the reel arrive as `characters` (objects); the script writer reads them from `characters_detail`.
 pub(crate) fn with_people(input: &mut Value) {
     if input["characters_detail"].is_null()
-        && input["characters"].as_array().is_some_and(|a| a.iter().any(Value::is_object))
+        && input["characters"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(Value::is_object))
     {
         input["characters_detail"] = input["characters"].clone();
     }
@@ -626,7 +628,10 @@ mod tests {
             "characters": [{"id": "c1", "name": "Protagonista", "description": "profesora", "voice_expressive": true}]});
         with_people(&mut input);
         let p = script_user(&input);
-        assert!(p.contains("id \"c1\"") && p.contains("Protagonista") && p.contains("profesora"), "{p}");
+        assert!(
+            p.contains("id \"c1\"") && p.contains("Protagonista") && p.contains("profesora"),
+            "{p}"
+        );
         // and the scenes keep that character
         let raw = json!({"script": "x", "scenes": [{"seconds": 5, "prompt": "ella habla", "dialogue": "Hola", "character_ids": ["c1"]}]}).to_string();
         let r = parse_script(&raw, &input).unwrap();
@@ -635,7 +640,9 @@ mod tests {
 
     #[test]
     fn improve_names_the_people_whether_they_come_as_text_or_as_objects() {
-        let p = improve_user(&json!({"title": "t", "characters": ["Ana", {"id": "c2", "name": "Luis"}]}));
+        let p = improve_user(
+            &json!({"title": "t", "characters": ["Ana", {"id": "c2", "name": "Luis"}]}),
+        );
         assert!(p.contains("Ana") && p.contains("Luis"), "{p}");
     }
 

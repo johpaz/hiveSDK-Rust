@@ -180,7 +180,11 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let forwarded = request.headers().contains_key("x-forwarded-for")
             || request.headers().contains_key("x-forwarded-host");
         let query = query(request.uri().query().unwrap_or_default())?;
-        let host = if forwarded { "proxied.invalid".to_owned() } else { host };
+        let host = if forwarded {
+            "proxied.invalid".to_owned()
+        } else {
+            host
+        };
         let (code, value) =
             crate::connectors::public(&app, &host, request.uri().path(), &query).await;
         return respond(&mut socket, code, value).await;
@@ -520,13 +524,8 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
         return Ok(response);
     }
     if method == "GET"
-        && let Some(response) = crate::runs::route(
-            app,
-            path,
-            req.uri().query().unwrap_or(""),
-            user,
-            now(),
-        )?
+        && let Some(response) =
+            crate::runs::route(app, path, req.uri().query().unwrap_or(""), user, now())?
     {
         return Ok(response);
     }
@@ -1316,8 +1315,15 @@ async fn run_image_tool(
     turn_images: &mut Vec<Value>,
 ) -> Value {
     let folder = crate::documents::folder_of(&context.actor);
-    let result =
-        crate::images::execute(app, &context.user, folder.as_deref(), arguments, &context.thread, cancel).await;
+    let result = crate::images::execute(
+        app,
+        &context.user,
+        folder.as_deref(),
+        arguments,
+        &context.thread,
+        cancel,
+    )
+    .await;
     if result["ok"] != true {
         return result;
     }
@@ -1506,7 +1512,10 @@ async fn drive_turn<P: TurnProvider>(
     };
     let root_id = context.objective_id.clone();
     let run_thread = context.thread.clone();
-    let run_max = config::string(&context.actor, "id").ok().and(context.actor["max_iterations"].as_u64()).unwrap_or(10);
+    let run_max = config::string(&context.actor, "id")
+        .ok()
+        .and(context.actor["max_iterations"].as_u64())
+        .unwrap_or(10);
     crate::runs::begin(&app, &run_thread, &context.actor, run_max);
     let result = run_engine(
         app.clone(),
@@ -2174,7 +2183,14 @@ async fn run_loop<P: TurnProvider>(
                         )
                         .await?;
                     let result = crate::ocr::execute(&app, call.arguments.clone(), cancel).await;
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2210,7 +2226,8 @@ async fn run_loop<P: TurnProvider>(
                 // Gmail, Calendar and Drive for the coordinator, as the person's own account. Claimed first so a
                 // send or a delete is never run twice; the confirmation convention lives in the tools.
                 if crate::google::is_tool(&call.name)
-                    && (context.depth == 0 || crate::google::agent_allows(&context.actor, &call.name))
+                    && (context.depth == 0
+                        || crate::google::agent_allows(&context.actor, &call.name))
                 {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
@@ -2235,7 +2252,14 @@ async fn run_loop<P: TurnProvider>(
                         _ = cancel.cancelled() => json!({"ok":false,"error":"cancelado"}),
                         result = crate::google::execute(&app, &context.user, folder.as_deref(), &call.name, call.arguments.clone()) => result,
                     };
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     let pending = result["needs_confirmation"] == true;
                     output
                         .send(
@@ -2292,7 +2316,14 @@ async fn run_loop<P: TurnProvider>(
                         )
                         .await?;
                     let result = crate::video::tool::execute(&app, &context.user, &call.arguments);
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2350,7 +2381,14 @@ async fn run_loop<P: TurnProvider>(
                         &mut turn_images,
                     )
                     .await;
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2409,7 +2447,14 @@ async fn run_loop<P: TurnProvider>(
                         cancel,
                     )
                     .await;
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2458,7 +2503,14 @@ async fn run_loop<P: TurnProvider>(
                     let result =
                         crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel)
                             .await;
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2503,7 +2555,14 @@ async fn run_loop<P: TurnProvider>(
                             result = crate::connectors::call(&app, &call.arguments) => result,
                         }
                     };
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     frame = dispatch(
                         &handle,
                         json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
@@ -2537,7 +2596,14 @@ async fn run_loop<P: TurnProvider>(
                         _ = cancel.cancelled() => return Err("Turno cancelado durante una herramienta MCP".into()),
                         result = crate::mcp_servers::execute(&app, &server, &tool, call.arguments.clone()) => result,
                     };
-                    evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &call.name, &call.arguments, &result));
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
                     output
                         .send(
                             progress
@@ -2589,7 +2655,14 @@ async fn run_loop<P: TurnProvider>(
                     cancel.clone(),
                 )
                 .await?;
-                evidence.push(crate::runs::record_tool(&app, &context.thread, &context.actor, &tool_name, &Value::Null, &result));
+                evidence.push(crate::runs::record_tool(
+                    &app,
+                    &context.thread,
+                    &context.actor,
+                    &tool_name,
+                    &Value::Null,
+                    &result,
+                ));
                 frame = dispatch(
                     &handle,
                     json!({"op":"advance","execution_id":execution_id,

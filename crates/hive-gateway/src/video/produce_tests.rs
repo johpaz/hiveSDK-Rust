@@ -527,8 +527,15 @@ async fn without_an_elevenlabs_narrator_gemini_speaks_and_the_voice_can_be_redon
     assert_eq!(p["cost"]["voice_pending"], 0);
     let calls = e.seen.lock().unwrap().clone();
     let new_calls = &calls[before..];
-    assert!(new_calls.iter().any(|(path, _)| path.contains("/v1/text-to-speech/voz3")));
-    assert!(!new_calls.iter().any(|(_, b)| b.contains("gemini-omni")), "{new_calls:#?}");
+    assert!(
+        new_calls
+            .iter()
+            .any(|(path, _)| path.contains("/v1/text-to-speech/voz3"))
+    );
+    assert!(
+        !new_calls.iter().any(|(_, b)| b.contains("gemini-omni")),
+        "{new_calls:#?}"
+    );
     assert!(p["activity"].to_string().contains("Voz lista"));
     // with nothing pending and no music to add, there is nothing to do
     let nothing = call(
@@ -537,7 +544,10 @@ async fn without_an_elevenlabs_narrator_gemini_speaks_and_the_voice_can_be_redon
         &format!("/api/video/projects/{id}/voice"),
         Value::Null,
     );
-    assert!(nothing.0 == 202 || nothing.0 == 400 || nothing.0 == 422, "{nothing:?}");
+    assert!(
+        nothing.0 == 202 || nothing.0 == 400 || nothing.0 == 422,
+        "{nothing:?}"
+    );
     wait_idle(&id).await;
     set_hosts(None);
 }

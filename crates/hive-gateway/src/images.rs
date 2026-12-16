@@ -89,12 +89,18 @@ fn chosen(app: &App) -> Option<(String, Value)> {
 /// system's choice applies.
 pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<String> {
     let kind = thread.splitn(3, '/').nth(1)?;
-    let raw = crate::channels::channel_config(app, user, kind).ok().flatten()?;
+    let raw = crate::channels::channel_config(app, user, kind)
+        .ok()
+        .flatten()?;
     let id = crate::speech::channel_json(Some(&raw))["image_model_id"]
         .as_str()?
         .trim()
         .to_owned();
-    Some(if matches!(id.as_str(), "none" | "off") { String::new() } else { id })
+    Some(if matches!(id.as_str(), "none" | "off") {
+        String::new()
+    } else {
+        id
+    })
 }
 
 /// Some channel names its own image model that works: the tool is worth offering even with no system choice.
@@ -104,8 +110,16 @@ fn any_channel_model(app: &App) -> bool {
         .iter()
         .filter(|c| c["enabled"] == true)
         .filter_map(|c| c["id"].as_str())
-        .filter_map(|id| config::secret(&app.db, &app.home, &format!("channel:{id}:config")).ok().flatten())
-        .filter_map(|raw| crate::speech::channel_json(Some(&raw))["image_model_id"].as_str().map(str::to_owned))
+        .filter_map(|id| {
+            config::secret(&app.db, &app.home, &format!("channel:{id}:config"))
+                .ok()
+                .flatten()
+        })
+        .filter_map(|raw| {
+            crate::speech::channel_json(Some(&raw))["image_model_id"]
+                .as_str()
+                .map(str::to_owned)
+        })
         .any(|id| usable(app, &id, true).is_some())
 }
 
@@ -392,7 +406,16 @@ pub(crate) async fn run(
     nvidia_base: &str,
     retry_delay: Duration,
 ) -> Value {
-    run_with(app, user, workspace, arguments, nvidia_base, retry_delay, None).await
+    run_with(
+        app,
+        user,
+        workspace,
+        arguments,
+        nvidia_base,
+        retry_delay,
+        None,
+    )
+    .await
 }
 
 /// The aspect ratio as the providers that take a ratio (not pixels) name it.
@@ -546,14 +569,22 @@ pub(crate) async fn gemini(
     let json: Value = serde_json::from_str(&body)
         .map_err(|_| "Gemini devolvió una respuesta que no es JSON.".to_owned())?;
     if let Some(reason) = json["promptFeedback"]["blockReason"].as_str() {
-        return Err(format!("Gemini bloqueó esta descripción ({reason}). Prueba con otra."));
+        return Err(format!(
+            "Gemini bloqueó esta descripción ({reason}). Prueba con otra."
+        ));
     }
     let data = json["candidates"][0]["content"]["parts"]
         .as_array()
         .into_iter()
         .flatten()
-        .find_map(|p| p["inlineData"]["data"].as_str().or_else(|| p["inline_data"]["data"].as_str()))
-        .ok_or("Gemini no devolvió ninguna imagen (puede que el filtro de contenido la bloqueara).")?;
+        .find_map(|p| {
+            p["inlineData"]["data"]
+                .as_str()
+                .or_else(|| p["inline_data"]["data"].as_str())
+        })
+        .ok_or(
+            "Gemini no devolvió ninguna imagen (puede que el filtro de contenido la bloqueara).",
+        )?;
     let bytes = STANDARD
         .decode(data)
         .map_err(|_| "Gemini devolvió una imagen ilegible.".to_owned())?;
@@ -603,7 +634,11 @@ async fn run_with(
         .col_get("providers", &provider)
         .ok()
         .flatten()
-        .and_then(|p| p.doc["base_url"].as_str().map(|b| b.trim().trim_end_matches('/').to_owned()))
+        .and_then(|p| {
+            p.doc["base_url"]
+                .as_str()
+                .map(|b| b.trim().trim_end_matches('/').to_owned())
+        })
         .filter(|b| !b.is_empty());
     let made = match provider.as_str() {
         "openai" => {
@@ -706,7 +741,6 @@ mod tests {
             .to_string()
     }
 
-
     fn png_b64() -> String {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -719,22 +753,46 @@ mod tests {
         let (base, server) = fake(vec![
             (200, json!({"data":[{"b64_json":png_b64()}]}).to_string()),
             (401, "{}".into()),
-            (400, json!({"error":{"message":"prompt bloqueado"}}).to_string()),
+            (
+                400,
+                json!({"error":{"message":"prompt bloqueado"}}).to_string(),
+            ),
         ])
         .await;
-        let ok = openai_compatible("OpenAI", &base, "sk-secret", "gpt-image", "un faro", "landscape")
-            .await
-            .unwrap();
+        let ok = openai_compatible(
+            "OpenAI",
+            &base,
+            "sk-secret",
+            "gpt-image",
+            "un faro",
+            "landscape",
+        )
+        .await
+        .unwrap();
         assert_eq!(ok.mime, "image/png");
         let key = openai_compatible("OpenAI", &base, "sk-bad", "gpt-image", "x", "square").await;
         assert!(key.err().unwrap().contains("rechazó la API key"));
         let bad = openai_compatible("HiveAgents", &base, "k", "m", "x", "square").await;
         let bad = bad.err().unwrap();
-        assert!(bad.contains("prompt bloqueado") && !bad.contains("k"), "{bad}");
+        assert!(
+            bad.contains("prompt bloqueado") && !bad.contains("k"),
+            "{bad}"
+        );
         let requests = server.await.unwrap();
-        assert!(requests[0].starts_with("POST /v1/genai/images/generations"), "{}", requests[0]);
-        assert!(requests[0].to_lowercase().contains("authorization: bearer sk-secret"));
-        assert!(requests[0].contains("\"size\":\"1536x1024\"") && requests[0].contains("\"model\":\"gpt-image\""));
+        assert!(
+            requests[0].starts_with("POST /v1/genai/images/generations"),
+            "{}",
+            requests[0]
+        );
+        assert!(
+            requests[0]
+                .to_lowercase()
+                .contains("authorization: bearer sk-secret")
+        );
+        assert!(
+            requests[0].contains("\"size\":\"1536x1024\"")
+                && requests[0].contains("\"model\":\"gpt-image\"")
+        );
     }
 
     #[tokio::test]
@@ -743,16 +801,25 @@ mod tests {
             {"text":"Aquí tienes"},{"inlineData":{"mimeType":"image/png","data":png_b64()}}]}}]});
         let (base, server) = fake(vec![
             (200, reply.to_string()),
-            (200, json!({"candidates":[{"content":{"parts":[{"text":"no puedo"}]}}]}).to_string()),
+            (
+                200,
+                json!({"candidates":[{"content":{"parts":[{"text":"no puedo"}]}}]}).to_string(),
+            ),
         ])
         .await;
-        let ok = gemini(&base, "g-secret", "gemini-nano", "un faro", "portrait").await.unwrap();
+        let ok = gemini(&base, "g-secret", "gemini-nano", "un faro", "portrait")
+            .await
+            .unwrap();
         assert_eq!(ok.mime, "image/png");
         let none = gemini(&base, "g-secret", "gemini-nano", "x", "square").await;
         assert!(none.err().unwrap().contains("no devolvió ninguna imagen"));
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("POST /v1/genai/models/gemini-nano:generateContent"));
-        assert!(requests[0].to_lowercase().contains("x-goog-api-key: g-secret"));
+        assert!(
+            requests[0]
+                .to_lowercase()
+                .contains("x-goog-api-key: g-secret")
+        );
         assert!(requests[0].contains("\"aspectRatio\":\"9:16\""));
     }
 
@@ -762,7 +829,14 @@ mod tests {
         crate::server::tests::seed(home.path(), "http://127.0.0.1:9/v1");
         let app = Arc::new(App::open(home.path().to_owned()).unwrap());
         let model = "gpt-image-2.6-sunburst";
-        app.db.col_put("providers", "openai", &json!({"id":"openai","enabled":true,"active":true,"base_url":null}), PutOptions::default()).unwrap();
+        app.db
+            .col_put(
+                "providers",
+                "openai",
+                &json!({"id":"openai","enabled":true,"active":true,"base_url":null}),
+                PutOptions::default(),
+            )
+            .unwrap();
         // Disabled model: not usable by a channel.
         app.db.col_put("models", model, &json!({"id":model,"provider_id":"openai","model_type":"image","enabled":false,"active":false}), PutOptions::default()).unwrap();
         config::store_secret(&app, "provider:openai:api_key", "sk-secret").unwrap();
@@ -773,7 +847,16 @@ mod tests {
         assert_eq!(usable(&app, model, true).unwrap().0, "openai");
         // An inactive provider stops its models from being used by a channel.
         let provider = app.db.col_get("providers", "openai").unwrap().unwrap();
-        app.db.col_put("providers", "openai", &json!({"id":"openai","enabled":true,"active":false}), PutOptions { expected_version: Some(provider.version) }).unwrap();
+        app.db
+            .col_put(
+                "providers",
+                "openai",
+                &json!({"id":"openai","enabled":true,"active":false}),
+                PutOptions {
+                    expected_version: Some(provider.version),
+                },
+            )
+            .unwrap();
         assert!(usable(&app, model, true).is_none());
     }
 

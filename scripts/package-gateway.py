@@ -66,7 +66,8 @@ def main() -> None:
     parser.add_argument("--public", action="store_true", help="release build: notices must be complete and current")
     args = parser.parse_args()
     kind, machine, binary_name = TARGETS[args.target]
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    # La versión es la del crate hive-gateway-rust (lleva la suya, independiente de la del workspace).
+    version = tomllib.loads((ROOT / "crates/hive-gateway/Cargo.toml").read_text())["package"]["version"]
     data = pathlib.Path(args.binary).read_bytes()
     check_binary(kind, machine, data)
     notices = (ROOT / "THIRD_PARTY_NOTICES.txt").read_bytes()

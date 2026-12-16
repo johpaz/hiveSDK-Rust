@@ -24,7 +24,10 @@ fn clamp_limit(raw: Option<&String>) -> u64 {
 
 fn run_wire(row: &Value, now: u64) -> Value {
     let created = num(row, "created_at");
-    let end = row["finished_at"].as_u64().filter(|v| *v > 0).unwrap_or(now);
+    let end = row["finished_at"]
+        .as_u64()
+        .filter(|v| *v > 0)
+        .unwrap_or(now);
     json!({"id":row["id"],"threadId":row["thread_id"],"agentId":row["agent_id"],
         "channel":opt(row,"channel"),"kind":row["kind"],"status":row["status"],
         "iterationsUsed":num(row,"iterations_used"),"maxIterations":num(row,"max_iterations"),
@@ -72,11 +75,21 @@ pub(crate) fn route(
         "/api/runs" => {
             let limit = clamp_limit(q.get("limit")) as usize;
             // Cursor = `created_at` de la última fila de la página anterior.
-            let cursor = q.get("cursor").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let cursor = q
+                .get("cursor")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
             let all = load_runs(db, user, q.get("agentId"), q.get("status"), q.get("kind"))?;
-            let rest: Vec<_> = all.iter().filter(|r| cursor == 0 || num(r, "created_at") < cursor).collect();
+            let rest: Vec<_> = all
+                .iter()
+                .filter(|r| cursor == 0 || num(r, "created_at") < cursor)
+                .collect();
             let page = &rest[..rest.len().min(limit)];
-            let next = if rest.len() > limit { page.last().map(|r| json!(num(r, "created_at"))) } else { None };
+            let next = if rest.len() > limit {
+                page.last().map(|r| json!(num(r, "created_at")))
+            } else {
+                None
+            };
             json!({"runs":page.iter().map(|r| run_wire(r, now)).collect::<Vec<_>>(),
                 "nextCursor":next.unwrap_or(Value::Null)})
         }
@@ -98,43 +111,71 @@ pub(crate) fn route(
                 "avgDurationMs":if finished > 0 { (sum as f64 / finished as f64).round() as u64 } else { 0 }})
         }
         _ => {
-            let Some(id) = path.strip_prefix("/api/runs/").filter(|s| !s.is_empty() && !s.contains('/')) else {
+            let Some(id) = path
+                .strip_prefix("/api/runs/")
+                .filter(|s| !s.is_empty() && !s.contains('/'))
+            else {
                 return Ok(None);
             };
             // Mismo 404 para "no existe" y "no es tuyo".
-            let Some(run) = db.col_get("agentRuns", id)?.map(|e| e.doc).filter(|r| r["user_id"] == user) else {
+            let Some(run) = db
+                .col_get("agentRuns", id)?
+                .map(|e| e.doc)
+                .filter(|r| r["user_id"] == user)
+            else {
                 return Ok(Some((404, json!({"error":"not_found"}))));
             };
             let from = num(&run, "created_at");
-            let to = run["finished_at"].as_u64().filter(|v| *v > 0).unwrap_or(now);
+            let to = run["finished_at"]
+                .as_u64()
+                .filter(|v| *v > 0)
+                .unwrap_or(now);
             let in_window = |r: &Value| {
                 r["thread_id"] == run["thread_id"]
                     && (from..=to + 1000).contains(&num(r, "created_at"))
             };
-            let mut traces: Vec<_> = config::docs(db, "traces")?.into_iter().filter(|t| in_window(t)).collect();
+            let mut traces: Vec<_> = config::docs(db, "traces")?
+                .into_iter()
+                .filter(|t| in_window(t))
+                .collect();
             traces.sort_by_key(|t| num(t, "created_at"));
             let traces: Vec<_> = traces.iter().map(|t| json!({"id":t["id"],"agentName":opt(t,"agent_name"),
                 "tool":opt(t,"tool_used"),"input":opt(t,"input_summary"),"output":opt(t,"output_summary"),
                 "success":opt(t,"success"),"error":opt(t,"error_message"),"durationMs":opt(t,"duration_ms"),
                 "tokens":opt(t,"tokens_used"),"createdAt":opt(t,"created_at")})).collect();
-            let tasks: Vec<_> = config::docs(db, "tasks")?.into_iter().filter(|t| t["run_id"] == run["id"])
-                .map(|t| json!({"id":t["id"],"name":opt(&t,"name"),"status":opt(&t,"status"),
+            let tasks: Vec<_> = config::docs(db, "tasks")?
+                .into_iter()
+                .filter(|t| t["run_id"] == run["id"])
+                .map(|t| {
+                    json!({"id":t["id"],"name":opt(&t,"name"),"status":opt(&t,"status"),
                     "progress":opt(&t,"progress"),"result":opt(&t,"result"),"error":opt(&t,"error"),
-                    "createdAt":opt(&t,"created_at"),"completedAt":opt(&t,"completed_at")})).collect();
-            let mut events: Vec<_> = config::docs(db, "narrationEvents")?.into_iter().filter(|n| in_window(n)).collect();
+                    "createdAt":opt(&t,"created_at"),"completedAt":opt(&t,"completed_at")})
+                })
+                .collect();
+            let mut events: Vec<_> = config::docs(db, "narrationEvents")?
+                .into_iter()
+                .filter(|n| in_window(n))
+                .collect();
             events.sort_by_key(|n| num(n, "created_at"));
-            let narration: Vec<_> = events.iter().take(200).map(|n| json!({"id":n["id"],"kind":opt(n,"kind"),
+            let narration: Vec<_> = events
+                .iter()
+                .take(200)
+                .map(|n| {
+                    json!({"id":n["id"],"kind":opt(n,"kind"),
                 "status":opt(n,"status"),"agentName":opt(n,"agent_name"),"label":opt(n,"label"),
-                "detail":opt(n,"detail"),"createdAt":opt(n,"created_at")})).collect();
+                "detail":opt(n,"detail"),"createdAt":opt(n,"created_at")})
+                })
+                .collect();
             // Checkpoint viejo o corrupto: queda en null.
-            let acceptance = run["acceptance_json"].as_str()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or(Value::Null);
+            let acceptance = run["acceptance_json"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .unwrap_or(Value::Null);
             json!({"run":run_wire(&run, now),"acceptance":acceptance,"traces":traces,"tasks":tasks,"narration":narration})
         }
     };
     Ok(Some((200, reply)))
 }
-
 
 // ─── Escritura: el motor Rust persiste sus corridas con el mismo esquema que el núcleo TS ───────
 
@@ -144,8 +185,9 @@ struct Active {
     tools: u64,
 }
 fn active() -> &'static std::sync::Mutex<std::collections::HashMap<String, Active>> {
-    static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Active>>> =
-        std::sync::OnceLock::new();
+    static ACTIVE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Active>>,
+    > = std::sync::OnceLock::new();
     ACTIVE.get_or_init(Default::default)
 }
 /// Identifica este arranque del proceso (el núcleo TS usa lo mismo para detectar corridas huérfanas).
@@ -174,7 +216,10 @@ pub(crate) fn begin(app: &config::App, thread: &str, actor: &Value, max_iteratio
         "goal_attempts":0,"state_json":"{}","state_bytes":2,"pending_tool_calls_json":null,"checkpointed_at":now,
         "boot_id":boot_id(),"lease_expires_at":0,"resume_policy":"mark_interrupted","acceptance_json":null,
         "epoch_json":null,"error":null,"created_at":now,"updated_at":now,"finished_at":null});
-    if app.db.col_put("agentRuns", &id, &row, hivedb_core::PutOptions::default()).is_ok()
+    if app
+        .db
+        .col_put("agentRuns", &id, &row, hivedb_core::PutOptions::default())
+        .is_ok()
         && let Ok(mut all) = active().lock()
     {
         all.insert(thread.to_owned(), Active { id, tools: 0 });
@@ -186,7 +231,13 @@ pub(crate) fn finish(app: &config::App, thread: &str, status: &str, error: Optio
     let Some(run) = active().lock().ok().and_then(|mut all| all.remove(thread)) else {
         return;
     };
-    let Some(mut row) = app.db.col_get("agentRuns", &run.id).ok().flatten().map(|e| e.doc) else {
+    let Some(mut row) = app
+        .db
+        .col_get("agentRuns", &run.id)
+        .ok()
+        .flatten()
+        .map(|e| e.doc)
+    else {
         return;
     };
     let now = server::now();
@@ -195,7 +246,12 @@ pub(crate) fn finish(app: &config::App, thread: &str, status: &str, error: Optio
     row["iterations_used"] = json!(run.tools + 1);
     row["updated_at"] = json!(now);
     row["finished_at"] = json!(now);
-    let _ = app.db.col_put("agentRuns", &run.id, &row, hivedb_core::PutOptions::default());
+    let _ = app.db.col_put(
+        "agentRuns",
+        &run.id,
+        &row,
+        hivedb_core::PutOptions::default(),
+    );
 }
 
 /// Al arrancar, toda corrida `running` es huérfana (el proceso anterior murió): pasa a `interrupted`.
@@ -240,13 +296,19 @@ pub(crate) fn record_tool(
         "output_summary":evidence["excerpt"].as_str().map(|t| clip(t, 500)).unwrap_or_default(),
         "success":ok,"error_message":if ok { Value::Null } else { json!(clip(result["error"].as_str().unwrap_or("falló"), 500)) },
         "duration_ms":null,"tokens_used":null,"created_at":server::now()});
-    let _ = app.db.col_put("traces", &id, &row, hivedb_core::PutOptions::default());
+    let _ = app
+        .db
+        .col_put("traces", &id, &row, hivedb_core::PutOptions::default());
     evidence
 }
 
 /// Anota como `tasks` las consultas a especialistas de una delegación terminada (`tool_result` de delegation.rs).
 pub(crate) fn record_tasks(app: &config::App, thread: &str, actor: &Value, result: &Value) {
-    let Some(run) = active().lock().ok().and_then(|all| all.get(thread).map(|r| r.id.clone())) else {
+    let Some(run) = active()
+        .lock()
+        .ok()
+        .and_then(|all| all.get(thread).map(|r| r.id.clone()))
+    else {
         return;
     };
     let items: Vec<&Value> = match result["results"].as_array() {
@@ -255,7 +317,10 @@ pub(crate) fn record_tasks(app: &config::App, thread: &str, actor: &Value, resul
     };
     let now = server::now();
     for item in items {
-        let id = item["task_id"].as_str().map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let id = item["task_id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let ok = item["ok"] == true;
         let worker = item["worker_id"].as_str().unwrap_or_default();
         let row = json!({"id":format!("{run}:{id}"),"agent_id":actor["id"],"name":format!("Consulta a {worker}"),
@@ -265,7 +330,9 @@ pub(crate) fn record_tasks(app: &config::App, thread: &str, actor: &Value, resul
             "metadata":null,"job_id":item["job_id"],"run_id":run,"thread_id":thread,"started_at":now,
             "attempts":1,"created_at":now,"updated_at":now,"completed_at":now});
         let rid = row["id"].as_str().unwrap_or_default().to_owned();
-        let _ = app.db.col_put("tasks", &rid, &row, hivedb_core::PutOptions::default());
+        let _ = app
+            .db
+            .col_put("tasks", &rid, &row, hivedb_core::PutOptions::default());
     }
 }
 
@@ -290,10 +357,15 @@ mod tests {
         let app = std::sync::Arc::new(config::App::open(home.path().to_owned()).unwrap());
         for (id, over) in [
             ("r1", json!({})),
-            ("r2", json!({"agent_id":"dev","status":"failed","error":"boom","created_at":2000,"finished_at":2400,"tokens_used":50})),
+            (
+                "r2",
+                json!({"agent_id":"dev","status":"failed","error":"boom","created_at":2000,"finished_at":2400,"tokens_used":50}),
+            ),
             ("r3", json!({"user_id":"otro","created_at":3000})),
         ] {
-            app.db.col_put("agentRuns", id, &run(id, over), PutOptions::default()).unwrap();
+            app.db
+                .col_put("agentRuns", id, &run(id, over), PutOptions::default())
+                .unwrap();
         }
         (home, app)
     }
@@ -301,7 +373,12 @@ mod tests {
         route(app, path, query, "u1", 9000).unwrap().unwrap()
     }
     fn ids(v: &Value) -> Vec<&str> {
-        v["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect()
+        v["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect()
     }
 
     #[test]
@@ -320,16 +397,29 @@ mod tests {
         assert_eq!(ids(&get(&app, "/api/runs", "agentId=dev").1), ["r2"]);
         assert_eq!(ids(&get(&app, "/api/runs", "status=completed").1), ["r1"]);
         let p1 = get(&app, "/api/runs", "limit=1").1;
-        assert_eq!((ids(&p1), p1["nextCursor"].clone()), (vec!["r2"], json!(2000)));
+        assert_eq!(
+            (ids(&p1), p1["nextCursor"].clone()),
+            (vec!["r2"], json!(2000))
+        );
         let p2 = get(&app, "/api/runs", "limit=1&cursor=2000").1;
-        assert_eq!((ids(&p2), p2["nextCursor"].clone()), (vec!["r1"], Value::Null));
+        assert_eq!(
+            (ids(&p2), p2["nextCursor"].clone()),
+            (vec!["r1"], Value::Null)
+        );
     }
 
     #[test]
     fn stats_agrega_estados_tokens_y_duracion_media() {
         let (_h, app) = app();
         let s = get(&app, "/api/runs/stats", "").1;
-        assert_eq!((s["total"].clone(), s["tokens"].clone(), s["avgDurationMs"].clone()), (json!(2), json!(150), json!(450)));
+        assert_eq!(
+            (
+                s["total"].clone(),
+                s["tokens"].clone(),
+                s["avgDurationMs"].clone()
+            ),
+            (json!(2), json!(150), json!(450))
+        );
         assert_eq!(s["byStatus"], json!({"completed":1,"failed":1}));
     }
 
@@ -341,7 +431,12 @@ mod tests {
                 "input_summary":"q","output_summary":"ok","success":true,"error_message":null,"duration_ms":12,"tokens_used":5,"created_at":at}), PutOptions::default()).unwrap();
         }
         let ok = get(&app, "/api/runs/r1", "").1;
-        let tools: Vec<_> = ok["traces"].as_array().unwrap().iter().map(|t| t["tool"].as_str().unwrap()).collect();
+        let tools: Vec<_> = ok["traces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["tool"].as_str().unwrap())
+            .collect();
         assert_eq!(tools, ["web_search"]);
         assert_eq!(ok["run"]["id"], "r1");
         assert_eq!(get(&app, "/api/runs/r3", "").0, 404);

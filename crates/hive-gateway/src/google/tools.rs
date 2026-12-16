@@ -703,7 +703,11 @@ fn build_raw(m: &Raw) -> Result<String, GoogleError> {
     lines.push("MIME-Version: 1.0".into());
     // El cuerpo siempre sale como HTML, con alternativa de texto: si llegó texto plano, se convierte en párrafos.
     let html = to_html_body(&m.body);
-    let text = if looks_like_html(&m.body) { html_to_text(&m.body) } else { m.body.clone() };
+    let text = if looks_like_html(&m.body) {
+        html_to_text(&m.body)
+    } else {
+        m.body.clone()
+    };
     let alt = format!("hive_alt_{}", uuid::Uuid::new_v4());
     let alternative = vec![
         format!("Content-Type: multipart/alternative; boundary=\"{alt}\""),
@@ -747,14 +751,16 @@ fn build_raw(m: &Raw) -> Result<String, GoogleError> {
 }
 
 fn escape_html(t: &str) -> String {
-    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    t.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Whether the text has HTML markup of the usual mail kind (`<p>`, `<br>`, `<a …>`, `<table>`…).
 fn looks_like_html(t: &str) -> bool {
     const TAGS: [&str; 20] = [
-        "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "a", "strong", "b", "em",
-        "span", "html", "body",
+        "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "a",
+        "strong", "b", "em", "span", "html", "body",
     ];
     let lower = t.to_ascii_lowercase();
     let bytes = lower.as_bytes();
@@ -764,7 +770,10 @@ fn looks_like_html(t: &str) -> bool {
         if bytes.get(k) == Some(&b'/') {
             k += 1;
         }
-        let name: String = lower[k..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let name: String = lower[k..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
         let after = bytes.get(k + name.len()).copied();
         if TAGS.contains(&name.as_str()) && after.is_none_or(|c| !c.is_ascii_alphanumeric()) {
             return true;
@@ -833,17 +842,36 @@ fn html_to_text(html: &str) -> String {
             }
             tag.push(t);
         }
-        let name = tag.trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if name == "a" && !tag.starts_with('/') {
-            link = tag.split("href=\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_owned);
-        } else if name == "a" && let Some(href) = link.take() {
+            link = tag
+                .split("href=\"")
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .map(str::to_owned);
+        } else if name == "a"
+            && let Some(href) = link.take()
+        {
             out.push_str(&format!(" ({href})"));
         }
-        if name == "br" || (tag.starts_with('/') && matches!(name.as_str(), "p" | "div" | "li" | "tr") || tag.starts_with("/h") && name.len() == 2) {
+        if name == "br"
+            || (tag.starts_with('/') && matches!(name.as_str(), "p" | "div" | "li" | "tr")
+                || tag.starts_with("/h") && name.len() == 2)
+        {
             out.push('\n');
         }
     }
-    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&");
     let mut collapsed = String::new();
     let mut breaks = 0;
     for c in out.chars() {
@@ -882,13 +910,17 @@ fn load_attachments(
             let Some((bytes, mime)) = crate::artifacts::read(app, user, &id) else {
                 return Err(format!("No existe el artifact {id} o ya no está disponible.").into());
             };
-            let filename = s(&a["filename"]).unwrap_or_else(|| format!("adjunto-{}", id.chars().take(8).collect::<String>()));
+            let filename = s(&a["filename"])
+                .unwrap_or_else(|| format!("adjunto-{}", id.chars().take(8).collect::<String>()));
             (bytes, mime, filename)
         } else if let Some(rel) = s(&a["path"]) {
             let file = in_workspace(workspace, &rel)?;
-            let bytes = std::fs::read(&file).map_err(|_| GoogleError::Other(format!("No existe el archivo {rel}.")))?;
+            let bytes = std::fs::read(&file)
+                .map_err(|_| GoogleError::Other(format!("No existe el archivo {rel}.")))?;
             let name = s(&a["filename"]).unwrap_or_else(|| {
-                file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "adjunto".into())
+                file.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "adjunto".into())
             });
             let mime = crate::documents::mime_of(&name).to_owned();
             (bytes, mime, name)
@@ -899,7 +931,11 @@ fn load_attachments(
         if total > MAX_ATTACH_TOTAL {
             return Err("Los adjuntos superan los 18 MB permitidos por correo.".into());
         }
-        out.push(Attachment { filename, mime, bytes });
+        out.push(Attachment {
+            filename,
+            mime,
+            bytes,
+        });
     }
     Ok(out)
 }
@@ -907,9 +943,14 @@ fn load_attachments(
 /// A file inside the agent's workspace: relative paths only, and nothing that leaves it.
 fn in_workspace(workspace: Option<&Path>, rel: &str) -> Result<std::path::PathBuf, GoogleError> {
     let Some(root) = workspace else {
-        return Err("No hay una carpeta de trabajo configurada para adjuntar por path; usa artifact_id.".into());
+        return Err(
+            "No hay una carpeta de trabajo configurada para adjuntar por path; usa artifact_id."
+                .into(),
+        );
     };
-    let root = root.canonicalize().map_err(|_| GoogleError::Other("La carpeta de trabajo no existe.".into()))?;
+    let root = root
+        .canonicalize()
+        .map_err(|_| GoogleError::Other("La carpeta de trabajo no existe.".into()))?;
     let joined = root.join(rel);
     let file = joined
         .canonicalize()
@@ -1959,7 +2000,9 @@ async fn gdrive_upload(app: &App, user: &str, p: &Value) -> R {
 #[cfg(test)]
 pub(super) fn to_html_body_for_test(text: &str) -> bool {
     let html = to_html_body(text);
-    html.contains("<p>Uno</p>") && html.contains("<p>Dos &amp; tres</p>") && html.starts_with("<!doctype html>")
+    html.contains("<p>Uno</p>")
+        && html.contains("<p>Dos &amp; tres</p>")
+        && html.starts_with("<!doctype html>")
 }
 #[cfg(test)]
 pub(super) fn html_to_text_for_test(html: &str) -> String {

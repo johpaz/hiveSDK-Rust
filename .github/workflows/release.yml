@@ -5,7 +5,10 @@ name: Release
 # binarios del gateway (gateway.yml: cinco plataformas, sin npm ni Python) con su SHA256SUMS.
 # Nunca compila nada propio: si un binario no pasó la matriz, no se publica.
 #
-# Disparo normal:  git tag -a v0.1.0 -m "release v0.1.0" && git push origin v0.1.0
+# La versión del tag (vX.Y.Z) es la de los paquetes npm y PyPI. Los crates de Rust (hive-agent-core y hive-gateway-rust)
+# llevan su propia versión y se publican a mano con scripts/publish-crates.sh: este workflow NO toca crates.io.
+#
+# Disparo normal:  scripts/release.sh X.Y.Z   (sube las versiones, el README y el CHANGELOG, y crea y empuja el tag)
 # Ensayo:          Actions > Release > Run workflow (dry_run=true, por defecto)
 #
 # Requisitos únicos (ver docs/release-readiness.md):
@@ -44,22 +47,23 @@ jobs:
         with:
           python-version: '3.12'
       - name: Versiones coherentes con el tag
+        # npm, Python y los paquetes por plataforma comparten versión con el tag. Los crates de Rust tienen la suya (no se comparan).
         run: |
           python - <<'PY'
-          import json, os, re, tomllib
+          import json, os, tomllib
           tag = os.environ.get('GITHUB_REF_NAME', '')
           want = tag[1:] if tag.startswith('v') else None
           npm = json.load(open('packages/npm/package.json'))
           py = tomllib.load(open('packages/python/pyproject.toml', 'rb'))['project']
-          cargo = tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version']
-          versions = {'npm': npm['version'], 'python': py['version'], 'cargo': cargo}
-          versions.update({k: v for k, v in npm['optionalDependencies'].items()})
-          bad = {k: v for k, v in versions.items() if v != cargo}
-          assert not bad, f'versiones desalineadas con Cargo {cargo}: {bad}'
-          if want: assert want == cargo, f'tag {tag} != versión {cargo}'
+          version = npm['version']
+          versions = {'python': py['version']}
+          versions.update(npm['optionalDependencies'])
+          bad = {k: v for k, v in versions.items() if v != version}
+          assert not bad, f'versiones desalineadas con npm {version}: {bad}'
+          if want: assert want == version, f'tag {tag} != versión de los paquetes {version}'
           assert npm['name'] == '@johpaz/hive-sdk-rust', npm['name']
           assert py['name'] == 'johpaz-hive-sdk-rust', py['name']
-          print('OK', cargo)
+          print('OK', version)
           PY
       - name: Avisos de terceros completos
         # Compuerta legal: falla mientras third_party/inventory.json tenga pendientes.
@@ -156,6 +160,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # El checkout va PRIMERO: limpia la carpeta de trabajo y, después de las descargas, borraría los artefactos.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
       - uses: actions/download-artifact@v8
         with:
           pattern: native-*
@@ -176,6 +185,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag \
+          # Notas: la sección «## npm y Python X.Y.Z» del CHANGELOG; sin ella, las que genera GitHub a partir de los commits.
+          python3 - "${GITHUB_REF_NAME#v}" <<'PY'
+          import re, sys
+          v = sys.argv[1]
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          m = re.search(r'^## npm y Python ' + re.escape(v) + r'\b[^\n]*\n(.*?)(?=^## |\Z)', text, flags=re.S | re.M)
+          body = m.group(1).strip() if m else ''
+          open('notes.md', 'w', encoding='utf-8').write(body + '\n' if body else '')
+          PY
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" "${notes[@]}" --verify-tag \
             artifacts/npm/*.tgz artifacts/wheels/*.whl \
             artifacts/gateway/*.tar.gz artifacts/gateway/*.zip artifacts/gateway/SHA256SUMS

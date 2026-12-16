@@ -454,7 +454,11 @@ pub(crate) fn route(
         }
         // WhatsApp por QR: los interruptores de Hive (solo mi chat, grupos) y desvincular.
         if col == "channels" && action == "wa-config" && matches!(method, "GET" | "PUT") {
-            let Some(row) = app.db.col_get("channels", &id)?.filter(|r| owned(&r.doc, &user)) else {
+            let Some(row) = app
+                .db
+                .col_get("channels", &id)?
+                .filter(|r| owned(&r.doc, &user))
+            else {
                 return fail(404, "Canal desconocido");
             };
             if row.doc["type"] != "whatsapp_qr" {
@@ -488,7 +492,11 @@ pub(crate) fn route(
             }));
         }
         if col == "channels" && action == "disconnect" && method == "POST" {
-            let Some(row) = app.db.col_get("channels", &id)?.filter(|r| owned(&r.doc, &user)) else {
+            let Some(row) = app
+                .db
+                .col_get("channels", &id)?
+                .filter(|r| owned(&r.doc, &user))
+            else {
                 return fail(404, "Canal desconocido");
             };
             patch(
@@ -520,7 +528,8 @@ pub(crate) fn route(
                 let mut cfg = body["config"].clone();
                 // Only voice and image choices: they change on their own, the rest of the configuration stays.
                 let only_choices = cfg.as_object().is_some_and(|c| {
-                    c.keys().all(|k| crate::speech::CHANNEL_CHOICES.contains(&k.as_str()))
+                    c.keys()
+                        .all(|k| crate::speech::CHANNEL_CHOICES.contains(&k.as_str()))
                 });
                 if only_choices {
                     let Some(mut merged) = config::secret(&app.db, &app.home, &key)?
@@ -554,7 +563,10 @@ pub(crate) fn route(
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                 {
                     for flag in ["self_messages_only", "accept_groups"] {
-                        if cfg.get(flag).is_none() && old.get(flag).is_some() && cfg["allowed_numbers"].is_array() {
+                        if cfg.get(flag).is_none()
+                            && old.get(flag).is_some()
+                            && cfg["allowed_numbers"].is_array()
+                        {
                             cfg[flag] = old[flag].clone();
                         }
                     }

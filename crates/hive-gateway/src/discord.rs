@@ -53,8 +53,9 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
         .unwrap_or_default();
     if value["allowed_channel_ids"].as_array().is_some_and(|ids| {
         ids.iter().any(|id| {
-            !id.as_str()
-                .is_some_and(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit()))
+            !id.as_str().is_some_and(|s| {
+                !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit())
+            })
         })
     }) {
         return Err("allowed_channel_ids: ids de canal como texto, solo dígitos".into());
@@ -104,7 +105,10 @@ async fn member_roles(
     bot_id: &str,
 ) -> Vec<String> {
     let response = client
-        .get(format!("{}/guilds/{guild}/members/{bot_id}", settings.api_base))
+        .get(format!(
+            "{}/guilds/{guild}/members/{bot_id}",
+            settings.api_base
+        ))
         .header("Authorization", format!("Bot {}", settings.token))
         .send()
         .await;
@@ -114,7 +118,13 @@ async fn member_roles(
     let body: Value = response.json().await.unwrap_or(Value::Null);
     body["roles"]
         .as_array()
-        .map(|roles| roles.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|roles| {
+            roles
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -316,7 +326,10 @@ async fn download_audio(
     let bytes = channels::fetch_document(|c| c.get(url), crate::speech::MAX_AUDIO_BYTES)
         .await
         .map_err(|reason| format!("No pude descargar la nota de voz: {reason}."))?;
-    let mime = file["content_type"].as_str().unwrap_or("audio/ogg").to_owned();
+    let mime = file["content_type"]
+        .as_str()
+        .unwrap_or("audio/ogg")
+        .to_owned();
     Ok((bytes, mime))
 }
 
@@ -377,7 +390,9 @@ async fn handle_message(
     let mut heard_voice = false;
     if let Some(sound) = sounds.first() {
         let said = async {
-            let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+            let voice = voice
+                .as_ref()
+                .ok_or("No pude preparar la voz.".to_owned())?;
             let (bytes, mime) = download_audio(&settings, sound).await?;
             crate::speech::hear(voice, &bytes, &mime).await
         }
@@ -690,7 +705,12 @@ mod tests {
         }
         // Sin lista el bot conecta, pero no ejecuta nada.
         assert!(parse(r#"{"bot_token":"x"}"#).unwrap().allowed.is_empty());
-        assert!(parse(r#"{"bot_token":"x","allowed_channel_ids":[]}"#).unwrap().allowed.is_empty());
+        assert!(
+            parse(r#"{"bot_token":"x","allowed_channel_ids":[]}"#)
+                .unwrap()
+                .allowed
+                .is_empty()
+        );
         assert!(parse(r#"{"bot_token":"x","allowed_channel_ids":["1"],"gateway_url":"ws://127.0.0.1:9/?v=10","api_base":"http://127.0.0.1:9"}"#).is_ok());
     }
 }

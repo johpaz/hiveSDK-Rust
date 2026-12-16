@@ -95,8 +95,9 @@ fn parse(raw: &str) -> std::result::Result<Settings, String> {
         .unwrap_or_default();
     if value["allowed_channel_ids"].as_array().is_some_and(|ids| {
         ids.iter().any(|id| {
-            !id.as_str()
-                .is_some_and(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            !id.as_str().is_some_and(|s| {
+                !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
         })
     }) {
         return Err("allowed_channel_ids: ids como C0123 o D0123".into());
@@ -488,7 +489,9 @@ async fn handle_message(
     let mut heard_voice = false;
     if let Some(sound) = sounds.first() {
         let said = async {
-            let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+            let voice = voice
+                .as_ref()
+                .ok_or("No pude preparar la voz.".to_owned())?;
             if sound["size"]
                 .as_u64()
                 .is_some_and(|size| size as usize > crate::speech::MAX_AUDIO_BYTES)
@@ -506,8 +509,12 @@ async fn handle_message(
             )
             .await
             .map_err(|reason| format!("No pude descargar la nota de voz: {reason}."))?;
-            crate::speech::hear(voice, &bytes, sound["mimetype"].as_str().unwrap_or("audio/mp4"))
-                .await
+            crate::speech::hear(
+                voice,
+                &bytes,
+                sound["mimetype"].as_str().unwrap_or("audio/mp4"),
+            )
+            .await
         }
         .await;
         match said {
@@ -1154,7 +1161,12 @@ mod tests {
             assert!(parse(config).is_err(), "{why}");
         }
         // Sin lista el bot conecta, pero no ejecuta nada.
-        assert!(parse(r#"{"bot_token":"xoxb-1","app_token":"xapp-1"}"#).unwrap().allowed.is_empty());
+        assert!(
+            parse(r#"{"bot_token":"xoxb-1","app_token":"xapp-1"}"#)
+                .unwrap()
+                .allowed
+                .is_empty()
+        );
     }
 
     #[test]

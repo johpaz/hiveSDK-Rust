@@ -451,7 +451,10 @@ async fn connecting_links_the_account_stores_the_tokens_encrypted_and_turns_the_
         (json!(true), json!(true), json!("ana@example.com"))
     );
     assert_eq!(status["services"], json!(["gmail", "calendar", "drive"]));
-    assert!(auth_fields(&e.app).get("googleLogin").is_none(), "Google ya no es un inicio de sesión");
+    assert!(
+        auth_fields(&e.app).get("googleLogin").is_none(),
+        "Google ya no es un inicio de sesión"
+    );
 
     // Disconnecting revokes at Google, forgets the tokens and turns the tools off; the login link stays.
     assert_eq!(
@@ -488,20 +491,53 @@ async fn google_is_not_a_login_and_linking_never_turns_on_protected_access() {
     // The login route is gone: it is not public and nothing answers it.
     assert!(!is_public("POST", "/api/auth/google/start-external"));
     assert_eq!(
-        public(&e.app, HOST, "POST", "/api/auth/google/start-external", &HashMap::new(), b"{}").await.0,
+        public(
+            &e.app,
+            HOST,
+            "POST",
+            "/api/auth/google/start-external",
+            &HashMap::new(),
+            b"{}"
+        )
+        .await
+        .0,
         404
     );
     assert!(!e.app.has_credentials().unwrap());
-    let (_, connect) = call(&e.app, "POST", "/api/google/connect", json!({"external":true}));
+    let (_, connect) = call(
+        &e.app,
+        "POST",
+        "/api/google/connect",
+        json!({"external":true}),
+    );
     let state = query_of(connect["url"].as_str().unwrap())["state"].clone();
-    public(&e.app, HOST, "GET", CALLBACK_PATH, &params(&[("state", &state), ("code", "c")]), b"").await;
-    assert_eq!(e.app.db.col_get("users", "u1").unwrap().unwrap().doc["google_sub"], "sub-ana");
+    public(
+        &e.app,
+        HOST,
+        "GET",
+        CALLBACK_PATH,
+        &params(&[("state", &state), ("code", "c")]),
+        b"",
+    )
+    .await;
+    assert_eq!(
+        e.app.db.col_get("users", "u1").unwrap().unwrap().doc["google_sub"],
+        "sub-ana"
+    );
     // Linked, and still no protected access: only a password turns it on.
     assert!(!e.app.has_credentials().unwrap());
     let fields = auth_fields(&e.app);
     assert!(fields.get("googleLogin").is_none() && fields["googleConfigured"] == true);
     // A made-up state does nothing.
-    let page = public(&e.app, HOST, "GET", CALLBACK_PATH, &params(&[("state", "made-up"), ("code", "c")]), b"").await;
+    let page = public(
+        &e.app,
+        HOST,
+        "GET",
+        CALLBACK_PATH,
+        &params(&[("state", "made-up"), ("code", "c")]),
+        b"",
+    )
+    .await;
     assert!(decode_html(&page.1).unwrap().contains("caducó"));
 }
 
@@ -1177,37 +1213,106 @@ fn set_enabled(app: &App, id: &str, on: bool) {
     let row = app.db.col_get("agents", id).unwrap().unwrap();
     let mut doc = row.doc.clone();
     doc["enabled"] = json!(on);
-    app.db.col_put("agents", id, &doc, PutOptions { expected_version: Some(row.version) }).unwrap();
+    app.db
+        .col_put(
+            "agents",
+            id,
+            &doc,
+            PutOptions {
+                expected_version: Some(row.version),
+            },
+        )
+        .unwrap();
 }
-const GOOGLE_AGENTS: [&str; 3] = ["google_mail_agent", "google_calendar_agent", "google_drive_agent"];
+const GOOGLE_AGENTS: [&str; 3] = [
+    "google_mail_agent",
+    "google_calendar_agent",
+    "google_drive_agent",
+];
 
 #[tokio::test]
 async fn the_three_google_specialists_are_seeded_off_like_the_ts_catalog_and_never_overwritten() {
     let e = env(None, true).await;
     for id in GOOGLE_AGENTS {
         let a = agent(&e.app, id);
-        assert_eq!((a["enabled"].clone(), a["role"].clone(), a["source"].clone(), a["user_id"].clone()),
-            (json!(false), json!("worker"), json!("catalog"), json!("")), "{id}");
+        assert_eq!(
+            (
+                a["enabled"].clone(),
+                a["role"].clone(),
+                a["source"].clone(),
+                a["user_id"].clone()
+            ),
+            (json!(false), json!("worker"), json!("catalog"), json!("")),
+            "{id}"
+        );
         let prompt = a["system_prompt"].as_str().unwrap();
-        for part in ["# ROL", "# QUÉ RECIBES", "# CÓMO TRABAJAS", "# QUÉ NO HACES", "# FORMATO DE ENTREGA", "# CRITERIO DE CALIDAD"] {
+        for part in [
+            "# ROL",
+            "# QUÉ RECIBES",
+            "# CÓMO TRABAJAS",
+            "# QUÉ NO HACES",
+            "# FORMATO DE ENTREGA",
+            "# CRITERIO DE CALIDAD",
+        ] {
             assert!(prompt.contains(part), "{id}: {part}");
         }
-        assert!(a["routing_examples_json"].as_str().unwrap().starts_with('['));
-        assert!(a["default_acceptance_json"].as_str().unwrap().contains("description"));
+        assert!(
+            a["routing_examples_json"]
+                .as_str()
+                .unwrap()
+                .starts_with('[')
+        );
+        assert!(
+            a["default_acceptance_json"]
+                .as_str()
+                .unwrap()
+                .contains("description")
+        );
     }
     let mail = agent(&e.app, "google_mail_agent");
     assert_eq!(mail["tool_allowlist_json"], "[\"gmail_*\"]");
     assert_eq!(mail["skills_json"], "[\"google_gmail\"]");
-    assert!(mail["tools_json"].as_str().unwrap().contains("gmail_send") && !mail["tools_json"].as_str().unwrap().contains("gcal_"));
-    assert!(mail["system_prompt"].as_str().unwrap().contains("SIEMPRE en formato HTML"));
-    assert!(agent(&e.app, "google_calendar_agent")["routing_exclusions_json"].as_str().unwrap().contains("cron"));
+    assert!(
+        mail["tools_json"].as_str().unwrap().contains("gmail_send")
+            && !mail["tools_json"].as_str().unwrap().contains("gcal_")
+    );
+    assert!(
+        mail["system_prompt"]
+            .as_str()
+            .unwrap()
+            .contains("SIEMPRE en formato HTML")
+    );
+    assert!(
+        agent(&e.app, "google_calendar_agent")["routing_exclusions_json"]
+            .as_str()
+            .unwrap()
+            .contains("cron")
+    );
     // A second boot respects what is there.
-    let row = e.app.db.col_get("agents", "google_drive_agent").unwrap().unwrap();
+    let row = e
+        .app
+        .db
+        .col_get("agents", "google_drive_agent")
+        .unwrap()
+        .unwrap();
     let mut doc = row.doc.clone();
     doc["description"] = json!("editado a mano");
-    e.app.db.col_put("agents", "google_drive_agent", &doc, PutOptions { expected_version: Some(row.version) }).unwrap();
+    e.app
+        .db
+        .col_put(
+            "agents",
+            "google_drive_agent",
+            &doc,
+            PutOptions {
+                expected_version: Some(row.version),
+            },
+        )
+        .unwrap();
     crate::seed::ensure(&e.app).unwrap();
-    assert_eq!(agent(&e.app, "google_drive_agent")["description"], "editado a mano");
+    assert_eq!(
+        agent(&e.app, "google_drive_agent")["description"],
+        "editado a mano"
+    );
 }
 
 #[tokio::test]
@@ -1225,9 +1330,20 @@ async fn the_specialists_follow_the_connection_and_a_manual_switch_off_survives_
     sync_capabilities(&e.app, "u1", SyncReason::Boot);
     assert_eq!(enabled(&e.app), [true, false, true]);
     // Disconnecting turns everything off.
-    assert_eq!(call(&e.app, "POST", "/api/google/disconnect", json!({})).0, 200);
+    assert_eq!(
+        call(&e.app, "POST", "/api/google/disconnect", json!({})).0,
+        200
+    );
     assert_eq!(enabled(&e.app), [false, false, false]);
-    assert_eq!(e.app.db.col_get("tools", "gmail_send").unwrap().unwrap().doc["active"], false);
+    assert_eq!(
+        e.app
+            .db
+            .col_get("tools", "gmail_send")
+            .unwrap()
+            .unwrap()
+            .doc["active"],
+        false
+    );
 }
 
 #[tokio::test]
@@ -1235,24 +1351,51 @@ async fn an_existing_connection_is_adopted_once_at_boot() {
     let e = env(None, true).await;
     connect_directly(&e.app, 3_600_000); // connected before the specialists existed on
     sync_capabilities(&e.app, "u1", SyncReason::Boot);
-    assert!(GOOGLE_AGENTS.iter().all(|id| agent(&e.app, id)["enabled"] == true), "adopted");
-    assert_eq!(e.app.db.col_get("system_settings", "google_capabilities").unwrap().unwrap().doc["initialized"], true);
+    assert!(
+        GOOGLE_AGENTS
+            .iter()
+            .all(|id| agent(&e.app, id)["enabled"] == true),
+        "adopted"
+    );
+    assert_eq!(
+        e.app
+            .db
+            .col_get("system_settings", "google_capabilities")
+            .unwrap()
+            .unwrap()
+            .doc["initialized"],
+        true
+    );
     set_enabled(&e.app, "google_mail_agent", false);
     sync_capabilities(&e.app, "u1", SyncReason::Boot);
-    assert_eq!(agent(&e.app, "google_mail_agent")["enabled"], false, "never reactivated afterwards");
+    assert_eq!(
+        agent(&e.app, "google_mail_agent")["enabled"],
+        false,
+        "never reactivated afterwards"
+    );
 }
 
 #[tokio::test]
 async fn enabling_a_specialist_without_its_service_is_refused_with_needs_google() {
     let e = env(None, true).await;
     let put = |id: &str| {
-        crate::management::route(&e.app, "PUT", &format!("/api/agents/{id}"), "", br#"{"enabled":true}"#, "u1")
-            .unwrap()
-            .unwrap()
+        crate::management::route(
+            &e.app,
+            "PUT",
+            &format!("/api/agents/{id}"),
+            "",
+            br#"{"enabled":true}"#,
+            "u1",
+        )
+        .unwrap()
+        .unwrap()
     };
     let (code, body) = put("google_mail_agent");
     assert_eq!(code, 409);
-    assert_eq!((body["needs_google"].clone(), body["ok"].clone()), (json!(true), json!(false)));
+    assert_eq!(
+        (body["needs_google"].clone(), body["ok"].clone()),
+        (json!(true), json!(false))
+    );
     connect_directly(&e.app, 3_600_000);
     assert_eq!(put("google_mail_agent").0, 200);
 }
@@ -1263,27 +1406,64 @@ async fn a_specialist_is_offered_only_its_allowlisted_google_tools_for_connected
     let e = env(Some(&base), true).await;
     let mail = agent(&e.app, "google_mail_agent");
     assert!(agent_allows(&mail, "gmail_send") && !agent_allows(&mail, "gcal_create_event"));
-    assert!(agent_allows(&json!({"role":"coordinator"}), "gdrive_upload"));
-    assert!(!agent_allows(&json!({"role":"worker"}), "gmail_send"), "no allowlist, no Google");
-    assert!(worker_specs(&e.app, "u1", &mail).is_empty(), "not connected: nothing");
+    assert!(agent_allows(
+        &json!({"role":"coordinator"}),
+        "gdrive_upload"
+    ));
+    assert!(
+        !agent_allows(&json!({"role":"worker"}), "gmail_send"),
+        "no allowlist, no Google"
+    );
+    assert!(
+        worker_specs(&e.app, "u1", &mail).is_empty(),
+        "not connected: nothing"
+    );
     connect_directly(&e.app, 3_600_000);
     sync_capabilities(&e.app, "u1", SyncReason::Connect);
     let offered = |id: &str| -> Vec<String> {
-        let config = e.app.selection_for_user_agent("u1", id).unwrap().engine_config;
+        let config = e
+            .app
+            .selection_for_user_agent("u1", id)
+            .unwrap()
+            .engine_config;
         let v: Value = serde_json::from_str(&config).unwrap();
-        v["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+        v["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
     };
     let gmail = offered("google_mail_agent");
-    assert!(gmail.len() > 5 && gmail.iter().all(|n| n.starts_with("gmail_")), "{gmail:?}");
-    assert!(offered("google_drive_agent").iter().all(|n| n.starts_with("gdrive_")));
-    let config: Value = serde_json::from_str(&e.app.selection_for_user_agent("u1", "google_calendar_agent").unwrap().engine_config).unwrap();
-    assert!(config["system"].as_str().unwrap().contains("needs_confirmation"));
+    assert!(
+        gmail.len() > 5 && gmail.iter().all(|n| n.starts_with("gmail_")),
+        "{gmail:?}"
+    );
+    assert!(
+        offered("google_drive_agent")
+            .iter()
+            .all(|n| n.starts_with("gdrive_"))
+    );
+    let config: Value = serde_json::from_str(
+        &e.app
+            .selection_for_user_agent("u1", "google_calendar_agent")
+            .unwrap()
+            .engine_config,
+    )
+    .unwrap();
+    assert!(
+        config["system"]
+            .as_str()
+            .unwrap()
+            .contains("needs_confirmation")
+    );
 }
 
 #[tokio::test]
 async fn mail_leaves_as_html_with_a_text_alternative_and_attaches_workspace_files_by_path() {
     let (base, seen) = fake(google(|req| {
-        (req.path == "/gmail/v1/users/me/messages/send").then(|| (200, json!({"id":"m1","threadId":"t1"})))
+        (req.path == "/gmail/v1/users/me/messages/send")
+            .then(|| (200, json!({"id":"m1","threadId":"t1"})))
     }))
     .await;
     let e = env(Some(&base), true).await;
@@ -1296,23 +1476,49 @@ async fn mail_leaves_as_html_with_a_text_alternative_and_attaches_workspace_file
         let ws = ws.path().to_owned();
         async move { execute(&app, "u1", Some(&ws), "gmail_send", args).await }
     };
-    let r = send("Hola\n\nAdjunto el informe <b>ya</b>", json!([{"path":"informe.pdf"}])).await;
+    let r = send(
+        "Hola\n\nAdjunto el informe <b>ya</b>",
+        json!([{"path":"informe.pdf"}]),
+    )
+    .await;
     assert_eq!(r["ok"], true, "{r}");
-    let mime = decode_raw(&seen.lock().unwrap().iter().find(|r| r.path.ends_with("/messages/send")).unwrap().body.clone());
-    for part in ["multipart/mixed", "multipart/alternative", "Content-Type: text/html; charset=UTF-8", "Content-Type: text/plain; charset=UTF-8",
-        "filename=\"informe.pdf\"", "Content-Type: application/pdf"] {
+    let mime = decode_raw(
+        &seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.path.ends_with("/messages/send"))
+            .unwrap()
+            .body
+            .clone(),
+    );
+    for part in [
+        "multipart/mixed",
+        "multipart/alternative",
+        "Content-Type: text/html; charset=UTF-8",
+        "Content-Type: text/plain; charset=UTF-8",
+        "filename=\"informe.pdf\"",
+        "Content-Type: application/pdf",
+    ] {
         assert!(mime.contains(part), "{part} en {mime}");
     }
     assert!(mime.contains(&STANDARD.encode(b"%PDF-1.4 hola")));
     // Plain text becomes paragraphs; HTML keeps its markup and gets a text version.
     assert!(tools::to_html_body_for_test("Uno\n\nDos & tres"));
     assert_eq!(
-        tools::html_to_text_for_test("<p>Hola <a href=\"https://x.y\">ahí</a></p><style>p{}</style>"),
+        tools::html_to_text_for_test(
+            "<p>Hola <a href=\"https://x.y\">ahí</a></p><style>p{}</style>"
+        ),
         "Hola ahí (https://x.y)"
     );
     // Nothing leaves the workspace.
     let out = send("x", json!([{"path":"../fuera.txt"}])).await;
     assert_eq!(out["ok"], false);
     let none = send("x", json!([{"filename":"a.txt"}])).await;
-    assert!(none["error"].as_str().unwrap().contains("artifact_id o path"));
+    assert!(
+        none["error"]
+            .as_str()
+            .unwrap()
+            .contains("artifact_id o path")
+    );
 }

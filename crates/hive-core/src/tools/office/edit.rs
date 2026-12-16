@@ -166,7 +166,9 @@ struct Replacement {
 }
 
 fn replacements(args: &Value) -> Result<Vec<Replacement>> {
-    let list = args["replacements"].as_array().map_or(&[][..], Vec::as_slice);
+    let list = args["replacements"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     if list.len() > MAX_CHANGES {
         return Err(invalid("too many replacements in one call"));
     }
@@ -295,7 +297,12 @@ fn map_paragraphs(xml: &str, tag: &str, mut apply: impl FnMut(&str) -> String) -
     out
 }
 
-fn replace_everywhere(xml: &str, replacement: &Replacement, tag_paragraph: &str, tag_run: &str) -> (String, usize) {
+fn replace_everywhere(
+    xml: &str,
+    replacement: &Replacement,
+    tag_paragraph: &str,
+    tag_run: &str,
+) -> (String, usize) {
     let mut total = 0;
     let out = map_paragraphs(xml, tag_paragraph, |paragraph| {
         let (changed, count) =
@@ -331,13 +338,15 @@ fn insert_paragraphs(xml: &str, texts: &[String]) -> String {
         }
         from = position + 9;
     }
-    let at = at
-        .or_else(|| xml.rfind("</w:body>"))
-        .unwrap_or(xml.len());
+    let at = at.or_else(|| xml.rfind("</w:body>")).unwrap_or(xml.len());
     format!("{}{}{}", &xml[..at], paragraphs, &xml[at..])
 }
 
-pub(super) fn edit_docx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Result<(Vec<u8>, Value)> {
+pub(super) fn edit_docx(
+    bytes: &[u8],
+    args: &Value,
+    deadline: &Deadline,
+) -> Result<(Vec<u8>, Value)> {
     let list = replacements(args)?;
     let append: Vec<String> = args["append_paragraphs"]
         .as_array()
@@ -380,7 +389,11 @@ pub(super) fn edit_docx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Resu
 
 // ---- PowerPoint -------------------------------------------------------------------
 
-pub(super) fn edit_pptx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Result<(Vec<u8>, Value)> {
+pub(super) fn edit_pptx(
+    bytes: &[u8],
+    args: &Value,
+    deadline: &Deadline,
+) -> Result<(Vec<u8>, Value)> {
     let list = replacements(args)?;
     if list.is_empty() {
         return Err(invalid("give at least one replacement in `replacements`"));
@@ -482,7 +495,12 @@ fn parse_reference(reference: &str) -> Option<(u32, u32, String)> {
 
 fn build_cell(reference: &str, style: Option<&str>, change: &CellChange) -> String {
     let s = style.map(|v| format!(" s=\"{v}\"")).unwrap_or_default();
-    if let Some(formula) = change.formula.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+    if let Some(formula) = change
+        .formula
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
         return format!(
             "<c r=\"{reference}\"{s}><f>{}</f></c>",
             escape(formula.strip_prefix('=').unwrap_or(formula))
@@ -492,7 +510,10 @@ fn build_cell(reference: &str, style: Option<&str>, change: &CellChange) -> Stri
         None | Some(Value::Null) => format!("<c r=\"{reference}\"{s}/>"),
         Some(Value::String(text)) if text.is_empty() => format!("<c r=\"{reference}\"{s}/>"),
         Some(Value::Bool(flag)) => {
-            format!("<c r=\"{reference}\"{s} t=\"b\"><v>{}</v></c>", u8::from(*flag))
+            format!(
+                "<c r=\"{reference}\"{s} t=\"b\"><v>{}</v></c>",
+                u8::from(*flag)
+            )
         }
         Some(Value::Number(number)) => format!("<c r=\"{reference}\"{s}><v>{number}</v></c>"),
         // Text goes in as an inline string, leaving the workbook's shared strings alone. A text that
@@ -575,7 +596,12 @@ fn expand_dimension(xml: &str, column: u32, row: u32) -> String {
         r2.max(row)
     );
     let patched = tag.replacen(&format!("ref=\"{value}\""), &format!("ref=\"{new}\""), 1);
-    format!("{}{}{}", &xml[..element.start], patched, &xml[element.open_end..])
+    format!(
+        "{}{}{}",
+        &xml[..element.start],
+        patched,
+        &xml[element.open_end..]
+    )
 }
 
 fn apply_cell(xml: &str, change: &CellChange) -> Result<String> {
@@ -598,9 +624,8 @@ fn apply_cell(xml: &str, change: &CellChange) -> Result<String> {
         )
     };
     let rows = elements(body, "row", 0, body.len());
-    let row_number = |r: &Element| {
-        tag_attr(&body[r.start..r.open_end], "r").and_then(|v| v.parse::<u32>().ok())
-    };
+    let row_number =
+        |r: &Element| tag_attr(&body[r.start..r.open_end], "r").and_then(|v| v.parse::<u32>().ok());
     let new_body = if let Some(target) = rows.iter().find(|r| row_number(r) == Some(row)) {
         format!(
             "{}{}{}",
@@ -675,7 +700,10 @@ fn remove_elements_mentioning(xml: &str, name: &str, needle: &str) -> String {
 
 /// Ask Excel to recalculate everything on open; the workbook's `calcPr` must stay in schema order.
 fn request_recalculation(workbook: &str) -> String {
-    if let Some(calc) = elements(workbook, "calcPr", 0, workbook.len()).into_iter().next() {
+    if let Some(calc) = elements(workbook, "calcPr", 0, workbook.len())
+        .into_iter()
+        .next()
+    {
         let tag = &workbook[calc.start..calc.open_end];
         let patched = match tag_attr(tag, "fullCalcOnLoad") {
             Some(value) => tag.replacen(
@@ -716,7 +744,11 @@ fn request_recalculation(workbook: &str) -> String {
     )
 }
 
-pub(super) fn edit_xlsx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Result<(Vec<u8>, Value)> {
+pub(super) fn edit_xlsx(
+    bytes: &[u8],
+    args: &Value,
+    deadline: &Deadline,
+) -> Result<(Vec<u8>, Value)> {
     let list = args["changes"].as_array().map_or(&[][..], Vec::as_slice);
     if list.is_empty() {
         return Err(invalid("give at least one change in `changes`"));
@@ -745,7 +777,12 @@ pub(super) fn edit_xlsx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Resu
             skipped.push(format!("{label} (invalid cell reference)"));
             continue;
         }
-        if change.formula.as_deref().is_none_or(|f| f.trim().is_empty()) && change.value.is_none() {
+        if change
+            .formula
+            .as_deref()
+            .is_none_or(|f| f.trim().is_empty())
+            && change.value.is_none()
+        {
             skipped.push(format!("{label} (needs `value` or `formula`)"));
             continue;
         }
@@ -762,7 +799,10 @@ pub(super) fn edit_xlsx(bytes: &[u8], args: &Value, deadline: &Deadline) -> Resu
         }
     }
     if applied.is_empty() {
-        return Err(invalid(&format!("no change was applied. {}", skipped.join("; "))));
+        return Err(invalid(&format!(
+            "no change was applied. {}",
+            skipped.join("; ")
+        )));
     }
     let mut changed: BTreeMap<String, Vec<u8>> = by_part
         .into_iter()
@@ -845,7 +885,10 @@ mod tests {
     fn tab_elements_are_not_mistaken_for_text_runs() {
         let paragraph = "<w:p><w:r><w:tab/><w:t>x</w:t></w:r></w:p>";
         assert_eq!(replace_in_paragraph(paragraph, "x", "y", "w:t").1, 1);
-        assert_eq!(elements("<w:tbl><w:t>a</w:t></w:tbl>", "w:t", 0, 27).len(), 1);
+        assert_eq!(
+            elements("<w:tbl><w:t>a</w:t></w:tbl>", "w:t", 0, 27).len(),
+            1
+        );
     }
 
     #[test]
@@ -872,7 +915,9 @@ mod tests {
     fn a_cell_keeps_its_style_and_new_cells_and_rows_land_in_order() {
         let sheet = "<worksheet><dimension ref=\"A1:C1\"/><sheetData><row r=\"1\" spans=\"1:3\"><c r=\"A1\" s=\"3\" t=\"s\"><v>0</v></c><c r=\"C1\"><v>5</v></c></row><row r=\"3\"><c r=\"A3\"><v>1</v></c></row></sheetData><mergeCells count=\"1\"/></worksheet>";
         let mut xml = apply_cell(sheet, &change("A1", json!("Nuevo"))).unwrap();
-        assert!(xml.contains("<c r=\"A1\" s=\"3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Nuevo</t></is></c>"));
+        assert!(xml.contains(
+            "<c r=\"A1\" s=\"3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Nuevo</t></is></c>"
+        ));
         xml = apply_cell(&xml, &change("B1", json!(7))).unwrap();
         assert!(xml.find("r=\"A1\"") < xml.find("r=\"B1\""));
         assert!(xml.find("r=\"B1\"") < xml.find("r=\"C1\""));
@@ -911,7 +956,9 @@ mod tests {
         let out = request_recalculation(with_ext);
         assert!(out.find("<calcPr").unwrap() < out.find("<extLst").unwrap());
         assert_eq!(
-            request_recalculation("<workbook><calcPr calcId=\"1\" fullCalcOnLoad=\"0\"/></workbook>"),
+            request_recalculation(
+                "<workbook><calcPr calcId=\"1\" fullCalcOnLoad=\"0\"/></workbook>"
+            ),
             "<workbook><calcPr calcId=\"1\" fullCalcOnLoad=\"1\"/></workbook>"
         );
     }

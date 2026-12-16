@@ -85,7 +85,10 @@ fn block_line(line: &str, dialect: Dialect) -> String {
     // Heading: bold.
     let hashes = trimmed.chars().take_while(|c| *c == '#').count();
     if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
-        let title = inline(trimmed[hashes..].trim().trim_end_matches('#').trim(), dialect);
+        let title = inline(
+            trimmed[hashes..].trim().trim_end_matches('#').trim(),
+            dialect,
+        );
         return bold(&title, dialect);
     }
     // Table: the separator row disappears, the others become `a · b · c`.
@@ -193,7 +196,9 @@ fn inline(text: &str, dialect: Dialect) -> String {
         }
         // *italic* / _italic_ (an underscore only at word edges, so snake_case stays whole)
         if (c == '*' || c == '_')
-            && chars.get(i + 1).is_some_and(|n| !n.is_whitespace() && *n != c)
+            && chars
+                .get(i + 1)
+                .is_some_and(|n| !n.is_whitespace() && *n != c)
             && (c == '*' || i == 0 || !chars[i - 1].is_alphanumeric())
             && let Some(end) = find(&chars, i + 1, &c.to_string())
             && end > i + 1
@@ -217,7 +222,10 @@ fn inline(text: &str, dialect: Dialect) -> String {
         {
             let label: String = chars[i + 1..close].iter().collect();
             let url: String = chars[close + 2..end].iter().collect();
-            if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
+            if url.starts_with("http://")
+                || url.starts_with("https://")
+                || url.starts_with("mailto:")
+            {
                 flush(&mut literal, &mut out);
                 out.push_str(&match dialect {
                     Dialect::Telegram => format!(
@@ -242,7 +250,8 @@ fn inline(text: &str, dialect: Dialect) -> String {
 /// The index where `pattern` next occurs at or after `from`.
 fn find(chars: &[char], from: usize, pattern: &str) -> Option<usize> {
     let pattern: Vec<char> = pattern.chars().collect();
-    (from..chars.len().saturating_sub(pattern.len() - 1)).find(|&i| chars[i..i + pattern.len()] == pattern[..])
+    (from..chars.len().saturating_sub(pattern.len() - 1))
+        .find(|&i| chars[i..i + pattern.len()] == pattern[..])
 }
 
 #[cfg(test)]
@@ -255,10 +264,19 @@ mod tests {
     fn telegram_gets_html_with_everything_escaped() {
         let html = convert(SAMPLE, Dialect::Telegram);
         assert!(html.contains("<b>1. Gestión</b>"), "{html}");
-        assert!(html.contains("• <b>Gmail:</b> buscar <code>correos</code>"), "{html}");
-        assert!(html.contains("<a href=\"https://a.com/x?a=1&amp;b=2\">ver</a>"), "{html}");
+        assert!(
+            html.contains("• <b>Gmail:</b> buscar <code>correos</code>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a href=\"https://a.com/x?a=1&amp;b=2\">ver</a>"),
+            "{html}"
+        );
         assert!(html.contains("<i>énfasis</i> y snake_case_name"), "{html}");
-        assert!(html.contains("a · b") && html.contains("1 · 2") && !html.contains("---"), "{html}");
+        assert!(
+            html.contains("a · b") && html.contains("1 · 2") && !html.contains("---"),
+            "{html}"
+        );
         assert!(html.contains("<pre>let x = a &lt; b;</pre>"), "{html}");
         assert!(!html.contains('#') && !html.contains("**"), "{html}");
     }
@@ -268,7 +286,10 @@ mod tests {
         for dialect in [Dialect::WhatsApp, Dialect::Slack] {
             let text = convert(SAMPLE, dialect);
             assert!(text.contains("*1. Gestión*"), "{text}");
-            assert!(text.contains("• *Gmail:* buscar `correos` y ver (https://a.com/x?a=1&b=2)"), "{text}");
+            assert!(
+                text.contains("• *Gmail:* buscar `correos` y ver (https://a.com/x?a=1&b=2)"),
+                "{text}"
+            );
             assert!(text.contains("_énfasis_ y snake_case_name"), "{text}");
             assert!(text.contains("```\nlet x = a < b;\n```"), "{text}");
         }
@@ -277,7 +298,13 @@ mod tests {
     #[test]
     fn an_unclosed_fence_closes_and_stray_markers_stay_text() {
         assert_eq!(convert("```\ncode", Dialect::Telegram), "<pre>code</pre>");
-        assert_eq!(convert("2 * 3 = 6 y a_b", Dialect::WhatsApp), "2 * 3 = 6 y a_b");
-        assert_eq!(convert("1 < 2 & 3 > 2", Dialect::Telegram), "1 &lt; 2 &amp; 3 &gt; 2");
+        assert_eq!(
+            convert("2 * 3 = 6 y a_b", Dialect::WhatsApp),
+            "2 * 3 = 6 y a_b"
+        );
+        assert_eq!(
+            convert("1 < 2 & 3 > 2", Dialect::Telegram),
+            "1 &lt; 2 &amp; 3 &gt; 2"
+        );
     }
 }

@@ -34,7 +34,9 @@ pub(crate) fn chosen(app: &App) -> Option<(String, String)> {
 /// provider is active with a key; `None` when the channel names none or it does not work (the system's applies).
 pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<(String, String)> {
     let kind = thread.splitn(3, '/').nth(1)?;
-    let raw = crate::channels::channel_config(app, user, kind).ok().flatten()?;
+    let raw = crate::channels::channel_config(app, user, kind)
+        .ok()
+        .flatten()?;
     let model = crate::speech::channel_json(Some(&raw))["vision_model_id"]
         .as_str()?
         .trim()

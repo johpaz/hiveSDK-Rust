@@ -78,9 +78,10 @@ pub(crate) fn parse(raw: &str) -> std::result::Result<Settings, String> {
         })
         .unwrap_or_default();
     if value["allowed_numbers"].as_array().is_some_and(|numbers| {
-        numbers
-            .iter()
-            .any(|n| !n.as_str().is_some_and(|s| (6..=15).contains(&digits(s).len())))
+        numbers.iter().any(|n| {
+            !n.as_str()
+                .is_some_and(|s| (6..=15).contains(&digits(s).len()))
+        })
     }) {
         return Err("allowed_numbers: números con prefijo de país (6 a 15 dígitos)".into());
     }
@@ -486,7 +487,9 @@ async fn answer(
     match media {
         Some(Media::Audio(media_id)) => {
             let said = async {
-                let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+                let voice = voice
+                    .as_ref()
+                    .ok_or("No pude preparar la voz.".to_owned())?;
                 let (bytes, mime) = download_audio(&settings, &media_id).await?;
                 crate::speech::hear(voice, &bytes, &mime).await
             }

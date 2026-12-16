@@ -255,7 +255,12 @@ async fn thinking_is_streamed_for_display_and_is_not_part_of_the_answer() {
         json!({"message":{"role":"assistant","content":"Listo"},"done":false}),
         json!({"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":7,"eval_count":3}),
     ];
-    let body = lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
+    let body = lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     let (port, task) = serve("200 OK", "application/x-ndjson", body).await;
     let events = collect(&provider(port, json!({})), request(json!({})), true)
         .await

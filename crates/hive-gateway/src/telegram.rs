@@ -389,7 +389,10 @@ fn voice_of(message: &Value) -> Option<(String, String, u64)> {
     };
     Some((
         voice["file_id"].as_str()?.to_owned(),
-        voice["mime_type"].as_str().unwrap_or("audio/ogg").to_owned(),
+        voice["mime_type"]
+            .as_str()
+            .unwrap_or("audio/ogg")
+            .to_owned(),
         voice["file_size"].as_u64().unwrap_or(0),
     ))
 }
@@ -442,7 +445,10 @@ async fn send_voice(
         &audio.bytes,
     );
     let response = client
-        .post(format!("{}/bot{}/{method}", settings.api_base, settings.token))
+        .post(format!(
+            "{}/bot{}/{method}",
+            settings.api_base, settings.token
+        ))
         .header("Content-Type", content_type)
         .body(body)
         .timeout(Duration::from_secs(120))
@@ -470,9 +476,8 @@ async fn handle(
         .as_str()
         .or_else(|| message["caption"].as_str());
     let voice_note = voice_of(message);
-    let has_media = message["photo"].is_array()
-        || message["document"].is_object()
-        || voice_note.is_some();
+    let has_media =
+        message["photo"].is_array() || message["document"].is_object() || voice_note.is_some();
     let Some(chat) = message["chat"]["id"].as_i64() else {
         return;
     };
@@ -768,8 +773,18 @@ mod tests {
             (2, "https://api.telegram.org", 25)
         );
         // Sin lista el bot arranca, pero solo dice a cada chat su id.
-        assert!(parse(r#"{"bot_token":"1:abc"}"#).unwrap().allowed.is_empty());
-        assert!(parse(r#"{"botToken":"1:abc","allowed_chat_ids":[]}"#).unwrap().allowed.is_empty());
+        assert!(
+            parse(r#"{"bot_token":"1:abc"}"#)
+                .unwrap()
+                .allowed
+                .is_empty()
+        );
+        assert!(
+            parse(r#"{"botToken":"1:abc","allowed_chat_ids":[]}"#)
+                .unwrap()
+                .allowed
+                .is_empty()
+        );
         for (config, why) in [
             (
                 r#"{"bot_token":"1:abc","allowed_chat_ids":["42"]}"#,

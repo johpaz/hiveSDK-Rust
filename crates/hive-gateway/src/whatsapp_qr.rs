@@ -142,7 +142,11 @@ impl Gate {
     }
 
     pub(crate) fn admit(&mut self, message: &Incoming) -> Verdict {
-        if message.text.as_deref().is_some_and(|t| t.starts_with(REPLY_MARK)) {
+        if message
+            .text
+            .as_deref()
+            .is_some_and(|t| t.starts_with(REPLY_MARK))
+        {
             return Verdict::Ignore("own reply");
         }
         if message.self_chat {
@@ -264,7 +268,11 @@ mod live {
         store: PathBuf,
         cancel: hive_agent_core::provider::CancellationToken,
     ) {
-        let gate = Arc::new(Mutex::new(Gate::with(settings.allowed.clone(), settings.self_only, settings.groups)));
+        let gate = Arc::new(Mutex::new(Gate::with(
+            settings.allowed.clone(),
+            settings.self_only,
+            settings.groups,
+        )));
         loop {
             channels::set_status(&app, &id, "connecting", None);
             if private_dir(&store).is_err() {
@@ -398,7 +406,12 @@ mod live {
                     .any(|j| j.user == source.chat.user),
             age_secs: (chrono::Utc::now() - ctx.info.timestamp).num_seconds(),
             text: ctx.message.text_content().map(str::to_owned),
-            audio: ctx.message.get_base_message().audio_message.as_option().is_some(),
+            audio: ctx
+                .message
+                .get_base_message()
+                .audio_message
+                .as_option()
+                .is_some(),
         };
         let source_chat_user = source.chat.user.to_string();
         let verdict = match gate.lock() {
@@ -430,7 +443,9 @@ mod live {
             if text.is_empty() {
                 // A voice note: downloaded, decrypted and transcribed.
                 let said = async {
-                    let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+                    let voice = voice
+                        .as_ref()
+                        .ok_or("No pude preparar la voz.".to_owned())?;
                     let base = ctx.message.get_base_message();
                     let audio = base
                         .audio_message
@@ -489,7 +504,8 @@ mod live {
                 }
             }
             if let Some(voice) = &voice
-                && let Some(audio) = crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
+                && let Some(audio) =
+                    crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
             {
                 let _ = send_voice(&ctx, audio).await;
             }
@@ -498,14 +514,21 @@ mod live {
 
     /// Send a spoken answer: an audio message (a voice note when it is OGG), or a file when WhatsApp would not play
     /// the format (WAV).
-    async fn send_voice(ctx: &MessageContext, audio: crate::speech::Audio) -> std::result::Result<(), String> {
+    async fn send_voice(
+        ctx: &MessageContext,
+        audio: crate::speech::Audio,
+    ) -> std::result::Result<(), String> {
         use whatsapp_rust::{
             media::{AudioOptions, DocumentOptions, audio_message, document_message},
             upload::UploadOptions,
             wacore::download::MediaType,
         };
         let wav = audio.mime == "audio/wav";
-        let kind = if wav { MediaType::Document } else { MediaType::Audio };
+        let kind = if wav {
+            MediaType::Document
+        } else {
+            MediaType::Audio
+        };
         let upload = ctx
             .client
             .upload(audio.bytes, kind, UploadOptions::default())
@@ -592,7 +615,12 @@ mod tests {
         let ok = parse(r#"{"allowed_numbers":["+573001112233","14155550123"]}"#).unwrap();
         assert_eq!(ok.allowed, allowed(&["573001112233", "14155550123"]));
         // Vacía: se puede vincular, pero no contesta a nadie.
-        assert!(parse(r#"{"allowed_numbers":[]}"#).unwrap().allowed.is_empty());
+        assert!(
+            parse(r#"{"allowed_numbers":[]}"#)
+                .unwrap()
+                .allowed
+                .is_empty()
+        );
         for (raw, why) in [
             (r#"{}"#, "no list"),
             (r#"{"allowed_numbers":["abc"]}"#, "not digits"),

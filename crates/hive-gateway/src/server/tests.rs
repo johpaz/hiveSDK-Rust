@@ -940,7 +940,12 @@ async fn only_the_studio_routes_take_a_body_over_one_megabyte() {
         let mut reply = String::new();
         client.read_to_string(&mut reply).await.unwrap();
         task.await.unwrap();
-        assert_eq!(reply.contains("demasiado grande"), too_large, "{path}: {}", &reply[..reply.len().min(300)]);
+        assert_eq!(
+            reply.contains("demasiado grande"),
+            too_large,
+            "{path}: {}",
+            &reply[..reply.len().min(300)]
+        );
     }
 }
 
@@ -5840,7 +5845,14 @@ async fn delegation_narrates_real_child_execution_and_office_states_without_netw
     // La delegación queda como `tasks` de la corrida, visibles en su detalle.
     let runs = call(&app, Some(&app.token), "GET", "/api/runs", json!({})).1;
     let id = runs["runs"][0]["id"].as_str().unwrap().to_owned();
-    let detail = call(&app, Some(&app.token), "GET", &format!("/api/runs/{id}"), json!({})).1;
+    let detail = call(
+        &app,
+        Some(&app.token),
+        "GET",
+        &format!("/api/runs/{id}"),
+        json!({}),
+    )
+    .1;
     let tasks = detail["tasks"].as_array().unwrap();
     assert_eq!(tasks.len(), 1, "{detail}");
     assert_eq!(tasks[0]["status"], "completed");
@@ -6482,10 +6494,10 @@ fn channels_that_name_nobody_are_the_owners_and_the_list_says_what_they_are_doin
             )
             .unwrap();
     }
-    app.channel_status
-        .lock()
-        .unwrap()
-        .insert("telegram".into(), json!({"status":"connected","error":null}));
+    app.channel_status.lock().unwrap().insert(
+        "telegram".into(),
+        json!({"status":"connected","error":null}),
+    );
     let (status, body) = call(&app, Some(&app.token), "GET", "/api/channels", json!({}));
     assert_eq!(status, 200, "{body}");
     let rows = body["channels"].as_array().unwrap();
@@ -6498,7 +6510,10 @@ fn channels_that_name_nobody_are_the_owners_and_the_list_says_what_they_are_doin
     );
     let row = |id: &str| rows.iter().find(|c| c["id"] == id).unwrap().clone();
     assert_eq!(
-        (row("telegram")["status"].clone(), row("telegram")["error"].clone()),
+        (
+            row("telegram")["status"].clone(),
+            row("telegram")["error"].clone()
+        ),
         (json!("connected"), Value::Null),
         "the list says what the adapter is doing, not a fixed `disconnected`"
     );
@@ -9174,7 +9189,11 @@ async fn a_telegram_bot_without_allowed_chats_answers_any_private_chat_but_never
     })
     .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(telegram.sent().len(), 1, "a group is never answered in open mode");
+    assert_eq!(
+        telegram.sent().len(),
+        1,
+        "a group is never answered in open mode"
+    );
     assert_eq!(llm_seen.lock().unwrap().len(), 1);
     supervisor.abort();
     telegram.task.abort();
@@ -9668,7 +9687,9 @@ async fn an_open_discord_bot_answers_direct_messages_and_mentions_but_not_other_
     // Another role is not the bot.
     let _ = discord.push.send(json!({"channel_id":"300","guild_id":"g1","author":{"id":"5"},"mention_roles":["otro"],"content":"<@&otro> aviso al equipo","type":0}));
     // A direct message (no guild): answered too.
-    let _ = discord.push.send(json!({"channel_id":"400","author":{"id":"5"},"content":"hola por privado","type":0}));
+    let _ = discord.push.send(
+        json!({"channel_id":"400","author":{"id":"5"},"content":"hola por privado","type":0}),
+    );
     eventually("the direct message is answered", || {
         discord.posts.lock().unwrap().len() == 3
     })
@@ -9676,10 +9697,25 @@ async fn an_open_discord_bot_answers_direct_messages_and_mentions_but_not_other_
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(discord.posts.lock().unwrap().len(), 3);
     let seen = llm_seen.lock().unwrap().to_vec();
-    let asked = seen.iter().map(|r| r["messages"].to_string()).collect::<Vec<_>>().join("|");
-    assert!(asked.contains("hola bot") && !asked.contains("<@999>"), "{asked}");
-    assert!(asked.contains("hola por privado") && !asked.contains("charla entre personas"), "{asked}");
-    assert!(asked.contains("hola rol") && !asked.contains("<@&r1>") && !asked.contains("aviso al equipo"), "{asked}");
+    let asked = seen
+        .iter()
+        .map(|r| r["messages"].to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        asked.contains("hola bot") && !asked.contains("<@999>"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("hola por privado") && !asked.contains("charla entre personas"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("hola rol")
+            && !asked.contains("<@&r1>")
+            && !asked.contains("aviso al equipo"),
+        "{asked}"
+    );
     supervisor.abort();
     llm.abort();
 }
@@ -10597,11 +10633,9 @@ async fn fake_graph_with_media() -> (
                     let _ = respond(&mut socket, 200, json!({"success":true})).await;
                     return;
                 }
-                seen.lock().unwrap().push((
-                    request.uri().path().to_owned(),
-                    body,
-                    auth,
-                ));
+                seen.lock()
+                    .unwrap()
+                    .push((request.uri().path().to_owned(), body, auth));
                 // `GET /<media id>`: where the file is, for ids the test stored as `media-<id>`.
                 let id = request.uri().path().trim_start_matches('/');
                 let stored = media
@@ -13545,11 +13579,27 @@ async fn a_turn_is_persisted_as_a_run_with_its_traces_and_readable_through_the_r
     let runs = list["runs"].as_array().unwrap();
     assert_eq!(runs.len(), 1, "{list}");
     let run = &runs[0];
-    assert_eq!((run["status"].as_str(), run["kind"].as_str(), run["channel"].as_str()), (Some("completed"), Some("chat"), Some("webchat")));
-    assert_eq!(run["iterationsUsed"], 2, "una llamada a tool más la respuesta final");
-    assert!(run["finishedAt"].as_u64().is_some() && run["threadId"].as_str().unwrap().contains("/webchat/"));
+    assert_eq!(
+        (
+            run["status"].as_str(),
+            run["kind"].as_str(),
+            run["channel"].as_str()
+        ),
+        (Some("completed"), Some("chat"), Some("webchat"))
+    );
+    assert_eq!(
+        run["iterationsUsed"], 2,
+        "una llamada a tool más la respuesta final"
+    );
+    assert!(
+        run["finishedAt"].as_u64().is_some()
+            && run["threadId"].as_str().unwrap().contains("/webchat/")
+    );
     let stats = get("/api/runs/stats").1;
-    assert_eq!((stats["total"].clone(), stats["byStatus"].clone()), (json!(1), json!({"completed":1})));
+    assert_eq!(
+        (stats["total"].clone(), stats["byStatus"].clone()),
+        (json!(1), json!({"completed":1}))
+    );
     let detail = get(&format!("/api/runs/{}", run["id"].as_str().unwrap())).1;
     let traces = detail["traces"].as_array().unwrap();
     assert_eq!(traces.len(), 1, "{detail}");
@@ -13558,10 +13608,20 @@ async fn a_turn_is_persisted_as_a_run_with_its_traces_and_readable_through_the_r
     assert!(traces[0]["input"].as_str().unwrap().contains("hola"));
     // Nada de checkpoints en el JSON, y una corrida huérfana de otro arranque se marca interrumpida.
     assert!(!detail.to_string().contains("state_json"));
-    app.db.col_put("agentRuns", "zombie", &json!({"id":"zombie","user_id":"u1","thread_id":"t","agent_id":"a","kind":"chat",
-        "status":"running","boot_id":"otro","created_at":1,"updated_at":1,"finished_at":null}), PutOptions::default()).unwrap();
+    app.db
+        .col_put(
+            "agentRuns",
+            "zombie",
+            &json!({"id":"zombie","user_id":"u1","thread_id":"t","agent_id":"a","kind":"chat",
+        "status":"running","boot_id":"otro","created_at":1,"updated_at":1,"finished_at":null}),
+            PutOptions::default(),
+        )
+        .unwrap();
     crate::runs::reconcile(&app.db).unwrap();
-    assert_eq!(app.db.col_get("agentRuns", "zombie").unwrap().unwrap().doc["status"], "interrupted");
+    assert_eq!(
+        app.db.col_get("agentRuns", "zombie").unwrap().unwrap().doc["status"],
+        "interrupted"
+    );
     app.shutdown.cancel();
     let _ = supervisor.await;
 }

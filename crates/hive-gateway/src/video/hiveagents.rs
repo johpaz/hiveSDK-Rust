@@ -124,7 +124,12 @@ pub(crate) fn parse_voices(j: &Value) -> Vec<Value> {
 }
 
 /// The audio (WAV) of a line with a voice of the provider.
-pub(crate) async fn synthesize(app: &App, key: &str, voice_id: &str, text: &str) -> ApiResult<Vec<u8>> {
+pub(crate) async fn synthesize(
+    app: &App,
+    key: &str,
+    voice_id: &str,
+    text: &str,
+) -> ApiResult<Vec<u8>> {
     synthesize_with(app, key, voice_id, text, &MODELS).await
 }
 
@@ -178,7 +183,12 @@ pub(crate) async fn synthesize_with(
         // Some gateways answer `{audio: base64}`.
         bytes = if is_json {
             let j: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            unb64(j["audio"].as_str().or_else(|| j["data"].as_str()).unwrap_or_default())
+            unb64(
+                j["audio"]
+                    .as_str()
+                    .or_else(|| j["data"].as_str())
+                    .unwrap_or_default(),
+            )
         } else {
             body
         };
@@ -236,7 +246,10 @@ fn answer(e: ApiError) -> (u16, Value) {
         "invalid" => 400,
         _ => 502,
     };
-    (status, json!({"ok": false, "error": e.message, "code": e.code}))
+    (
+        status,
+        json!({"ok": false, "error": e.message, "code": e.code}),
+    )
 }
 
 /// `GET /api/providers/hiveagents/voices` and `POST /api/providers/hiveagents/speak`: what the Providers screen
@@ -287,7 +300,9 @@ mod tests {
 
     #[test]
     fn voices_come_in_any_common_shape_and_get_the_prefix() {
-        let a = parse_voices(&json!({"voices":[{"voice_id":"b","name":"Zoe"},{"id":"a","name":"Ana"}]}));
+        let a = parse_voices(
+            &json!({"voices":[{"voice_id":"b","name":"Zoe"},{"id":"a","name":"Ana"}]}),
+        );
         assert_eq!(a[0]["voice_id"], "hiveagents:a");
         assert_eq!(a[1]["name"], "Zoe");
         assert_eq!(a[0]["category"], "hiveagents");
@@ -297,12 +312,27 @@ mod tests {
         assert_eq!(c[0]["voice_id"], "hiveagents:alloy");
         assert!(parse_voices(&json!({})).is_empty());
         // The real shape: the default engine at the top, the others under `engines`, with language and gender.
-        let d = parse_voices(&json!({"model":"kokoro","voices":[{"id":"em_alex","name":"Alex"}],
-            "engines":{"qwen3-tts":{"voices":[{"id":"lucia","name":"Lucía","gender":"female","accent":"es-ES"}]}}}));
+        let d = parse_voices(
+            &json!({"model":"kokoro","voices":[{"id":"em_alex","name":"Alex"}],
+            "engines":{"qwen3-tts":{"voices":[{"id":"lucia","name":"Lucía","gender":"female","accent":"es-ES"}]}}}),
+        );
         assert_eq!(d.len(), 2);
-        let lucia = d.iter().find(|v| v["voice_id"] == "hiveagents:lucia").unwrap();
-        assert_eq!((lucia["engine"].as_str(), lucia["gender"].as_str(), lucia["accent"].as_str()), (Some("qwen3-tts"), Some("female"), Some("es-ES")));
-        assert_eq!(d.iter().find(|v| v["name"] == "Alex").unwrap()["engine"], "kokoro");
+        let lucia = d
+            .iter()
+            .find(|v| v["voice_id"] == "hiveagents:lucia")
+            .unwrap();
+        assert_eq!(
+            (
+                lucia["engine"].as_str(),
+                lucia["gender"].as_str(),
+                lucia["accent"].as_str()
+            ),
+            (Some("qwen3-tts"), Some("female"), Some("es-ES"))
+        );
+        assert_eq!(
+            d.iter().find(|v| v["name"] == "Alex").unwrap()["engine"],
+            "kokoro"
+        );
         assert!(is_voice("hiveagents:a") && !is_voice("21m00Tcm4TlvDq8ikWAM"));
     }
 
@@ -324,7 +354,10 @@ mod tests {
                         let len = t[..end]
                             .to_ascii_lowercase()
                             .lines()
-                            .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .find_map(|l| {
+                                l.strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
                             .unwrap_or(0);
                         if n >= end + 4 + len {
                             break;
@@ -337,11 +370,17 @@ mod tests {
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 port_seen.send(req.clone()).unwrap();
                 let (ctype, body): (&str, Vec<u8>) = if req.starts_with("GET /v1/audio/voices") {
-                    ("application/json", r#"{"voices":[{"id":"lucia","name":"Lucía"}]}"#.as_bytes().to_vec())
+                    (
+                        "application/json",
+                        r#"{"voices":[{"id":"lucia","name":"Lucía"}]}"#.as_bytes().to_vec(),
+                    )
                 } else {
                     ("audio/mpeg", vec![7u8; 400])
                 };
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 s.write_all(head.as_bytes()).unwrap();
                 s.write_all(&body).unwrap();
             }
@@ -364,7 +403,10 @@ mod tests {
         assert_eq!(list.0, 200, "{list:?}");
         assert_eq!(list.1["voices"][0]["voice_id"], "hiveagents:lucia");
         let got = rx.recv().unwrap();
-        assert!(got.to_lowercase().contains("authorization: bearer hk-1"), "{got}");
+        assert!(
+            got.to_lowercase().contains("authorization: bearer hk-1"),
+            "{got}"
+        );
         let said = route(
             &app,
             "POST",
@@ -377,8 +419,16 @@ mod tests {
         let got = rx.recv().unwrap();
         assert!(got.starts_with("POST /v1/audio/speech"), "{got}");
         assert!(got.contains(r#""model":"kokoro""#) && got.contains(r#""response_format":"wav""#));
-        assert!(got.contains(r#""voice":"lucia""#) && got.contains(r#""input":"Hola""#), "{got}");
-        assert!(route(&app, "POST", "/api/providers/hiveagents/speak", b"{}").unwrap().0 == 400);
+        assert!(
+            got.contains(r#""voice":"lucia""#) && got.contains(r#""input":"Hola""#),
+            "{got}"
+        );
+        assert!(
+            route(&app, "POST", "/api/providers/hiveagents/speak", b"{}")
+                .unwrap()
+                .0
+                == 400
+        );
         assert!(route(&app, "GET", "/api/providers/other/voices", b"").is_none());
         *TEST_BASE.lock().unwrap() = None;
     }
@@ -393,13 +443,32 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let voices = rt.block_on(list_voices(&app, &key));
         match &voices {
-            Ok(v) => println!("voces: {} -> {}", v.len(), v.iter().take(8).map(|x| format!("{} ({})", x["name"], x["voice_id"])).collect::<Vec<_>>().join(", ")),
+            Ok(v) => println!(
+                "voces: {} -> {}",
+                v.len(),
+                v.iter()
+                    .take(8)
+                    .map(|x| format!("{} ({})", x["name"], x["voice_id"]))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Err(e) => println!("voces ERROR: {e}"),
         }
-        let voice = voices.ok().and_then(|v| v.first().and_then(|x| x["voice_id"].as_str().map(str::to_owned))).unwrap_or_default();
-        match rt.block_on(synthesize(&app, &key, &voice, "Hola, esta es una prueba de voz.")) {
+        let voice = voices
+            .ok()
+            .and_then(|v| {
+                v.first()
+                    .and_then(|x| x["voice_id"].as_str().map(str::to_owned))
+            })
+            .unwrap_or_default();
+        match rt.block_on(synthesize(
+            &app,
+            &key,
+            &voice,
+            "Hola, esta es una prueba de voz.",
+        )) {
             Ok(a) => {
-                std::fs::write("/tmp/claude-1000/s/457228060964/scratchpad/hive-voice.mp3", &a).unwrap();
+                std::fs::write(std::env::temp_dir().join("hive-voice.mp3"), &a).unwrap();
                 println!("audio: {} bytes", a.len());
             }
             Err(e) => println!("speech ERROR: {e}"),

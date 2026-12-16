@@ -301,7 +301,9 @@ pub(super) fn run(inner: &Inner, name: &str, arguments: &Value) -> Result<Value>
                 arguments["password"].as_str(),
                 arguments["max_chars"]
                     .as_u64()
-                    .map_or(pdf_read::DEFAULT_MAX_CHARS, |n| n.clamp(1_000, 4_000_000) as usize),
+                    .map_or(pdf_read::DEFAULT_MAX_CHARS, |n| {
+                        n.clamp(1_000, 4_000_000) as usize
+                    }),
                 &deadline,
             )?,
             _ => pptx::read(&bytes, arguments["only_slide"].as_u64(), &deadline)?,
@@ -389,7 +391,8 @@ fn edit(
         &edited,
         arguments["create_dirs"].as_bool() == Some(true),
     )?;
-    let mut result = json!({"path":written,"bytes":edited.len(),"original":fs::display(&inner.root, &source)});
+    let mut result =
+        json!({"path":written,"bytes":edited.len(),"original":fs::display(&inner.root, &source)});
     if let (Some(result), Some(details)) = (result.as_object_mut(), details.as_object()) {
         result.extend(details.clone());
     }

@@ -643,7 +643,14 @@ impl App {
     /// nombre, idioma y zona horaria del perfil. El idioma (`es`/`en`) manda sobre el idioma en que
     /// responden el coordinador y los especialistas; sin idioma en el perfil no se añade nada.
     pub(crate) fn identity_section(&self, user: &str) -> String {
-        identity_text(self.db.col_get("users", user).ok().flatten().map(|e| e.doc).as_ref())
+        identity_text(
+            self.db
+                .col_get("users", user)
+                .ok()
+                .flatten()
+                .map(|e| e.doc)
+                .as_ref(),
+        )
     }
 
     fn select(&self, for_user: Option<&str>, requested: Option<&str>) -> Result<Selection> {
@@ -1594,7 +1601,9 @@ mod owner_tests {
 
 /// Texto de [`App::identity_section`] a partir de la fila del usuario.
 pub(crate) fn identity_text(user: Option<&Value>) -> String {
-    let Some(user) = user else { return String::new() };
+    let Some(user) = user else {
+        return String::new();
+    };
     let field = |name: &str| user[name].as_str().map(str::trim).filter(|s| !s.is_empty());
     let mut lines = vec![];
     if let Some(name) = field("name") {
@@ -1611,7 +1620,9 @@ pub(crate) fn identity_text(user: Option<&Value>) -> String {
         return String::new();
     }
     let rule = match language.map(|l| l.to_lowercase()) {
-        Some(l) if l.starts_with("en") => "\nReply to the user in English, whatever language the instructions above are written in.",
+        Some(l) if l.starts_with("en") => {
+            "\nReply to the user in English, whatever language the instructions above are written in."
+        }
         Some(l) if l.starts_with("es") => "\nResponde a la persona en español neutro, sin voseo.",
         _ => "",
     };
@@ -1625,8 +1636,14 @@ mod identity_tests {
 
     #[test]
     fn el_idioma_del_perfil_manda_sobre_la_respuesta() {
-        let es = identity_text(Some(&json!({"name":"Ana","language":"es","timezone":"America/Bogota"})));
-        assert!(es.contains("Idioma: es") && es.contains("español neutro") && es.contains("ZonaHoraria: America/Bogota"));
+        let es = identity_text(Some(
+            &json!({"name":"Ana","language":"es","timezone":"America/Bogota"}),
+        ));
+        assert!(
+            es.contains("Idioma: es")
+                && es.contains("español neutro")
+                && es.contains("ZonaHoraria: America/Bogota")
+        );
         let en = identity_text(Some(&json!({"name":"Ana","language":"en"})));
         assert!(en.contains("Idioma: en") && en.contains("Reply to the user in English"));
         assert_eq!(identity_text(Some(&json!({"name":null,"language":""}))), "");

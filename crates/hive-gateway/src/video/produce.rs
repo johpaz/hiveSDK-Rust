@@ -4,10 +4,10 @@
 //! clip that every scene keeps.
 #![allow(clippy::too_many_arguments)]
 use super::{
-    StudioError, assert_editable, cards, eleven, hiveagents,
+    StudioError, assert_editable, cards, eleven,
     eleven::Word,
     gemini::{self, ApiError, Reference},
-    load, media,
+    hiveagents, load, media,
     model::*,
     mutate,
 };
@@ -355,8 +355,16 @@ async fn dress_clip(
                     .as_ref()
                     .and_then(|s| s["voice_name"].as_str())
                     .unwrap_or("del personaje"),
-                if hiveagents::is_voice(vid) { "HiveAgents" } else { "ElevenLabs" },
-                if hiveagents::is_voice(vid) { "" } else { text(st, "model_id") }
+                if hiveagents::is_voice(vid) {
+                    "HiveAgents"
+                } else {
+                    "ElevenLabs"
+                },
+                if hiveagents::is_voice(vid) {
+                    ""
+                } else {
+                    text(st, "model_id")
+                }
             ),
         );
         match hiveagents::speak(&job.app, eleven_key.as_deref(), vid, dialogue, st).await {
@@ -379,7 +387,9 @@ async fn dress_clip(
             .unwrap_or("la del personaje")
             .to_owned();
         match (&voice_id, &settings, voice_ok, &eleven_key, &voice_audio) {
-            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) if st["mode"] == "convert" && !hiveagents::is_voice(vid) => {
+            (Some(vid), Some(st), true, Some(key), Some(gem_audio))
+                if st["mode"] == "convert" && !hiveagents::is_voice(vid) =>
+            {
                 job.note("step", Some(n), &format!("{tag} · Cambiando la voz de Gemini por «{who}» (ElevenLabs, cambio de voz)…"));
                 match eleven::convert(key, vid, gem_audio, st).await {
                     Ok(conv) => match media::replace_audio(&bytes, &conv, st["volume"].as_f64().unwrap_or(1.0)).await {
@@ -393,7 +403,9 @@ async fn dress_clip(
                     Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo cambiar la voz ({}). Se conserva la voz de Gemini en esta escena.", cut(&e.message, 140))),
                 }
             }
-            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) if !hiveagents::is_voice(vid) => {
+            (Some(vid), Some(st), true, Some(key), Some(gem_audio))
+                if !hiveagents::is_voice(vid) =>
+            {
                 // «sync»: YOUR voice (text to speech) fitted word by word to the timing of Gemini's speech, which is where the lips move.
                 job.note("step", Some(n), &format!("{tag} · Generando la voz «{who}» (ElevenLabs {}) y ajustándola palabra por palabra a los labios…", text(st, "model_id")));
                 let attempt: Result<(Vec<u8>, Vec<Word>), String> = async {
@@ -1525,14 +1537,21 @@ pub(crate) fn start_voice(app: &Arc<App>, user: &str, id: &str) -> Result<Value,
     }
     let (p, _) = load(app, user, id)?;
     let scenes: Vec<&Value> = p["scenes"].as_array().into_iter().flatten().collect();
-    let music_possible = p["style"]["music"]["enabled"] == true && scenes.iter().any(|s| s["status"] == "done");
+    let music_possible =
+        p["style"]["music"]["enabled"] == true && scenes.iter().any(|s| s["status"] == "done");
     if !scenes.iter().any(|s| can_redub(s)) && !music_possible {
-        let message = if scenes.iter().any(|s| s["status"] == "done" && !text(s, "dialogue").trim().is_empty()) {
+        let message = if scenes
+            .iter()
+            .any(|s| s["status"] == "done" && !text(s, "dialogue").trim().is_empty())
+        {
             "Estas escenas se hicieron antes de guardar el clip original, así que para cambiarles la voz hay que volver a generarlas."
         } else {
             "No hay escenas terminadas con diálogo a las que ponerles la voz."
         };
-        return Err(StudioError { message: message.into(), code: "invalid" });
+        return Err(StudioError {
+            message: message.into(),
+            code: "invalid",
+        });
     }
     if !claim(id) {
         return Err(busy());

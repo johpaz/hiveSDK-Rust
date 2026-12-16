@@ -95,7 +95,11 @@ fn origin_for(host: &str) -> String {
     {
         return public.trim().trim_end_matches('/').to_owned();
     }
-    let scheme = if google::is_loopback_host(host) { "http" } else { "https" };
+    let scheme = if google::is_loopback_host(host) {
+        "http"
+    } else {
+        "https"
+    };
     format!("{scheme}://{host}")
 }
 pub(crate) fn redirect_uri(host: &str) -> String {
@@ -105,11 +109,16 @@ pub(crate) fn redirect_uri(host: &str) -> String {
 // ─── Fila del servidor ───────────────────────────────────────────────────────
 
 fn row(app: &App, id: &str) -> Option<Value> {
-    app.db.col_get("mcpServers", id).ok().flatten().map(|e| e.doc)
+    app.db
+        .col_get("mcpServers", id)
+        .ok()
+        .flatten()
+        .map(|e| e.doc)
 }
 fn put_row(app: &App, doc: &Value) -> Result<()> {
     let id = config::string(doc, "id")?;
-    app.db.col_put("mcpServers", id, doc, PutOptions::default())?;
+    app.db
+        .col_put("mcpServers", id, doc, PutOptions::default())?;
     Ok(())
 }
 fn patch_row(app: &App, id: &str, fields: Value) -> Result<()> {
@@ -168,7 +177,11 @@ fn view(app: &App, user: &str, def: &Connector) -> Value {
         let connected = def
             .google_service
             .is_some_and(|s| google::connected_services(app, user).contains(&s));
-        v["status"] = json!(if connected { "connected" } else { "disconnected" });
+        v["status"] = json!(if connected {
+            "connected"
+        } else {
+            "disconnected"
+        });
         v["toolsCount"] = json!(0);
         v["tools"] = json!([]);
         v["confirmMode"] = json!("writes");
@@ -191,7 +204,10 @@ fn view(app: &App, user: &str, def: &Connector) -> Value {
         _ if !tokens => "needs_auth",
         Some("connected") => "connected",
         Some("failed" | "closed") => {
-            error = live.as_ref().and_then(|(_, e)| e.clone()).or(Some("desconectado".into()));
+            error = live
+                .as_ref()
+                .and_then(|(_, e)| e.clone())
+                .or(Some("desconectado".into()));
             "error"
         }
         _ if doc["enabled"] == true => "connected",
@@ -205,7 +221,11 @@ fn view(app: &App, user: &str, def: &Connector) -> Value {
     if let Some(e) = error {
         v["error"] = json!(e);
     }
-    v["toolsCount"] = json!(if tools.is_empty() { doc["tools_count"].as_u64().unwrap_or(0) } else { tools.len() as u64 });
+    v["toolsCount"] = json!(if tools.is_empty() {
+        doc["tools_count"].as_u64().unwrap_or(0)
+    } else {
+        tools.len() as u64
+    });
     v["tools"] = json!(tools);
     v["confirmMode"] = json!(doc["confirm_mode"].as_str().unwrap_or("writes"));
     v
@@ -221,7 +241,9 @@ pub(crate) fn connected_names(app: &App) -> Vec<&'static str> {
         .iter()
         .filter(|c| c.kind == Kind::McpOauth)
         .filter(|c| row(app, c.id).is_some_and(|r| r["enabled"] == true) && has_tokens(app, c.id))
-        .filter(|c| !matches!(live_state(app, c.id), Some((s, _)) if s == "failed" || s == "closed"))
+        .filter(
+            |c| !matches!(live_state(app, c.id), Some((s, _)) if s == "failed" || s == "closed"),
+        )
         .map(|c| c.name)
         .collect()
 }
@@ -250,13 +272,18 @@ async fn discover(mcp_url: &str) -> Result<(Meta, String)> {
     let mut candidates = vec![];
     // El 401 con `WWW-Authenticate: resource_metadata="…"` es la fuente canónica.
     if let Ok(response) = client.get(mcp_url).send().await
-        && let Some(header) = response.headers().get("www-authenticate").and_then(|h| h.to_str().ok())
+        && let Some(header) = response
+            .headers()
+            .get("www-authenticate")
+            .and_then(|h| h.to_str().ok())
         && let Some(rest) = header.split("resource_metadata=\"").nth(1)
         && let Some(found) = rest.split('"').next()
     {
         candidates.push(found.to_owned());
     }
-    candidates.push(format!("{origin}/.well-known/oauth-protected-resource{path}"));
+    candidates.push(format!(
+        "{origin}/.well-known/oauth-protected-resource{path}"
+    ));
     candidates.push(format!("{origin}/.well-known/oauth-protected-resource"));
     let mut issuer = origin.clone();
     for candidate in candidates {
@@ -276,7 +303,10 @@ async fn discover(mcp_url: &str) -> Result<(Meta, String)> {
         format!("{issuer}/.well-known/openid-configuration"),
     ] {
         if let Some(m) = get_json(&client, &well_known).await
-            && let (Some(a), Some(t)) = (m["authorization_endpoint"].as_str(), m["token_endpoint"].as_str())
+            && let (Some(a), Some(t)) = (
+                m["authorization_endpoint"].as_str(),
+                m["token_endpoint"].as_str(),
+            )
         {
             return Ok((
                 Meta {
@@ -301,11 +331,17 @@ async fn register(endpoint: &str, redirect_uri: &str) -> Result<Value> {
         .send()
         .await?;
     if !response.status().is_success() {
-        return Err(format!("El servidor rechazó el registro del cliente ({})", response.status()).into());
+        return Err(format!(
+            "El servidor rechazó el registro del cliente ({})",
+            response.status()
+        )
+        .into());
     }
     let bytes = integrations::limited(response, 64 * 1024).await?;
     let info: Value = serde_json::from_slice(&bytes)?;
-    info["client_id"].as_str().ok_or("El registro no devolvió client_id")?;
+    info["client_id"]
+        .as_str()
+        .ok_or("El registro no devolvió client_id")?;
     Ok(info)
 }
 
@@ -321,12 +357,21 @@ async fn token_request(endpoint: &str, pairs: Vec<(&str, String)>) -> Result<Val
     let bytes = integrations::limited(response, 256 * 1024).await?;
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if !ok || body["access_token"].as_str().is_none() {
-        return Err(body["error"].as_str().unwrap_or("token_request_failed").into());
+        return Err(body["error"]
+            .as_str()
+            .unwrap_or("token_request_failed")
+            .into());
     }
     Ok(body)
 }
 
-fn tokens_doc(t: &Value, previous: Option<&Value>, endpoint: &str, client_id: &str, resource: &str) -> Value {
+fn tokens_doc(
+    t: &Value,
+    previous: Option<&Value>,
+    endpoint: &str,
+    client_id: &str,
+    resource: &str,
+) -> Value {
     json!({"accessToken":t["access_token"],
         "refreshToken":t["refresh_token"].as_str().or_else(|| previous.and_then(|p| p["refreshToken"].as_str())),
         "expiresAt":google::now_ms() + t["expires_in"].as_u64().unwrap_or(3600) * 1000,
@@ -337,8 +382,12 @@ fn tokens_doc(t: &Value, previous: Option<&Value>, endpoint: &str, client_id: &s
 /// `needs_auth` (sin tokens) hasta que la persona lo reconecte. Se llama desde el supervisor MCP.
 pub(crate) async fn refresh_due(app: &App) {
     for doc in config::docs(&app.db, "mcpServers").unwrap_or_default() {
-        let (Some(id), true) = (doc["id"].as_str(), doc["auth"] == "oauth") else { continue };
-        let Some(tokens) = load(app, id, "tokens") else { continue };
+        let (Some(id), true) = (doc["id"].as_str(), doc["auth"] == "oauth") else {
+            continue;
+        };
+        let Some(tokens) = load(app, id, "tokens") else {
+            continue;
+        };
         if tokens["expiresAt"].as_u64().unwrap_or(0) > google::now_ms() + SKEW_MS {
             continue;
         }
@@ -350,14 +399,25 @@ pub(crate) async fn refresh_due(app: &App) {
             continue;
         };
         let resource = tokens["resource"].as_str().unwrap_or_default();
-        let result = token_request(endpoint, vec![
-            ("grant_type", "refresh_token".into()),
-            ("refresh_token", refresh.into()),
-            ("client_id", client.into()),
-            ("resource", resource.into()),
-        ]).await;
+        let result = token_request(
+            endpoint,
+            vec![
+                ("grant_type", "refresh_token".into()),
+                ("refresh_token", refresh.into()),
+                ("client_id", client.into()),
+                ("resource", resource.into()),
+            ],
+        )
+        .await;
         match result {
-            Ok(t) => { let _ = save(app, id, "tokens", &tokens_doc(&t, Some(&tokens), endpoint, client, resource)); }
+            Ok(t) => {
+                let _ = save(
+                    app,
+                    id,
+                    "tokens",
+                    &tokens_doc(&t, Some(&tokens), endpoint, client, resource),
+                );
+            }
             Err(e) if e.to_string() == "invalid_grant" => {
                 let _ = app.db.col_delete("secrets", &secret_name(id, "tokens"));
                 let _ = patch_row(app, id, json!({"status":"needs_auth"}));
@@ -385,11 +445,17 @@ fn connect(app: &App, host: &str, id: &str, body: &[u8]) -> Result<(u16, Value)>
     let redirect = redirect_uri(host);
     // Si el cliente registrado usó otra dirección de retorno, el proveedor rechazaría la nueva.
     if let Some(client) = load(app, id, "client")
-        && !client["redirect_uris"].as_array().is_some_and(|l| l.iter().any(|u| u == redirect.as_str()))
+        && !client["redirect_uris"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|u| u == redirect.as_str()))
     {
         let _ = app.db.col_delete("secrets", &secret_name(id, "client"));
     }
-    let url = doc["url"].as_str().or(def.url).ok_or("El conector no tiene URL")?.to_owned();
+    let url = doc["url"]
+        .as_str()
+        .or(def.url)
+        .ok_or("El conector no tiene URL")?
+        .to_owned();
     let redirect2 = redirect.clone();
     let stored = load(app, id, "client");
     let discovered = integrations::blocking(async move {
@@ -397,7 +463,9 @@ fn connect(app: &App, host: &str, id: &str, body: &[u8]) -> Result<(u16, Value)>
         let client = match stored {
             Some(c) => c,
             None => {
-                let endpoint = meta.registration_endpoint.as_deref()
+                let endpoint = meta
+                    .registration_endpoint
+                    .as_deref()
                     .ok_or("El servidor no admite registro dinámico de clientes")?;
                 register(endpoint, &redirect2).await?
             }
@@ -406,7 +474,12 @@ fn connect(app: &App, host: &str, id: &str, body: &[u8]) -> Result<(u16, Value)>
     });
     let (meta, resource, client) = match discovered {
         Ok(found) => found,
-        Err(e) => return Ok(fail(502, &format!("No se pudo iniciar la autorización de {}: {e}", def.name))),
+        Err(e) => {
+            return Ok(fail(
+                502,
+                &format!("No se pudo iniciar la autorización de {}: {e}", def.name),
+            ));
+        }
     };
     save(app, id, "client", &client)?;
     let client_id = client["client_id"].as_str().unwrap_or_default().to_owned();
@@ -425,14 +498,30 @@ fn connect(app: &App, host: &str, id: &str, body: &[u8]) -> Result<(u16, Value)>
     let mut all = flows().lock().map_err(|_| "Flujos bloqueados")?;
     let now = google::now_ms();
     all.retain(|_, f| f.expires_at > now);
-    all.insert(state, Flow {
-        server: id.to_owned(), origin: origin_for(host), redirect_uri: redirect, verifier,
-        token_endpoint: meta.token_endpoint, client_id, resource, ticket: ticket.clone(),
-        expires_at: now + FLOW_TTL_MS,
-    });
+    all.insert(
+        state,
+        Flow {
+            server: id.to_owned(),
+            origin: origin_for(host),
+            redirect_uri: redirect,
+            verifier,
+            token_endpoint: meta.token_endpoint,
+            client_id,
+            resource,
+            ticket: ticket.clone(),
+            expires_at: now + FLOW_TTL_MS,
+        },
+    );
     let url = auth.to_string();
     // La app de escritorio abre `url` en el navegador del sistema y consulta `ticket`.
-    Ok((200, if ticket.is_some() { json!({"url":url,"ticket":ticket}) } else { json!({"url":url}) }))
+    Ok((
+        200,
+        if ticket.is_some() {
+            json!({"url":url,"ticket":ticket})
+        } else {
+            json!({"url":url})
+        },
+    ))
 }
 
 fn disconnect(app: &App, id: &str) -> Result<(u16, Value)> {
@@ -447,7 +536,8 @@ fn disconnect(app: &App, id: &str) -> Result<(u16, Value)> {
 
 fn set_confirm(app: &App, id: &str, body: &[u8]) -> Result<(u16, Value)> {
     let mode = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null)["mode"]
-        .as_str().map(str::to_owned);
+        .as_str()
+        .map(str::to_owned);
     let Some(mode) = mode.filter(|m| matches!(m.as_str(), "always" | "writes" | "never")) else {
         return Ok(fail(400, "Modo de confirmación inválido."));
     };
@@ -459,8 +549,17 @@ fn set_confirm(app: &App, id: &str, body: &[u8]) -> Result<(u16, Value)> {
 }
 
 /// Rutas con sesión: `GET /api/connectors`, `POST …/:id/connect|disconnect`, `PUT …/:id/confirm`.
-pub(crate) fn route(app: &App, host: &str, method: &str, path: &str, body: &[u8], user: &str) -> Result<Option<(u16, Value)>> {
-    let Some(rest) = path.strip_prefix("/api/connectors") else { return Ok(None) };
+pub(crate) fn route(
+    app: &App,
+    host: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    user: &str,
+) -> Result<Option<(u16, Value)>> {
+    let Some(rest) = path.strip_prefix("/api/connectors") else {
+        return Ok(None);
+    };
     if rest.is_empty() && method == "GET" {
         return Ok(Some((200, list(app, user))));
     }
@@ -479,17 +578,31 @@ pub(crate) fn is_public(method: &str, path: &str) -> bool {
 
 const ERRORS: [(&str, &str); 3] = [
     ("denied", "Cancelaste la autorización."),
-    ("invalid_state", "La solicitud caducó. Vuelve a intentarlo desde Hive."),
-    ("exchange_failed", "El servicio rechazó la autorización. Vuelve a intentarlo desde Hive."),
+    (
+        "invalid_state",
+        "La solicitud caducó. Vuelve a intentarlo desde Hive.",
+    ),
+    (
+        "exchange_failed",
+        "El servicio rechazó la autorización. Vuelve a intentarlo desde Hive.",
+    ),
 ];
 
-pub(crate) async fn public(app: &App, host: &str, path: &str, query: &HashMap<String, String>) -> (u16, Value) {
+pub(crate) async fn public(
+    app: &App,
+    host: &str,
+    path: &str,
+    query: &HashMap<String, String>,
+) -> (u16, Value) {
     if path == "/api/connectors/ticket" {
-        return (200, match google::poll_ticket(query.get("id").map(String::as_str)) {
-            Ticket::Pending => json!({"status":"pending"}),
-            Ticket::Done { purpose } => json!({"status":"done","purpose":purpose}),
-            Ticket::Failed(error) => json!({"status":"error","error":error}),
-        });
+        return (
+            200,
+            match google::poll_ticket(query.get("id").map(String::as_str)) {
+                Ticket::Pending => json!({"status":"pending"}),
+                Ticket::Done { purpose } => json!({"status":"done","purpose":purpose}),
+                Ticket::Failed(error) => json!({"status":"error","error":error}),
+            },
+        );
     }
     let flow = take_flow(query.get("state").map(String::as_str));
     let ticket = flow.as_ref().and_then(|f| f.ticket.clone());
@@ -499,17 +612,24 @@ pub(crate) async fn public(app: &App, host: &str, path: &str, query: &HashMap<St
         Some(f) => complete(app, f, &query["code"]).await.map(|()| "connect"),
     };
     if let Some(t) = &ticket {
-        google::resolve_ticket(t, match outcome {
-            Ok(purpose) => Ticket::Done { purpose },
-            Err(e) => Ticket::Failed(e.to_owned()),
-        });
+        google::resolve_ticket(
+            t,
+            match outcome {
+                Ok(purpose) => Ticket::Done { purpose },
+                Err(e) => Ticket::Failed(e.to_owned()),
+            },
+        );
     }
     if ticket.is_some() {
-        let detail = outcome.err().map(|e| ERRORS.iter().find(|(k, _)| *k == e).map_or(e, |(_, t)| *t));
+        let detail = outcome
+            .err()
+            .map(|e| ERRORS.iter().find(|(k, _)| *k == e).map_or(e, |(_, t)| *t));
         let _ = detail;
         return (200, google::closing_page(outcome.is_ok(), outcome.err()));
     }
-    let origin = flow.as_ref().map_or_else(|| origin_for(host), |f| f.origin.clone());
+    let origin = flow
+        .as_ref()
+        .map_or_else(|| origin_for(host), |f| f.origin.clone());
     let target = match (&outcome, &flow) {
         (Ok(_), Some(f)) => format!("{origin}/conectores?connector=ok&id={}", f.server),
         (Err(e), _) => format!("{origin}/conectores?connector_error={e}"),
@@ -520,17 +640,33 @@ pub(crate) async fn public(app: &App, host: &str, path: &str, query: &HashMap<St
 
 /// Canjea el código, guarda los tokens y recién entonces habilita el servidor y lo conecta.
 async fn complete(app: &App, flow: &Flow, code: &str) -> std::result::Result<(), &'static str> {
-    let t = token_request(&flow.token_endpoint, vec![
-        ("grant_type", "authorization_code".into()),
-        ("code", code.into()),
-        ("code_verifier", flow.verifier.clone()),
-        ("redirect_uri", flow.redirect_uri.clone()),
-        ("client_id", flow.client_id.clone()),
-        ("resource", flow.resource.clone()),
-    ]).await.map_err(|_| "exchange_failed")?;
-    let doc = tokens_doc(&t, None, &flow.token_endpoint, &flow.client_id, &flow.resource);
+    let t = token_request(
+        &flow.token_endpoint,
+        vec![
+            ("grant_type", "authorization_code".into()),
+            ("code", code.into()),
+            ("code_verifier", flow.verifier.clone()),
+            ("redirect_uri", flow.redirect_uri.clone()),
+            ("client_id", flow.client_id.clone()),
+            ("resource", flow.resource.clone()),
+        ],
+    )
+    .await
+    .map_err(|_| "exchange_failed")?;
+    let doc = tokens_doc(
+        &t,
+        None,
+        &flow.token_endpoint,
+        &flow.client_id,
+        &flow.resource,
+    );
     save(app, &flow.server, "tokens", &doc).map_err(|_| "exchange_failed")?;
-    patch_row(app, &flow.server, json!({"enabled":true,"status":"connected"})).map_err(|_| "exchange_failed")?;
+    patch_row(
+        app,
+        &flow.server,
+        json!({"enabled":true,"status":"connected"}),
+    )
+    .map_err(|_| "exchange_failed")?;
     crate::mcp_servers::sync_now(app).await;
     let count = live_tools(app, &flow.server).len();
     let _ = patch_row(app, &flow.server, json!({"tools_count":count}));
@@ -566,23 +702,40 @@ pub(crate) fn with_confirmed_param(schema: &Value) -> Value {
 
 /// `Ok(argumentos limpios)` o `Err(aviso de confirmación pendiente)`. El `confirmed` nunca llega
 /// al servidor remoto, que no lo conoce.
-pub(crate) fn gate(connector: &str, tool: &str, args: &Value, mode: &str, read_only: bool) -> std::result::Result<Value, Value> {
+pub(crate) fn gate(
+    connector: &str,
+    tool: &str,
+    args: &Value,
+    mode: &str,
+    read_only: bool,
+) -> std::result::Result<Value, Value> {
     let mut clean = args.clone();
     let confirmed = clean.as_object_mut().and_then(|o| o.remove("confirmed")) == Some(json!(true));
     if !requires_confirmation(mode, read_only) || confirmed {
         return Ok(clean);
     }
-    Err(json!({"ok":false,"needs_confirmation":true,"error":"Acción pendiente de confirmación de la persona.",
+    Err(
+        json!({"ok":false,"needs_confirmation":true,"error":"Acción pendiente de confirmación de la persona.",
         "preview":{"conector":connector,"herramienta":tool,"parametros":clean},
-        "hint":"Pregúntale a la persona con este preview. Cuando confirme, repite la llamada con confirmed=true."}))
+        "hint":"Pregúntale a la persona con este preview. Cuando confirme, repite la llamada con confirmed=true."}),
+    )
 }
 
 /// Aplica la confirmación a una llamada a un servidor que es un conector; los servidores MCP
 /// manuales no cambian.
-pub(crate) fn gate_call(app: &App, server: &str, tool: &str, args: &Value) -> std::result::Result<Value, Value> {
-    let Some(doc) = row(app, server).filter(|r| r["connector_id"].is_string()) else { return Ok(args.clone()) };
+pub(crate) fn gate_call(
+    app: &App,
+    server: &str,
+    tool: &str,
+    args: &Value,
+) -> std::result::Result<Value, Value> {
+    let Some(doc) = row(app, server).filter(|r| r["connector_id"].is_string()) else {
+        return Ok(args.clone());
+    };
     let mode = doc["confirm_mode"].as_str().unwrap_or("writes");
-    let annotated = live_tools(app, server).iter().any(|t| t["tool"] == tool && read_only(t));
+    let annotated = live_tools(app, server)
+        .iter()
+        .any(|t| t["tool"] == tool && read_only(t));
     let name = catalog::get(server).map_or(server, |c| c.name);
     gate(name, tool, args, mode, annotated)
 }
@@ -599,7 +752,10 @@ pub(crate) fn prompt_section(app: &App) -> String {
     if names.is_empty() {
         return String::new();
     }
-    format!("\n# CONECTORES\n\nEl usuario conectó estos servicios externos: {}. Sus herramientas no están en tu lista inicial: descúbrelas con `{SEARCH_TOOL}` y úsalas enseguida con `{CALL_TOOL}`. Nunca respondas que no tienes acceso a uno de ellos sin haber buscado antes la herramienta. Si una herramienta responde `needs_confirmation`, muéstrale el resumen al usuario y repite la llamada con `confirmed=true` solo cuando lo apruebe.\n", names.join(", "))
+    format!(
+        "\n# CONECTORES\n\nEl usuario conectó estos servicios externos: {}. Sus herramientas no están en tu lista inicial: descúbrelas con `{SEARCH_TOOL}` y úsalas enseguida con `{CALL_TOOL}`. Nunca respondas que no tienes acceso a uno de ellos sin haber buscado antes la herramienta. Si una herramienta responde `needs_confirmation`, muéstrale el resumen al usuario y repite la llamada con `confirmed=true` solo cuando lo apruebe.\n",
+        names.join(", ")
+    )
 }
 
 /// Las dos tools genéricas, mientras haya al menos un conector conectado.
@@ -629,16 +785,27 @@ pub(crate) fn search(app: &App, args: &Value) -> Value {
     let words: Vec<&str> = query.split_whitespace().collect();
     let only = args["connector"].as_str().filter(|s| !s.is_empty());
     let mut scored: Vec<(usize, Value)> = vec![];
-    for c in catalog::CONNECTORS.iter().filter(|c| c.kind == Kind::McpOauth) {
+    for c in catalog::CONNECTORS
+        .iter()
+        .filter(|c| c.kind == Kind::McpOauth)
+    {
         if only.is_some_and(|o| o != c.id) || !connected_names(app).contains(&c.name) {
             continue;
         }
         for t in live_tools(app, c.id) {
-            let hay = format!("{} {}", t["tool"].as_str().unwrap_or_default(), t["description"].as_str().unwrap_or_default()).to_lowercase();
+            let hay = format!(
+                "{} {}",
+                t["tool"].as_str().unwrap_or_default(),
+                t["description"].as_str().unwrap_or_default()
+            )
+            .to_lowercase();
             let score = words.iter().filter(|w| hay.contains(**w)).count();
             if words.is_empty() || score > 0 {
-                scored.push((score, json!({"connector":c.id,"tool":t["tool"],"description":t["description"],
-                    "readOnly":read_only(&t),"parameters":with_confirmed_param(&t["inputSchema"])})));
+                scored.push((
+                    score,
+                    json!({"connector":c.id,"tool":t["tool"],"description":t["description"],
+                    "readOnly":read_only(&t),"parameters":with_confirmed_param(&t["inputSchema"])}),
+                ));
             }
         }
     }
@@ -667,4 +834,3 @@ pub(crate) async fn call(app: &std::sync::Arc<App>, args: &Value) -> Value {
     // `execute` aplica la confirmación de los conectores.
     crate::mcp_servers::execute(app, connector, tool, arguments).await
 }
-

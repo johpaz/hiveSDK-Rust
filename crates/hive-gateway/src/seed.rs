@@ -69,7 +69,6 @@ pub(crate) fn ensure(app: &App) -> crate::Result<()> {
     migrate_piper(app)
 }
 
-
 /// The speech models of the HiveAgents provider (`POST /v1/audio/speech`; its voices come from `GET /v1/audio/voices`).
 /// They are added only where the provider already exists, so a profile without HiveAgents gets no orphan rows.
 const HIVEAGENTS_VOICE_MODELS: [(&str, &str); 2] = [
@@ -120,11 +119,24 @@ struct Persona {
 
 /// El mismo system prompt que arma el catálogo del núcleo TS (agent-catalog.ts, `buildSystemPrompt`).
 fn persona_prompt(p: &Persona) -> String {
-    let numbered: Vec<String> = p.workflow.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
-    let rules: Vec<String> = COMMON_PROHIBITIONS.iter().chain(p.prohibitions).map(|r| format!("- {r}")).collect();
+    let numbered: Vec<String> = p
+        .workflow
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("{}. {s}", i + 1))
+        .collect();
+    let rules: Vec<String> = COMMON_PROHIBITIONS
+        .iter()
+        .chain(p.prohibitions)
+        .map(|r| format!("- {r}"))
+        .collect();
     format!(
         "# ROL\n{}\n\n# QUÉ RECIBES\n{}\n\n# CÓMO TRABAJAS\n{}\n\n# QUÉ NO HACES\n{}\n- No hablas con el usuario, no pides confirmaciones directas y no delegas a otros agentes.\n- No amplías el alcance ni usas tools fuera del loadout autorizado.\n- No declaras éxito sin evidencia comprobable para cada criterio.\n\n# FORMATO DE ENTREGA\nDevuelve exclusivamente un objeto estructurado con:\n- status: completed | needs_input | partial | failed\n- what_was_done: resumen factual\n- artifacts: paths, URLs, surface IDs, job IDs u otros artefactos\n- evidence: evidencia vinculada a cada criterio de aceptación\n- risks: límites, efectos secundarios o incertidumbres\n- question: solo cuando status=needs_input; dirigida al agente principal, nunca al usuario\n\n# CRITERIO DE CALIDAD\n{}",
-        p.role, p.receives, numbered.join("\n"), rules.join("\n"), p.quality
+        p.role,
+        p.receives,
+        numbered.join("\n"),
+        rules.join("\n"),
+        p.quality
     )
 }
 
@@ -151,12 +163,23 @@ const PERSONAS: [Persona; 3] = [
             "Si la cuenta no está conectada, devuelve needs_input pidiendo conectarla; no inventes contenido.",
         ],
         quality: "Cada correo citado existe y proviene de la bandeja del usuario; cada envío tiene id de mensaje de Gmail.",
-        routing_examples: &["buscar correos de un cliente", "leer el último correo sin leer", "responder un correo", "enviar un email"],
-        routing_exclusions: &["crear, consultar o modificar eventos de calendario", "subir o descargar archivos de Drive"],
+        routing_examples: &[
+            "buscar correos de un cliente",
+            "leer el último correo sin leer",
+            "responder un correo",
+            "enviar un email",
+        ],
+        routing_exclusions: &[
+            "crear, consultar o modificar eventos de calendario",
+            "subir o descargar archivos de Drive",
+        ],
         tool_pattern: "gmail_*",
         skill: "google_gmail",
         resource: "google_mail",
-        acceptance: ("mail", "Los correos citados o enviados se comprobaron con su id de Gmail."),
+        acceptance: (
+            "mail",
+            "Los correos citados o enviados se comprobaron con su id de Gmail.",
+        ),
     },
     Persona {
         id: "google_calendar_agent",
@@ -176,12 +199,20 @@ const PERSONAS: [Persona; 3] = [
             "No creas jobs cron: recordatorios internos de Hive no son eventos de calendario.",
         ],
         quality: "El evento persistido coincide en fecha, hora y zona con lo pedido y se verificó leyéndolo de nuevo.",
-        routing_examples: &["agenda una reunión mañana a las 3", "qué tengo esta semana", "cuándo estoy libre el jueves", "cancela la cita con Ana"],
+        routing_examples: &[
+            "agenda una reunión mañana a las 3",
+            "qué tengo esta semana",
+            "cuándo estoy libre el jueves",
+            "cancela la cita con Ana",
+        ],
         routing_exclusions: &["recordatorios o tareas recurrentes ejecutadas por Hive (cron)"],
         tool_pattern: "gcal_*",
         skill: "google_calendar",
         resource: "google_calendar",
-        acceptance: ("event", "El evento creado o modificado se releyó de Google Calendar con los datos esperados."),
+        acceptance: (
+            "event",
+            "El evento creado o modificado se releyó de Google Calendar con los datos esperados.",
+        ),
     },
     Persona {
         id: "google_drive_agent",
@@ -201,12 +232,19 @@ const PERSONAS: [Persona; 3] = [
             "No expones enlaces de archivos ajenos fuera de la entrega.",
         ],
         quality: "Cada archivo citado existe en Drive con ese id y cada subida devuelve id y enlace.",
-        routing_examples: &["busca el contrato de marzo en mi drive", "lee este documento de Google", "sube este informe a Drive"],
+        routing_examples: &[
+            "busca el contrato de marzo en mi drive",
+            "lee este documento de Google",
+            "sube este informe a Drive",
+        ],
         routing_exclusions: &[],
         tool_pattern: "gdrive_*",
         skill: "google_drive",
         resource: "google_drive",
-        acceptance: ("file", "Los archivos hallados, descargados o subidos se comprobaron por id en Drive."),
+        acceptance: (
+            "file",
+            "Los archivos hallados, descargados o subidos se comprobaron por id en Drive.",
+        ),
     },
 ];
 
@@ -215,7 +253,10 @@ const PERSONAS: [Persona; 3] = [
 fn google_agents(app: &App, at: u64) -> crate::Result<()> {
     for p in &PERSONAS {
         let prefix = p.tool_pattern.trim_end_matches('*');
-        let tools: Vec<&str> = crate::google::tool_names().into_iter().filter(|n| n.starts_with(prefix)).collect();
+        let tools: Vec<&str> = crate::google::tool_names()
+            .into_iter()
+            .filter(|n| n.starts_with(prefix))
+            .collect();
         put_if_absent(
             app,
             "agents",
@@ -414,22 +455,50 @@ mod tests {
     }
 
     #[test]
-    fn the_hiveagents_voice_models_are_seeded_only_where_the_provider_exists_and_never_overwritten() {
+    fn the_hiveagents_voice_models_are_seeded_only_where_the_provider_exists_and_never_overwritten()
+    {
         let home = tempfile::tempdir().unwrap();
         crate::server::tests::seed(home.path(), "http://127.0.0.1:9/v1");
         let app = App::open(home.path().to_owned()).unwrap();
         hiveagents_voice_models(&app).unwrap();
-        assert!(app.db.col_get("models", "kokoro").unwrap().is_none(), "sin proveedor no hay filas huérfanas");
-        put_if_absent(&app, "providers", "hiveagents", json!({"id":"hiveagents","category":"llm","enabled":true,"active":true})).unwrap();
+        assert!(
+            app.db.col_get("models", "kokoro").unwrap().is_none(),
+            "sin proveedor no hay filas huérfanas"
+        );
+        put_if_absent(
+            &app,
+            "providers",
+            "hiveagents",
+            json!({"id":"hiveagents","category":"llm","enabled":true,"active":true}),
+        )
+        .unwrap();
         hiveagents_voice_models(&app).unwrap();
         let kokoro = app.db.col_get("models", "kokoro").unwrap().unwrap().doc;
-        assert_eq!((kokoro["model_type"].as_str(), kokoro["provider_id"].as_str()), (Some("tts"), Some("hiveagents")));
+        assert_eq!(
+            (
+                kokoro["model_type"].as_str(),
+                kokoro["provider_id"].as_str()
+            ),
+            (Some("tts"), Some("hiveagents"))
+        );
         assert!(app.db.col_get("models", "qwen3-tts").unwrap().is_some());
         // A person's choice stays.
         let mut mine = kokoro.clone();
         mine["enabled"] = json!(false);
-        app.db.col_put("models", "kokoro", &mine, PutOptions { expected_version: None }).unwrap();
+        app.db
+            .col_put(
+                "models",
+                "kokoro",
+                &mine,
+                PutOptions {
+                    expected_version: None,
+                },
+            )
+            .unwrap();
         hiveagents_voice_models(&app).unwrap();
-        assert_eq!(app.db.col_get("models", "kokoro").unwrap().unwrap().doc["enabled"], false);
+        assert_eq!(
+            app.db.col_get("models", "kokoro").unwrap().unwrap().doc["enabled"],
+            false
+        );
     }
 }

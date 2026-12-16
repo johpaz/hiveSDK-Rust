@@ -1,8 +1,8 @@
 //! The coordinator's way into the studio: plan and prepare reels from the chat (create, edit, read, follow). Producing
 //! spends money, so it only starts when the PERSON already approved the cost in the Video page; no tool can approve.
 use super::{
-    StudioError, characters, create_project, fx, identity, list, load, model::*,
-    produce, update_project,
+    StudioError, characters, create_project, fx, identity, list, load, model::*, produce,
+    update_project,
 };
 use crate::config::App;
 use serde_json::{Value, json};

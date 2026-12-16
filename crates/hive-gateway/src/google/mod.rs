@@ -40,7 +40,11 @@ pub(crate) fn worker_specs(app: &App, user: &str, agent: &Value) -> Vec<Value> {
         .filter(|t| t["name"].as_str().is_some_and(|n| agent_allows(agent, n)))
         .filter(|t| {
             t["name"].as_str().is_some_and(|n| {
-                app.db.col_get("tools", n).ok().flatten().is_none_or(|r| r.doc["enabled"] != false)
+                app.db
+                    .col_get("tools", n)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|r| r.doc["enabled"] != false)
             })
         })
         .collect()
@@ -772,7 +776,10 @@ pub(crate) const AGENT_BY_SERVICE: [(&str, &str); 3] = [
 
 /// The service whose specialist is `agent_id`, if it is one of the Google ones.
 pub(crate) fn service_of_agent(agent_id: &str) -> Option<&'static str> {
-    AGENT_BY_SERVICE.iter().find(|(_, a)| *a == agent_id).map(|(s, _)| *s)
+    AGENT_BY_SERVICE
+        .iter()
+        .find(|(_, a)| *a == agent_id)
+        .map(|(s, _)| *s)
 }
 
 /// Aligns the tool rows and the specialists' rows with the real connection (`syncGoogleCapabilities` in the TS core).
@@ -792,14 +799,18 @@ pub(crate) fn sync_capabilities(app: &App, user: &str, reason: SyncReason) {
         .ok()
         .flatten()
         .is_some_and(|r| r.doc["initialized"] == true);
-    let adopt = !initialized && !connected.is_empty() && matches!(reason, SyncReason::Boot | SyncReason::Seed);
+    let adopt = !initialized
+        && !connected.is_empty()
+        && matches!(reason, SyncReason::Boot | SyncReason::Seed);
     let enable = reason == SyncReason::Connect || adopt;
     let put = |collection: &str, id: &str, doc: &Value, version: u64| {
         let _ = app.db.col_put(
             collection,
             id,
             doc,
-            hivedb_core::PutOptions { expected_version: Some(version) },
+            hivedb_core::PutOptions {
+                expected_version: Some(version),
+            },
         );
     };
     for (name, service) in tools::NAMES {
@@ -807,7 +818,11 @@ pub(crate) fn sync_capabilities(app: &App, user: &str, reason: SyncReason) {
         let row = app.db.col_get("tools", name).ok().flatten();
         let doc = match &row {
             Some(row) => {
-                let wanted = if on { enable || row.doc["active"] == true } else { false };
+                let wanted = if on {
+                    enable || row.doc["active"] == true
+                } else {
+                    false
+                };
                 let mut doc = row.doc.clone();
                 if doc["active"] == wanted && doc["enabled"] == wanted {
                     continue;
@@ -829,7 +844,11 @@ pub(crate) fn sync_capabilities(app: &App, user: &str, reason: SyncReason) {
             continue;
         };
         let on = connected.contains(&service);
-        let wanted = if on { enable || row.doc["enabled"] == true } else { false };
+        let wanted = if on {
+            enable || row.doc["enabled"] == true
+        } else {
+            false
+        };
         if row.doc["enabled"] == wanted {
             continue;
         }
@@ -839,8 +858,18 @@ pub(crate) fn sync_capabilities(app: &App, user: &str, reason: SyncReason) {
         put("agents", agent, &doc, row.version);
     }
     if enable && !connected.is_empty() && !initialized {
-        let version = app.db.col_get("system_settings", "google_capabilities").ok().flatten().map_or(0, |r| r.version);
-        put("system_settings", "google_capabilities", &json!({"initialized":true}), version);
+        let version = app
+            .db
+            .col_get("system_settings", "google_capabilities")
+            .ok()
+            .flatten()
+            .map_or(0, |r| r.version);
+        put(
+            "system_settings",
+            "google_capabilities",
+            &json!({"initialized":true}),
+            version,
+        );
     }
 }
 

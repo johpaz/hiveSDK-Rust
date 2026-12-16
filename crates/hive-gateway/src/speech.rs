@@ -413,7 +413,10 @@ pub(crate) fn speakable(markdown: &str) -> Option<String> {
                 .map(str::trim)
                 .filter(|c| !c.is_empty())
                 .collect();
-            if cells.iter().all(|c| is_rule(c) || c.chars().all(|ch| matches!(ch, '-' | ':' | ' '))) {
+            if cells
+                .iter()
+                .all(|c| is_rule(c) || c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+            {
                 continue;
             }
             cells.join(", ")
@@ -432,7 +435,11 @@ pub(crate) fn speakable(markdown: &str) -> Option<String> {
     let plain = sentences
         .into_iter()
         .map(|s| {
-            if s.ends_with(['.', '!', '?', ':', ';', '…']) { s } else { format!("{s}.") }
+            if s.ends_with(['.', '!', '?', ':', ';', '…']) {
+                s
+            } else {
+                format!("{s}.")
+            }
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -447,12 +454,17 @@ fn is_rule(line: &str) -> bool {
 
 /// A list marker at the start of a line: `- `, `* `, `+ `, `1. `, `2) `.
 fn strip_bullet(line: &str) -> &str {
-    if let Some(rest) = line.strip_prefix(['-', '*', '+']).filter(|r| r.starts_with(' ')) {
+    if let Some(rest) = line
+        .strip_prefix(['-', '*', '+'])
+        .filter(|r| r.starts_with(' '))
+    {
         return rest.trim_start();
     }
     let digits = line.chars().take_while(char::is_ascii_digit).count();
     if (1..=3).contains(&digits)
-        && let Some(rest) = line[digits..].strip_prefix(['.', ')']).filter(|r| r.starts_with(' '))
+        && let Some(rest) = line[digits..]
+            .strip_prefix(['.', ')'])
+            .filter(|r| r.starts_with(' '))
     {
         return rest.trim_start();
     }
@@ -518,7 +530,27 @@ fn plain_words(line: &str) -> String {
         .map(|c| {
             if c.is_alphanumeric()
                 || c.is_whitespace()
-                || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '¿' | '¡' | '(' | ')' | '"' | '\'' | '-' | '–' | '—' | '…' | '$' | '€' | '/')
+                || matches!(
+                    c,
+                    '.' | ','
+                        | ';'
+                        | ':'
+                        | '!'
+                        | '?'
+                        | '¿'
+                        | '¡'
+                        | '('
+                        | ')'
+                        | '"'
+                        | '\''
+                        | '-'
+                        | '–'
+                        | '—'
+                        | '…'
+                        | '$'
+                        | '€'
+                        | '/'
+                )
             {
                 c
             } else if matches!(c, '→' | '←' | '↔' | '⇒' | '•' | '·' | '▶' | '►') {
@@ -534,7 +566,8 @@ fn plain_words(line: &str) -> String {
     while out.contains(",,") || out.contains(", ,") {
         out = out.replace(",,", ",").replace(", ,", ",");
     }
-    out.trim_matches(|c: char| c == ',' || c.is_whitespace()).to_owned()
+    out.trim_matches(|c: char| c == ',' || c.is_whitespace())
+        .to_owned()
 }
 
 /// Speak `text` with the engine.
@@ -597,7 +630,11 @@ async fn synthesize_hiveagents(app: &App, engine: &Engine, text: &str) -> Result
         };
         let model = engine_of(&voice)
             .filter(|m| known.contains(&m.as_str()))
-            .or_else(|| known.contains(&engine.wire.as_str()).then(|| engine.wire.clone()));
+            .or_else(|| {
+                known
+                    .contains(&engine.wire.as_str())
+                    .then(|| engine.wire.clone())
+            });
         let models: Vec<&str> = model.as_deref().map_or_else(|| known.to_vec(), |m| vec![m]);
         return crate::video::hiveagents::synthesize_with(app, &engine.key, &voice, text, &models)
             .await
@@ -610,7 +647,9 @@ async fn synthesize_hiveagents(app: &App, engine: &Engine, text: &str) -> Result
     }
     // No voice chosen: the first voice of the channel's engine that works.
     let mut reason = "HiveAgents no tiene voces disponibles.".to_owned();
-    let wanted = known.contains(&engine.wire.as_str()).then_some(engine.wire.as_str());
+    let wanted = known
+        .contains(&engine.wire.as_str())
+        .then_some(engine.wire.as_str());
     for voice in listed
         .iter()
         .filter(|v| wanted.is_none_or(|m| v["engine"].as_str().is_none_or(|e| e == m)))
@@ -618,7 +657,9 @@ async fn synthesize_hiveagents(app: &App, engine: &Engine, text: &str) -> Result
         .take(6)
     {
         let models: Vec<&str> = wanted.map_or_else(|| known.to_vec(), |m| vec![m]);
-        match crate::video::hiveagents::synthesize_with(app, &engine.key, voice, text, &models).await {
+        match crate::video::hiveagents::synthesize_with(app, &engine.key, voice, text, &models)
+            .await
+        {
             Ok(bytes) => {
                 return Ok(Audio {
                     bytes,
@@ -800,7 +841,18 @@ pub(crate) async fn playable(audio: Audio) -> Audio {
     if scratch.write("in.wav", &audio.bytes).is_err() {
         return audio;
     }
-    let mut args = crate::video::media::args(&["-y", "-i", "in.wav", "-vn", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "96k"]);
+    let mut args = crate::video::media::args(&[
+        "-y",
+        "-i",
+        "in.wav",
+        "-vn",
+        "-ac",
+        "1",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "96k",
+    ]);
     args.push("out.mp3".to_owned());
     match crate::video::media::ffmpeg(&args, Some(scratch.dir())).await {
         Ok((true, _)) => match scratch.read("out.mp3") {
@@ -859,7 +911,10 @@ pub(crate) fn route(
     let voice = chat_voice(app);
     if path == "/api/voice/speak" {
         let Some(words) = speakable(doc["text"].as_str().unwrap_or_default()) else {
-            return Ok(Some((422, json!({"ok":false,"error":"La respuesta no se puede leer en voz alta (vacía o demasiado larga)."}))));
+            return Ok(Some((
+                422,
+                json!({"ok":false,"error":"La respuesta no se puede leer en voz alta (vacía o demasiado larga)."}),
+            )));
         };
         let engine = match &voice.tts {
             Some(Ok(engine)) => engine.clone(),
@@ -881,7 +936,10 @@ pub(crate) fn route(
         }));
     }
     let Ok(audio) = STANDARD.decode(doc["audio"].as_str().unwrap_or_default().trim()) else {
-        return Ok(Some((400, json!({"ok":false,"error":"El audio no es base64 válido."}))));
+        return Ok(Some((
+            400,
+            json!({"ok":false,"error":"El audio no es base64 válido."}),
+        )));
     };
     let mime = doc["mime"].as_str().unwrap_or("audio/wav").to_owned();
     let reply = block_on(hear(&voice, &audio, &mime))?;
@@ -900,12 +958,20 @@ mod tests {
         if !crate::video::media::have_ffmpeg() {
             return;
         }
-        let wav = Audio { bytes: wav(&vec![0u8; 16000], 8000), mime: "audio/wav", ext: "wav" };
+        let wav = Audio {
+            bytes: wav(&vec![0u8; 16000], 8000),
+            mime: "audio/wav",
+            ext: "wav",
+        };
         let out = playable(wav).await;
         assert_eq!((out.mime, out.ext), ("audio/mpeg", "mp3"));
         assert!(out.bytes.len() > 200);
         // An MP3 is left alone.
-        let mp3 = Audio { bytes: vec![1; 10], mime: "audio/mpeg", ext: "mp3" };
+        let mp3 = Audio {
+            bytes: vec![1; 10],
+            mime: "audio/mpeg",
+            ext: "mp3",
+        };
         assert_eq!(playable(mp3).await.bytes, vec![1; 10]);
     }
 
@@ -926,10 +992,15 @@ mod tests {
             "## 🎉 Resumen ✅\n\n| Nombre | Valor |\n|---|:--:|\n| **Luz** | 50% |\n\n---\n1. Abre `config.toml` → listo\n* Mira https://x.test/a y ![logo](https://x.test/l.png)\n> _Nota_: <b>ojo</b> & cuidado ❌",
         )
         .unwrap();
-        for bad in ["#", "|", "*", "_", "`", "✅", "🎉", "❌", "→", "http", "<", ">", "&", "---", "%"] {
+        for bad in [
+            "#", "|", "*", "_", "`", "✅", "🎉", "❌", "→", "http", "<", ">", "&", "---", "%",
+        ] {
             assert!(!said.contains(bad), "«{bad}» en «{said}»");
         }
-        assert!(said.contains("Resumen") && said.contains("Luz, 50 por ciento"), "{said}");
+        assert!(
+            said.contains("Resumen") && said.contains("Luz, 50 por ciento"),
+            "{said}"
+        );
         assert!(said.contains("Abre config.toml, listo"), "{said}");
         assert!(said.contains("Nota: ojo y cuidado"), "{said}");
         assert!(speakable("🎉 ✅ ---").is_none());
@@ -1266,18 +1337,52 @@ mod tests {
         crate::server::tests::seed(home.path(), "http://127.0.0.1:9/v1");
         let app = App::open(home.path().to_owned()).unwrap();
         assert!(route(&app, "GET", "/api/other", b"").unwrap().is_none());
-        assert_eq!(route(&app, "GET", "/api/voice/transcribe", b"").unwrap().unwrap().0, 405);
-        let bad = route(&app, "POST", "/api/voice/transcribe", br#"{"audio":"***"}"#).unwrap().unwrap();
+        assert_eq!(
+            route(&app, "GET", "/api/voice/transcribe", b"")
+                .unwrap()
+                .unwrap()
+                .0,
+            405
+        );
+        let bad = route(&app, "POST", "/api/voice/transcribe", br#"{"audio":"***"}"#)
+            .unwrap()
+            .unwrap();
         assert_eq!(bad.0, 400);
         // No transcription model chosen: said in words, not a crash.
-        let none = route(&app, "POST", "/api/voice/transcribe", br#"{"audio":"AAAA"}"#).unwrap().unwrap();
+        let none = route(
+            &app,
+            "POST",
+            "/api/voice/transcribe",
+            br#"{"audio":"AAAA"}"#,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(none.0, 422);
-        assert!(none.1["error"].as_str().unwrap().contains("modelo de transcripción"));
+        assert!(
+            none.1["error"]
+                .as_str()
+                .unwrap()
+                .contains("modelo de transcripción")
+        );
         // Speaking: nothing to say, or no voice model, is said in words.
-        let empty = route(&app, "POST", "/api/voice/speak", br#"{"text":"```\ncodigo\n```"}"#).unwrap().unwrap();
+        let empty = route(
+            &app,
+            "POST",
+            "/api/voice/speak",
+            br#"{"text":"```\ncodigo\n```"}"#,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(empty.0, 422);
-        let novoice = route(&app, "POST", "/api/voice/speak", br#"{"text":"Hola"}"#).unwrap().unwrap();
+        let novoice = route(&app, "POST", "/api/voice/speak", br#"{"text":"Hola"}"#)
+            .unwrap()
+            .unwrap();
         assert_eq!(novoice.0, 422);
-        assert!(novoice.1["error"].as_str().unwrap().contains("modelo de voz"));
+        assert!(
+            novoice.1["error"]
+                .as_str()
+                .unwrap()
+                .contains("modelo de voz")
+        );
     }
 }

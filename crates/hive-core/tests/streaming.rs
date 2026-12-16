@@ -176,11 +176,10 @@ fn content_after_finish_is_rejected_and_missing_usage_stays_unknown() {
 }
 
 #[test]
-fn reasoning_is_streamed_for_display_under_either_field_name_and_still_replayed_from_reasoning_content() {
+fn reasoning_is_streamed_for_display_under_either_field_name_and_still_replayed_from_reasoning_content()
+ {
     let mut acc = Accumulator::default();
-    let thinking = |field: &str, value: &str| {
-        json!({"choices":[{"index":0,"delta":{field:value},"finish_reason":null}]})
-    };
+    let thinking = |field: &str, value: &str| json!({"choices":[{"index":0,"delta":{field:value},"finish_reason":null}]});
     assert!(matches!(
         acc.push(thinking("reasoning_content", "Pienso ")).unwrap().as_slice(),
         [ModelEvent::ReasoningDelta { text }] if text == "Pienso "
@@ -190,7 +189,11 @@ fn reasoning_is_streamed_for_display_under_either_field_name_and_still_replayed_
         acc.push(thinking("reasoning", "más")).unwrap().as_slice(),
         [ModelEvent::ReasoningDelta { text }] if text == "más"
     ));
-    assert!(acc.push(thinking("reasoning_content", "")).unwrap().is_empty());
+    assert!(
+        acc.push(thinking("reasoning_content", ""))
+            .unwrap()
+            .is_empty()
+    );
     // The text of the answer is unaffected, and the reasoning is not mixed into it.
     assert!(matches!(
         acc.push(text("Listo")).unwrap().as_slice(),

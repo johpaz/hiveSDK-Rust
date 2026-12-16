@@ -35,7 +35,8 @@ pub(super) fn slides_in_order(archive: &Archive) -> Result<Vec<String>> {
         parts.sort();
         parts.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
     };
-    if !archive.contains("ppt/presentation.xml") || !archive.contains("ppt/_rels/presentation.xml.rels")
+    if !archive.contains("ppt/presentation.xml")
+        || !archive.contains("ppt/_rels/presentation.xml.rels")
     {
         return Ok(by_number());
     }
@@ -63,7 +64,11 @@ pub(super) fn slides_in_order(archive: &Archive) -> Result<Vec<String>> {
             }
         }
     }
-    Ok(if ordered.is_empty() { by_number() } else { ordered })
+    Ok(if ordered.is_empty() {
+        by_number()
+    } else {
+        ordered
+    })
 }
 
 pub(super) fn read(bytes: &[u8], only: Option<u64>, deadline: &Deadline) -> Result<Value> {
@@ -819,7 +824,10 @@ mod order_tests {
         writer
             .add(
                 "ppt/presentation.xml",
-                format!("<p:presentation xmlns:r=\"r\"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>").as_bytes(),
+                format!(
+                    "<p:presentation xmlns:r=\"r\"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>"
+                )
+                .as_bytes(),
             )
             .unwrap();
         writer

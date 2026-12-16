@@ -190,7 +190,10 @@ fn build_ass(card: &Value, id: &Value, w: u32, h: u32, seconds: f64) -> String {
     // The glow drifts slowly for the whole card: with only the entrance animation the picture stood still for seconds
     // while the narration went on, and it felt stuck.
     {
-        let (x0, y0) = (wf / 2.0 - glow_d / 2.0 - 70.0 * u, hf * 0.46 - glow_d / 2.0 - 40.0 * u);
+        let (x0, y0) = (
+            wf / 2.0 - glow_d / 2.0 - 70.0 * u,
+            hf * 0.46 - glow_d / 2.0 - 40.0 * u,
+        );
         let (x1, y1) = (x0 + 140.0 * u, y0 + 80.0 * u);
         let (accent, alpha) = (c.accent.clone(), if dark { 0xC7 } else { 0xD6 });
         let ms = (seconds * 1000.0).round() as i64;
@@ -1020,7 +1023,9 @@ mod tests {
             return;
         }
         let card = json!({"kind":"compare","columns":[{"label":"Antes","text":"A mano"},{"label":"Hoy","text":"Con IA"}]});
-        let bytes = render_card(&card, &identity(), "9:16", 6.0, "360p").await.unwrap();
+        let bytes = render_card(&card, &identity(), "9:16", 6.0, "360p")
+            .await
+            .unwrap();
         let s = Scratch::new("cardmove").unwrap();
         let p = s.write("c.mp4", &bytes).unwrap();
         let frame = |at: &str| {
@@ -1034,8 +1039,15 @@ mod tests {
         };
         let (a, b) = (frame("3.0"), frame("5.0"));
         assert!(!a.is_empty() && a.len() == b.len());
-        let diff: u64 = a.iter().zip(&b).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs() as u64).sum();
-        assert!(diff > 0, "the frames at 3 s and 5 s are identical: the card stands still");
+        let diff: u64 = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs() as u64)
+            .sum();
+        assert!(
+            diff > 0,
+            "the frames at 3 s and 5 s are identical: the card stands still"
+        );
     }
 
     #[tokio::test]

@@ -1562,7 +1562,12 @@ pub(super) fn read(
             break;
         }
         if length > max_chars {
-            let cut: String = page["text"].as_str().unwrap_or_default().chars().take(max_chars).collect();
+            let cut: String = page["text"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(max_chars)
+                .collect();
             page["text"] = json!(cut);
             next_page = (first + index < last).then_some(first + index + 1);
             warnings.push(format!(

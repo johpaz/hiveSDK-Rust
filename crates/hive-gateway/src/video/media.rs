@@ -203,14 +203,34 @@ pub(crate) async fn poster_frame(clip: &[u8]) -> MediaResult<Vec<u8>> {
     for seek in ["0.5", "0"] {
         let (ok, _) = ffmpeg(
             &[
-                args(&["-y", "-hide_banner", "-loglevel", "error", "-ss", seek, "-i", "clip.mp4"]),
-                args(&["-frames:v", "1", "-vf", "scale=-2:360", "-q:v", "4", "poster.jpg"]),
+                args(&[
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    seek,
+                    "-i",
+                    "clip.mp4",
+                ]),
+                args(&[
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=-2:360",
+                    "-q:v",
+                    "4",
+                    "poster.jpg",
+                ]),
             ]
             .concat(),
             Some(s.dir()),
         )
         .await?;
-        if ok && let Ok(bytes) = s.read("poster.jpg") && !bytes.is_empty() {
+        if ok
+            && let Ok(bytes) = s.read("poster.jpg")
+            && !bytes.is_empty()
+        {
             return Ok(bytes);
         }
     }
