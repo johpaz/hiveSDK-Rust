@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.3
+
+### Voz y imágenes por canal
+
+Solo cambia `hive-gateway-rust`; `hive-agent-core` sigue en 0.1.2.
+
+- **Voz en los canales.** Telegram, Discord, Slack, WhatsApp (Cloud y por QR) transcriben las notas de voz y audios que reciben y, según el canal, contestan con audio. Proveedores con adaptador: OpenAI, Groq, HiveAgents (y proveedores propios con `base_url`), Gemini, ElevenLabs y Kitten (solo voz). Sin modelo elegido se usa el predeterminado del sistema y, si tampoco hay, el primero habilitado que funcione.
+- **Configuración por canal.** Cada canal guarda en su secreto `channel:<id>:config` `stt_model_id`, `tts_model_id`, `tts_voice_id`, `voice_reply` (`when_voice`, `always`, `off`), `vision_model_id` e `image_model_id`; `"none"` apaga ese uso. `GET /api/channels` devuelve esas elecciones en `voice`, y `POST /api/channels/<id>/reconnect` con solo esas claves las fusiona sin pedir las credenciales de nuevo.
+- **Chat de la app.** `POST /api/voice/transcribe` (`{audio, mime}` en base64 → `{ok, text}`) y `POST /api/voice/speak` (`{text}` → `{ok, audio, mime}`), con el canal `webchat`.
+- **Audio reproducible.** Las respuestas en WAV (HiveAgents, Groq) se convierten a MP3 con `ffmpeg` antes de enviarlas a los canales; Telegram las recibe como nota de voz. Sin `ffmpeg` se envía el WAV.
+- **Texto limpio para la voz.** No se leen formato Markdown, tablas, enlaces, imágenes, código, emojis ni símbolos; `%` se dice «por ciento».
+- **HiveAgents.** Las voces se leen de la raíz y de `engines` (kokoro y qwen3-tts) con idioma, acento y género; una voz elegida se habla con su propio motor y, si no se puede generar, se avisa en vez de usar otra.
+- **Imágenes.** `image_generate` ahora también con OpenAI, HiveAgents y Gemini (además de NVIDIA); el canal puede elegir su modelo de imágenes y el de lectura de imágenes (visión).
+- **Documentación:** «Voz e imágenes por canal» en `docs/channels.md`.
+
 ## 0.1.2
 
 ### Conectores, ejecuciones e idioma
