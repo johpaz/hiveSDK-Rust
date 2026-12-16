@@ -786,7 +786,7 @@ pub(crate) fn with_manifest(manifest: &str, words: &str) -> String {
 }
 
 /// The stored configuration of the first active channel of `kind` that belongs to `user`.
-fn channel_config(app: &App, user: &str, kind: &str) -> Result<Option<String>> {
+pub(crate) fn channel_config(app: &App, user: &str, kind: &str) -> Result<Option<String>> {
     let first = app.owner_id()?;
     for row in config::docs(&app.db, "channels")? {
         if row["type"].as_str() != Some(kind) || row["enabled"] != true || row["active"] != true {

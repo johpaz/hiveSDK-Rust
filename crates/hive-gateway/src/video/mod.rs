@@ -16,6 +16,7 @@ pub(crate) mod fx;
 #[allow(dead_code)]
 pub(crate) mod gemini;
 #[allow(dead_code)]
+pub(crate) mod hiveagents;
 pub(crate) mod identity;
 #[allow(dead_code)]
 pub(crate) mod media;
@@ -782,7 +783,7 @@ fn current() -> Option<std::sync::Arc<App>> {
 pub(crate) fn status(app: &App) -> Value {
     json!({
         "enabled": enabled(app),
-        "voice_enabled": has_key(app, "elevenlabs"),
+        "voice_enabled": has_key(app, "elevenlabs") || has_key(app, "hiveagents"),
         "voice_models": VOICE_MODELS.iter().map(|m| json!({"id":m.0,"label":m.1,"expressive":m.2})).collect::<Vec<_>>(),
         "voice_defaults": default_voice_settings(),
         "voice_preview_max_chars": 300,

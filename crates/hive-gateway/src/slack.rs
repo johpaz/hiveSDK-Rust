@@ -473,6 +473,67 @@ async fn handle_message(
     } = ctx.clone();
     let mut text = text;
     let mut attachments = vec![];
+    let voice = {
+        let (host, owner) = (app.clone(), user.clone());
+        tokio::task::spawn_blocking(move || crate::speech::for_channel(&host, &owner, "slack"))
+            .await
+            .ok()
+    };
+    // Audio clips are heard, not saved as documents.
+    let (sounds, files): (Vec<Value>, Vec<Value>) = files.into_iter().partition(|f| {
+        f["mimetype"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("audio/"))
+    });
+    let mut heard_voice = false;
+    if let Some(sound) = sounds.first() {
+        let said = async {
+            let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+            if sound["size"]
+                .as_u64()
+                .is_some_and(|size| size as usize > crate::speech::MAX_AUDIO_BYTES)
+            {
+                return Err("La nota de voz pesa más de 20 MB.".to_owned());
+            }
+            let url = sound["url_private"]
+                .as_str()
+                .and_then(|raw| file_url_ok(&settings, raw))
+                .ok_or("No pude descargar la nota de voz.")?;
+            let token = settings.bot_token.clone();
+            let bytes = channels::fetch_document(
+                |c| c.get(url).bearer_auth(token),
+                crate::speech::MAX_AUDIO_BYTES,
+            )
+            .await
+            .map_err(|reason| format!("No pude descargar la nota de voz: {reason}."))?;
+            crate::speech::hear(voice, &bytes, sound["mimetype"].as_str().unwrap_or("audio/mp4"))
+                .await
+        }
+        .await;
+        match said {
+            Ok(heard) => {
+                heard_voice = true;
+                text = if text.is_empty() {
+                    format!("(nota de voz) {heard}")
+                } else {
+                    format!("{text}\n\n(nota de voz) {heard}")
+                };
+            }
+            Err(reason) => {
+                let _ = send_in(
+                    &client,
+                    &settings,
+                    &channel,
+                    thread.as_deref(),
+                    &format!("⚠️ {reason}"),
+                )
+                .await;
+                if text.is_empty() && files.is_empty() {
+                    return;
+                }
+            }
+        }
+    }
     if !files.is_empty() {
         attachments = download_images(&ctx, &files).await;
         // No picture among the files: the first document is saved in the agent's folder.
@@ -557,7 +618,8 @@ async fn handle_message(
         notify,
     )
     .await;
-    let reply = crate::markup::convert(&channels::reply_text(answer), crate::markup::Dialect::Slack);
+    let answer = channels::reply_text(answer);
+    let reply = crate::markup::convert(&answer, crate::markup::Dialect::Slack);
     match &command {
         Some(url) => {
             for part in channels::chunks(&defuse(&reply), MAX_MESSAGE_CHARS) {
@@ -572,6 +634,24 @@ async fn handle_message(
         None => {
             let _ = send_in(&client, &settings, &channel, thread.as_deref(), &reply).await;
         }
+    }
+    if let Some(voice) = &voice
+        && let Some(audio) = crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
+    {
+        let filename = format!("respuesta.{}", audio.ext);
+        let _ = channels::send_document(
+            &app,
+            &user,
+            &format!("{user}/slack/{channel}"),
+            crate::documents::Outgoing {
+                relative: filename.clone(),
+                mime: audio.mime,
+                bytes: audio.bytes,
+                filename,
+                caption: None,
+            },
+        )
+        .await;
     }
 }
 

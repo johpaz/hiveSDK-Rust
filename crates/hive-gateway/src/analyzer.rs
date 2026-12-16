@@ -30,9 +30,29 @@ pub(crate) fn chosen(app: &App) -> Option<(String, String)> {
         .then(|| (provider.to_owned(), model.to_owned()))
 }
 
-/// What the agent reads in place of the pictures: one description each, or the reason one could not be made.
-pub(crate) async fn describe(app: &Arc<App>, pictures: &[Value]) -> Option<String> {
-    let (provider, model) = chosen(app)?;
+/// A channel's own analyzer (`vision_model_id` in its configuration), if it names a model that can see and whose
+/// provider is active with a key; `None` when the channel names none or it does not work (the system's applies).
+pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<(String, String)> {
+    let kind = thread.splitn(3, '/').nth(1)?;
+    let raw = crate::channels::channel_config(app, user, kind).ok().flatten()?;
+    let model = crate::speech::channel_json(Some(&raw))["vision_model_id"]
+        .as_str()?
+        .trim()
+        .to_owned();
+    crate::ocr::candidates(app)
+        .into_iter()
+        .find(|c| c.kind == "vision" && c.supported && c.model_id == model)
+        .map(|c| (c.provider_id, c.model_id))
+}
+
+/// What the agent reads in place of the pictures: one description each, or the reason one could not be made. The
+/// analyzer is the one a channel chose, or the system's when it chose none.
+pub(crate) async fn describe_with(
+    app: &Arc<App>,
+    pictures: &[Value],
+    preferred: Option<(String, String)>,
+) -> Option<String> {
+    let (provider, model) = preferred.or_else(|| chosen(app))?;
     let mut out = String::new();
     for (position, picture) in pictures.iter().take(MAX_PICTURES).enumerate() {
         let label = picture["name"].as_str().map_or_else(

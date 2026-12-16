@@ -292,6 +292,65 @@ pub(crate) async fn send_document(
     }
 }
 
+/// A voice message or audio file attached to a message, downloaded: its bytes and type, or the reason in words.
+async fn download_audio(
+    settings: &Settings,
+    file: &Value,
+) -> std::result::Result<(Vec<u8>, String), String> {
+    if file["size"]
+        .as_u64()
+        .is_some_and(|size| size as usize > crate::speech::MAX_AUDIO_BYTES)
+    {
+        return Err("La nota de voz pesa más de 20 MB.".into());
+    }
+    let url = file["url"]
+        .as_str()
+        .and_then(|raw| {
+            channels::trusted_file_url(
+                raw,
+                &["discordapp.com", "discordapp.net", "discord.com"],
+                &settings.api_base,
+            )
+        })
+        .ok_or("No pude descargar la nota de voz.")?;
+    let bytes = channels::fetch_document(|c| c.get(url), crate::speech::MAX_AUDIO_BYTES)
+        .await
+        .map_err(|reason| format!("No pude descargar la nota de voz: {reason}."))?;
+    let mime = file["content_type"].as_str().unwrap_or("audio/ogg").to_owned();
+    Ok((bytes, mime))
+}
+
+/// Send a spoken answer to the channel as an audio file Discord plays inline.
+async fn send_voice(
+    client: &reqwest::Client,
+    settings: &Settings,
+    channel: &str,
+    audio: &crate::speech::Audio,
+) -> std::result::Result<(), String> {
+    let payload = json!({"allowed_mentions":{"parse":[]}}).to_string();
+    let (content_type, body) = channels::multipart_typed(
+        &[("payload_json", payload.as_str())],
+        "files[0]",
+        &format!("respuesta.{}", audio.ext),
+        audio.mime,
+        &audio.bytes,
+    );
+    let response = client
+        .post(format!("{}/channels/{channel}/messages", settings.api_base))
+        .header("Authorization", format!("Bot {}", settings.token))
+        .header("Content-Type", content_type)
+        .body(body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(network_error)?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Discord respondió {}", response.status().as_u16()))
+    }
+}
+
 async fn handle_message(
     app: Arc<App>,
     client: reqwest::Client,
@@ -303,6 +362,43 @@ async fn handle_message(
 ) {
     let mut text = text;
     let mut attachments = vec![];
+    let voice = {
+        let (host, owner) = (app.clone(), user.clone());
+        tokio::task::spawn_blocking(move || crate::speech::for_channel(&host, &owner, "discord"))
+            .await
+            .ok()
+    };
+    // Voice messages and audio files are heard, not saved as documents.
+    let (sounds, files): (Vec<Value>, Vec<Value>) = files.into_iter().partition(|f| {
+        f["content_type"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("audio/"))
+    });
+    let mut heard_voice = false;
+    if let Some(sound) = sounds.first() {
+        let said = async {
+            let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+            let (bytes, mime) = download_audio(&settings, sound).await?;
+            crate::speech::hear(voice, &bytes, &mime).await
+        }
+        .await;
+        match said {
+            Ok(heard) => {
+                heard_voice = true;
+                text = if text.is_empty() {
+                    format!("(nota de voz) {heard}")
+                } else {
+                    format!("{text}\n\n(nota de voz) {heard}")
+                };
+            }
+            Err(reason) => {
+                let _ = send(&client, &settings, &channel, &format!("⚠️ {reason}")).await;
+                if text.is_empty() && files.is_empty() {
+                    return;
+                }
+            }
+        }
+    }
     if !files.is_empty() {
         attachments = download_attachments(&settings, &files).await;
         // No picture among the files: the first document is saved in the agent's folder.
@@ -347,7 +443,13 @@ async fn handle_message(
         answer = turn => answer,
         () = typing(&client, &settings, &channel) => unreachable!("the typing loop never ends"),
     };
-    let _ = send(&client, &settings, &channel, &channels::reply_text(answer)).await;
+    let answer = channels::reply_text(answer);
+    let _ = send(&client, &settings, &channel, &answer).await;
+    if let Some(voice) = &voice
+        && let Some(audio) = crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
+    {
+        let _ = send_voice(&client, &settings, &channel, &audio).await;
+    }
 }
 
 enum Ending {

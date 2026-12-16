@@ -378,6 +378,84 @@ async fn receive_document(
     Ok(crate::documents::manifest(name, mime, &saved))
 }
 
+/// A voice note or audio file sent to the bot: its bytes and type. `None` when the message carries none.
+fn voice_of(message: &Value) -> Option<(String, String, u64)> {
+    let voice = if message["voice"].is_object() {
+        &message["voice"]
+    } else if message["audio"].is_object() {
+        &message["audio"]
+    } else {
+        return None;
+    };
+    Some((
+        voice["file_id"].as_str()?.to_owned(),
+        voice["mime_type"].as_str().unwrap_or("audio/ogg").to_owned(),
+        voice["file_size"].as_u64().unwrap_or(0),
+    ))
+}
+
+/// Download a file the bot was sent, through `getFile`, with the same path checks as every other download.
+async fn download_file(
+    client: &reqwest::Client,
+    settings: &Settings,
+    file_id: &str,
+    max: usize,
+) -> std::result::Result<Vec<u8>, String> {
+    let info = call(client, settings, "getFile", json!({"file_id":file_id}))
+        .await
+        .map_err(|_| "No pude descargar el audio.".to_owned())?;
+    let path = info["file_path"]
+        .as_str()
+        .filter(|p| {
+            !p.is_empty()
+                && p.len() <= 256
+                && !p.starts_with('/')
+                && !p.split('/').any(|part| part.is_empty() || part == "..")
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        })
+        .ok_or_else(|| "No pude descargar el audio.".to_owned())?;
+    let url = format!("{}/file/bot{}/{path}", settings.api_base, settings.token);
+    channels::fetch_document(|c| c.get(url), max)
+        .await
+        .map_err(|reason| format!("No pude descargar el audio: {reason}."))
+}
+
+/// Send a spoken answer: a voice note when Telegram plays the format (MP3, OGG), a file otherwise (WAV).
+async fn send_voice(
+    client: &reqwest::Client,
+    settings: &Settings,
+    chat: i64,
+    audio: &crate::speech::Audio,
+) -> std::result::Result<(), String> {
+    let (method, field) = if audio.mime == "audio/wav" {
+        ("sendDocument", "document")
+    } else {
+        ("sendVoice", "voice")
+    };
+    let chat_text = chat.to_string();
+    let (content_type, body) = channels::multipart_typed(
+        &[("chat_id", chat_text.as_str())],
+        field,
+        &format!("respuesta.{}", audio.ext),
+        audio.mime,
+        &audio.bytes,
+    );
+    let response = client
+        .post(format!("{}/bot{}/{method}", settings.api_base, settings.token))
+        .header("Content-Type", content_type)
+        .body(body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(network_error)?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Telegram respondió {}", response.status().as_u16()))
+    }
+}
+
 async fn handle(
     app: Arc<App>,
     client: reqwest::Client,
@@ -391,7 +469,10 @@ async fn handle(
     let words = message["text"]
         .as_str()
         .or_else(|| message["caption"].as_str());
-    let has_media = message["photo"].is_array() || message["document"].is_object();
+    let voice_note = voice_of(message);
+    let has_media = message["photo"].is_array()
+        || message["document"].is_object()
+        || voice_note.is_some();
     let Some(chat) = message["chat"]["id"].as_i64() else {
         return;
     };
@@ -406,7 +487,41 @@ async fn handle(
     }
     let mut attachments = vec![];
     let mut manifest = None;
-    if has_media {
+    // The model and voice this channel is set up with, resolved once for the whole message.
+    let voice = {
+        let (host, owner) = (app.clone(), user.to_owned());
+        tokio::task::spawn_blocking(move || crate::speech::for_channel(&host, &owner, "telegram"))
+            .await
+            .ok()
+    };
+    let mut heard_voice = false;
+    let mut heard = None;
+    if let Some((file_id, mime, size)) = voice_note {
+        let said = async {
+            if size as usize > crate::speech::MAX_AUDIO_BYTES {
+                return Err("La nota de voz pesa más de 20 MB.".to_owned());
+            }
+            let voice = voice.as_ref().ok_or("No pude preparar la voz.")?;
+            let bytes =
+                download_file(client, settings, &file_id, crate::speech::MAX_AUDIO_BYTES).await?;
+            crate::speech::hear(voice, &bytes, &mime).await
+        }
+        .await;
+        match said {
+            Ok(transcript) => {
+                heard_voice = true;
+                heard = Some(transcript);
+            }
+            Err(reason) => {
+                let _ = send(client, settings, chat, &format!("⚠️ {reason}")).await;
+                if words.is_none_or(|w| w.trim().is_empty()) {
+                    return;
+                }
+            }
+        }
+    }
+    // Pictures and documents; a voice note was dealt with above.
+    if message["photo"].is_array() || message["document"].is_object() {
         attachments = download_photos(client, settings, message).await;
         // A document that is not a picture: saved in the agent's folder, and the message tells where.
         if attachments.is_empty() && message["document"].is_object() {
@@ -425,6 +540,18 @@ async fn handle(
         }
     }
     let composed;
+    let spoken;
+    let words = match (&heard, words.map(str::trim)) {
+        (Some(heard), Some(caption)) if !caption.is_empty() => {
+            spoken = format!("{caption}\n\n(nota de voz) {heard}");
+            Some(spoken.as_str())
+        }
+        (Some(heard), _) => {
+            spoken = heard.clone();
+            Some(spoken.as_str())
+        }
+        (None, words) => words,
+    };
     let text = match (words.map(str::trim), manifest) {
         (Some(words), Some(manifest)) if !words.is_empty() => {
             composed = format!("{manifest}\n\n{words}");
@@ -479,7 +606,13 @@ async fn handle(
         answer = turn => answer,
         () = typing => unreachable!("the typing loop never ends"),
     };
-    send_markdown(client, settings, chat, &channels::reply_text(answer)).await;
+    let answer = channels::reply_text(answer);
+    send_markdown(client, settings, chat, &answer).await;
+    if let Some(voice) = &voice
+        && let Some(audio) = crate::speech::speak_answer(app, voice, heard_voice, &answer).await
+    {
+        let _ = send_voice(client, settings, chat, &audio).await;
+    }
 }
 
 async fn poll(

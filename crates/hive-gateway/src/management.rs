@@ -172,7 +172,7 @@ pub(crate) fn route(
                             .col_get("secrets", &format!("channel:{id}:config"))?
                             .is_some();
                     let state = live_state(app, &channel, &id, &live);
-                    rows.push(json!({"id":id,"type":channel["type"],"enabled":channel["enabled"]==true,"active":channel["active"]==true,"status":state["status"],"error":state["error"],"isConfigured":configured}));
+                    rows.push(json!({"id":id,"type":channel["type"],"enabled":channel["enabled"]==true,"active":channel["active"]==true,"status":state["status"],"error":state["error"],"isConfigured":configured,"voice":channel_choices(app,id)}));
                 }
                 return ok(json!({"channels":rows}));
             }
@@ -518,6 +518,37 @@ pub(crate) fn route(
             {
                 let key = format!("channel:{id}:config");
                 let mut cfg = body["config"].clone();
+                // Only voice and image choices: they change on their own, the rest of the configuration stays.
+                let only_choices = cfg.as_object().is_some_and(|c| {
+                    c.keys().all(|k| crate::speech::CHANNEL_CHOICES.contains(&k.as_str()))
+                });
+                if only_choices {
+                    let Some(mut merged) = config::secret(&app.db, &app.home, &key)?
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                        .filter(Value::is_object)
+                    else {
+                        return fail(400, "Configura primero el canal");
+                    };
+                    for (name, value) in cfg.as_object().into_iter().flatten() {
+                        match value.as_str().map(str::trim) {
+                            Some("") | None => {
+                                merged.as_object_mut().map(|m| m.remove(name));
+                            }
+                            Some(text) => merged[name] = json!(text),
+                        }
+                    }
+                    cfg = merged;
+                }
+                // Guardar la configuración completa tampoco borra lo elegido de voz e imágenes.
+                if let Some(old) = config::secret(&app.db, &app.home, &key)?
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                {
+                    for name in crate::speech::CHANNEL_CHOICES {
+                        if cfg.get(name).is_none() && old.get(name).is_some() {
+                            cfg[name] = old[name].clone();
+                        }
+                    }
+                }
                 // Guardar los números no debe borrar los interruptores de WhatsApp por QR.
                 if let Some(old) = config::secret(&app.db, &app.home, &key)?
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
@@ -576,4 +607,19 @@ pub(crate) fn route(
         }
     }
     Ok(None)
+}
+
+/// What a channel was told to use for voice and images (never a secret): `{stt_model_id, tts_model_id, …}`.
+fn channel_choices(app: &App, id: &str) -> Value {
+    let cfg = config::secret(&app.db, &app.home, &format!("channel:{id}:config"))
+        .ok()
+        .flatten();
+    let cfg = crate::speech::channel_json(cfg.as_deref());
+    let mut out = serde_json::Map::new();
+    for key in crate::speech::CHANNEL_CHOICES {
+        if let Some(text) = cfg[key].as_str().filter(|t| !t.is_empty()) {
+            out.insert(key.to_owned(), json!(text));
+        }
+    }
+    Value::Object(out)
 }

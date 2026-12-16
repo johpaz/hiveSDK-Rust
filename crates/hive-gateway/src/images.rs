@@ -18,6 +18,7 @@ const SETTINGS: &str = "system_settings";
 const SETTING_ID: &str = "image_model";
 const MAX_PROMPT_CHARS: usize = 10_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const GEMINI_API: &str = "https://generativelanguage.googleapis.com/v1beta";
 const NVIDIA_GENAI: &str = "https://ai.api.nvidia.com/v1/genai";
 /// Largest picture accepted back from a provider.
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -37,7 +38,7 @@ pub(crate) struct Offer {
 
 /// Providers that have an adapter: only they can be the image generator.
 fn has_adapter(provider: &str) -> bool {
-    provider == "nvidia"
+    matches!(provider, "nvidia" | "openai" | "gemini" | "hiveagents")
 }
 
 fn has_key(app: &App, provider: &str) -> bool {
@@ -58,18 +59,61 @@ pub(crate) fn model_id(app: &App) -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
-/// The chosen model's row and provider, only while the setting still works (model exists, adapter, key).
-fn chosen(app: &App) -> Option<(String, Value)> {
-    let id = model_id(app)?;
-    let row = app.db.col_get("models", &id).ok().flatten()?;
+/// The model `id`'s row and provider, only while it still works: it exists, is enabled, has an adapter, and its
+/// provider is active and has a key.
+///
+/// `strict` (a channel's own choice) also requires the model to be enabled and its provider active; the system's
+/// choice was checked when it was made, and keeps working as long as the model and its key do.
+fn usable(app: &App, id: &str, strict: bool) -> Option<(String, Value)> {
+    let row = app.db.col_get("models", id).ok().flatten()?;
     let provider = row.doc["provider_id"].as_str()?.to_owned();
-    (row.doc["model_type"] == "image" && has_adapter(&provider) && has_key(app, &provider))
-        .then_some((provider, row.doc))
+    let active = app
+        .db
+        .col_get("providers", &provider)
+        .ok()
+        .flatten()
+        .is_some_and(|p| p.doc["active"] == true && p.doc["enabled"] == true);
+    (row.doc["model_type"] == "image"
+        && (!strict || (row.doc["enabled"] == true && active))
+        && has_adapter(&provider)
+        && has_key(app, &provider))
+    .then_some((provider, row.doc))
+}
+
+/// The system's chosen model, only while the setting still works.
+fn chosen(app: &App) -> Option<(String, Value)> {
+    usable(app, &model_id(app)?, false)
+}
+
+/// What a channel's own configuration says about images: `Some(id)` its model, `Some("")` turned off, `None` the
+/// system's choice applies.
+pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<String> {
+    let kind = thread.splitn(3, '/').nth(1)?;
+    let raw = crate::channels::channel_config(app, user, kind).ok().flatten()?;
+    let id = crate::speech::channel_json(Some(&raw))["image_model_id"]
+        .as_str()?
+        .trim()
+        .to_owned();
+    Some(if matches!(id.as_str(), "none" | "off") { String::new() } else { id })
+}
+
+/// Some channel names its own image model that works: the tool is worth offering even with no system choice.
+fn any_channel_model(app: &App) -> bool {
+    config::docs(&app.db, "channels")
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c["enabled"] == true)
+        .filter_map(|c| c["id"].as_str())
+        .filter_map(|id| config::secret(&app.db, &app.home, &format!("channel:{id}:config")).ok().flatten())
+        .filter_map(|raw| crate::speech::channel_json(Some(&raw))["image_model_id"].as_str().map(str::to_owned))
+        .any(|id| usable(app, &id, true).is_some())
 }
 
 /// The tool, offered to the coordinator while an image model is ready.
 pub(crate) fn offer(app: &App) -> Option<Offer> {
-    chosen(app)?;
+    if chosen(app).is_none() && !any_channel_model(app) {
+        return None;
+    }
     Some(Offer {
         tool: json!({"name":TOOL,
             "description":"Crea una imagen NUEVA a partir de una descripción (ilustración, logo, póster, arte conceptual, imagen de estilo fotográfico). La imagen terminada se entrega sola a la persona en el chat o el canal y queda guardada en su equipo: NO pegues enlaces ni base64. Escribe la descripción con sujeto, estilo, luz y composición. No puede editar ni modificar una imagen existente.",
@@ -324,15 +368,22 @@ pub(crate) async fn execute(
     user: &str,
     workspace: Option<&Path>,
     arguments: Value,
+    thread: &str,
     cancel: &CancellationToken,
 ) -> Value {
+    // A channel's own model wins over the system's; an empty one means the channel makes no pictures.
+    let preferred = channel_choice(app, user, thread);
+    if preferred.as_deref() == Some("") {
+        return json!({"ok":false,"error":"La creación de imágenes está desactivada en este canal."});
+    }
     tokio::select! {
         biased;
         _ = cancel.cancelled() => json!({"ok":false,"error":"cancelado"}),
-        result = run(app, user, workspace, &arguments, NVIDIA_GENAI, Duration::from_millis(1500)) => result,
+        result = run_with(app, user, workspace, &arguments, NVIDIA_GENAI, Duration::from_millis(1500), preferred.as_deref()) => result,
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn run(
     app: &Arc<App>,
     user: &str,
@@ -340,6 +391,183 @@ pub(crate) async fn run(
     arguments: &Value,
     nvidia_base: &str,
     retry_delay: Duration,
+) -> Value {
+    run_with(app, user, workspace, arguments, nvidia_base, retry_delay, None).await
+}
+
+/// The aspect ratio as the providers that take a ratio (not pixels) name it.
+fn ratio(aspect: &str) -> &'static str {
+    match aspect {
+        "landscape" => "16:9",
+        "portrait" => "9:16",
+        "4:3" => "4:3",
+        "3:4" => "3:4",
+        _ => "1:1",
+    }
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|_| "no se pudo crear el cliente HTTP".to_owned())
+}
+
+fn picture(bytes: Vec<u8>, who: &str) -> Result<Generated, String> {
+    if bytes.len() < 100 {
+        return Err(format!("{who} devolvió una imagen vacía."));
+    }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{who} devolvió una imagen demasiado grande."));
+    }
+    let mime = crate::artifacts::sniff_image(&bytes, "image/png");
+    Ok(Generated { bytes, mime })
+}
+
+/// What a provider answered to a failed request, in words the person can act on.
+fn rejected(who: &str, status: u16, body: &str, wire_id: &str) -> String {
+    match status {
+        401 | 403 => format!("{who} rechazó la API key (revisa la clave del proveedor)."),
+        404 => format!("{who} ya no ofrece el modelo {wire_id}. Elige otro en Providers → Imagen."),
+        429 => format!("{who} alcanzó su límite de solicitudes. Espera un momento."),
+        500.. => format!("{who} falló al generar la imagen (HTTP {status})."),
+        _ => {
+            let detail = serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|j| {
+                    j["error"]["message"]
+                        .as_str()
+                        .or_else(|| j["error"].as_str())
+                        .or_else(|| j["message"].as_str())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default();
+            let detail: String = detail.chars().take(200).collect();
+            format!("{who} rechazó la solicitud (HTTP {status}): {detail}")
+        }
+    }
+}
+
+/// OpenAI-compatible `POST {base}/images/generations` (OpenAI's `gpt-image`, HiveAgents): one picture, as base64 or
+/// as a link to download.
+pub(crate) async fn openai_compatible(
+    who: &str,
+    base: &str,
+    api_key: &str,
+    wire_id: &str,
+    prompt: &str,
+    aspect: &str,
+) -> Result<Generated, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let size = match aspect {
+        "landscape" | "4:3" => "1536x1024",
+        "portrait" | "3:4" => "1024x1536",
+        _ => "1024x1024",
+    };
+    let client = http_client()?;
+    let response = client
+        .post(format!("{}/images/generations", base.trim_end_matches('/')))
+        .bearer_auth(api_key)
+        .json(&json!({"model":wire_id,"prompt":prompt,"size":size,"n":1}))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                format!("{who} tardó demasiado en generar la imagen.")
+            } else {
+                format!("No se pudo contactar a {who}.")
+            }
+        })?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(rejected(who, status, &body, wire_id));
+    }
+    let json: Value = serde_json::from_str(&body)
+        .map_err(|_| format!("{who} devolvió una respuesta que no es JSON."))?;
+    let item = &json["data"][0];
+    if let Some(encoded) = item["b64_json"].as_str() {
+        let bytes = STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| format!("{who} devolvió una imagen ilegible."))?;
+        return picture(bytes, who);
+    }
+    let link = item["url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))
+        .ok_or_else(|| format!("{who} no devolvió ninguna imagen."))?;
+    let mut response = client
+        .get(link)
+        .send()
+        .await
+        .map_err(|_| format!("No se pudo descargar la imagen de {who}."))?;
+    if !response.status().is_success() {
+        return Err(format!("No se pudo descargar la imagen de {who}."));
+    }
+    let mut bytes = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            return Err(format!("{who} devolvió una imagen demasiado grande."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    picture(bytes, who)
+}
+
+/// Gemini's image models: `generateContent` asking for an image back, with the aspect ratio.
+pub(crate) async fn gemini(
+    base: &str,
+    api_key: &str,
+    wire_id: &str,
+    prompt: &str,
+    aspect: &str,
+) -> Result<Generated, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let response = http_client()?
+        .post(format!("{}/models/{wire_id}:generateContent", base.trim_end_matches('/')))
+        .header("x-goog-api-key", api_key)
+        .json(&json!({"contents":[{"parts":[{"text":prompt}]}],
+            "generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{"aspectRatio":ratio(aspect)}}}))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "Gemini tardó demasiado en generar la imagen.".to_owned()
+            } else {
+                "No se pudo contactar a Gemini.".to_owned()
+            }
+        })?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(rejected("Gemini", status, &body, wire_id));
+    }
+    let json: Value = serde_json::from_str(&body)
+        .map_err(|_| "Gemini devolvió una respuesta que no es JSON.".to_owned())?;
+    if let Some(reason) = json["promptFeedback"]["blockReason"].as_str() {
+        return Err(format!("Gemini bloqueó esta descripción ({reason}). Prueba con otra."));
+    }
+    let data = json["candidates"][0]["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|p| p["inlineData"]["data"].as_str().or_else(|| p["inline_data"]["data"].as_str()))
+        .ok_or("Gemini no devolvió ninguna imagen (puede que el filtro de contenido la bloqueara).")?;
+    let bytes = STANDARD
+        .decode(data)
+        .map_err(|_| "Gemini devolvió una imagen ilegible.".to_owned())?;
+    picture(bytes, "Gemini")
+}
+
+async fn run_with(
+    app: &Arc<App>,
+    user: &str,
+    workspace: Option<&Path>,
+    arguments: &Value,
+    nvidia_base: &str,
+    retry_delay: Duration,
+    preferred: Option<&str>,
 ) -> Value {
     let prompt = arguments["prompt"].as_str().unwrap_or_default().trim();
     if prompt.is_empty() {
@@ -354,12 +582,12 @@ pub(crate) async fn run(
         .find(|a| a.0 == aspect)
         .copied()
         .unwrap_or(ASPECTS[0]);
-    let Some(model) = model_id(app) else {
+    let Some(model) = preferred.map(str::to_owned).or_else(|| model_id(app)) else {
         return json!({"ok":false,"error":"No hay un modelo de generación de imágenes configurado.",
             "needs_configuration":true,
             "hint":"Dile a la persona que elija el modelo en Providers → Imagen → «Modelo generador de imágenes»."});
     };
-    let Some((provider, row)) = chosen(app) else {
+    let Some((provider, row)) = usable(app, &model, preferred.is_some()) else {
         return json!({"ok":false,"error":format!("El modelo de imágenes {model} ya no está disponible. Elige otro en Providers → Imagen."),
             "needs_configuration":true});
     };
@@ -370,8 +598,29 @@ pub(crate) async fn run(
         }
     };
     let wire = config::wire_model(&provider, row["id"].as_str().unwrap_or(&model)).to_owned();
-    let generated = match nvidia(nvidia_base, &key, &wire, prompt, width, height, retry_delay).await
-    {
+    let provider_base = app
+        .db
+        .col_get("providers", &provider)
+        .ok()
+        .flatten()
+        .and_then(|p| p.doc["base_url"].as_str().map(|b| b.trim().trim_end_matches('/').to_owned()))
+        .filter(|b| !b.is_empty());
+    let made = match provider.as_str() {
+        "openai" => {
+            let base = provider_base.unwrap_or_else(|| "https://api.openai.com/v1".into());
+            openai_compatible("OpenAI", &base, &key, &wire, prompt, name).await
+        }
+        "hiveagents" => {
+            let base = format!("{}/v1", crate::video::hiveagents::base(app));
+            openai_compatible("HiveAgents", &base, &key, &wire, prompt, name).await
+        }
+        "gemini" => {
+            let base = provider_base.unwrap_or_else(|| GEMINI_API.into());
+            gemini(&base, &key, &wire, prompt, name).await
+        }
+        _ => nvidia(nvidia_base, &key, &wire, prompt, width, height, retry_delay).await,
+    };
+    let generated = match made {
         Ok(generated) => generated,
         Err(error) => return json!({"ok":false,"error":error}),
     };
@@ -455,6 +704,77 @@ mod tests {
         bytes.extend(std::iter::repeat_n(7u8, 300));
         json!({"artifacts":[{"base64":STANDARD.encode(bytes),"finishReason":"SUCCESS"}]})
             .to_string()
+    }
+
+
+    fn png_b64() -> String {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        bytes.extend(std::iter::repeat_n(3u8, 300));
+        STANDARD.encode(bytes)
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_providers_return_base64_and_say_what_failed() {
+        let (base, server) = fake(vec![
+            (200, json!({"data":[{"b64_json":png_b64()}]}).to_string()),
+            (401, "{}".into()),
+            (400, json!({"error":{"message":"prompt bloqueado"}}).to_string()),
+        ])
+        .await;
+        let ok = openai_compatible("OpenAI", &base, "sk-secret", "gpt-image", "un faro", "landscape")
+            .await
+            .unwrap();
+        assert_eq!(ok.mime, "image/png");
+        let key = openai_compatible("OpenAI", &base, "sk-bad", "gpt-image", "x", "square").await;
+        assert!(key.err().unwrap().contains("rechazó la API key"));
+        let bad = openai_compatible("HiveAgents", &base, "k", "m", "x", "square").await;
+        let bad = bad.err().unwrap();
+        assert!(bad.contains("prompt bloqueado") && !bad.contains("k"), "{bad}");
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("POST /v1/genai/images/generations"), "{}", requests[0]);
+        assert!(requests[0].to_lowercase().contains("authorization: bearer sk-secret"));
+        assert!(requests[0].contains("\"size\":\"1536x1024\"") && requests[0].contains("\"model\":\"gpt-image\""));
+    }
+
+    #[tokio::test]
+    async fn gemini_asks_for_an_image_with_the_ratio_and_reads_inline_data() {
+        let reply = json!({"candidates":[{"content":{"parts":[
+            {"text":"Aquí tienes"},{"inlineData":{"mimeType":"image/png","data":png_b64()}}]}}]});
+        let (base, server) = fake(vec![
+            (200, reply.to_string()),
+            (200, json!({"candidates":[{"content":{"parts":[{"text":"no puedo"}]}}]}).to_string()),
+        ])
+        .await;
+        let ok = gemini(&base, "g-secret", "gemini-nano", "un faro", "portrait").await.unwrap();
+        assert_eq!(ok.mime, "image/png");
+        let none = gemini(&base, "g-secret", "gemini-nano", "x", "square").await;
+        assert!(none.err().unwrap().contains("no devolvió ninguna imagen"));
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("POST /v1/genai/models/gemini-nano:generateContent"));
+        assert!(requests[0].to_lowercase().contains("x-goog-api-key: g-secret"));
+        assert!(requests[0].contains("\"aspectRatio\":\"9:16\""));
+    }
+
+    #[tokio::test]
+    async fn a_channel_can_name_its_own_image_model_or_turn_images_off() {
+        let home = tempfile::tempdir().unwrap();
+        crate::server::tests::seed(home.path(), "http://127.0.0.1:9/v1");
+        let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+        let model = "gpt-image-2.6-sunburst";
+        app.db.col_put("providers", "openai", &json!({"id":"openai","enabled":true,"active":true,"base_url":null}), PutOptions::default()).unwrap();
+        // Disabled model: not usable by a channel.
+        app.db.col_put("models", model, &json!({"id":model,"provider_id":"openai","model_type":"image","enabled":false,"active":false}), PutOptions::default()).unwrap();
+        config::store_secret(&app, "provider:openai:api_key", "sk-secret").unwrap();
+        assert!(offer(&app).is_none());
+        assert!(usable(&app, model, true).is_none());
+        let row = app.db.col_get("models", model).unwrap().unwrap();
+        app.db.col_put("models", model, &json!({"id":model,"provider_id":"openai","model_type":"image","enabled":true,"active":true}), PutOptions { expected_version: Some(row.version) }).unwrap();
+        assert_eq!(usable(&app, model, true).unwrap().0, "openai");
+        // An inactive provider stops its models from being used by a channel.
+        let provider = app.db.col_get("providers", "openai").unwrap().unwrap();
+        app.db.col_put("providers", "openai", &json!({"id":"openai","enabled":true,"active":false}), PutOptions { expected_version: Some(provider.version) }).unwrap();
+        assert!(usable(&app, model, true).is_none());
     }
 
     #[tokio::test]

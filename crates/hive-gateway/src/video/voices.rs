@@ -1,6 +1,6 @@
 //! `/api/video/voices`: the voices of the person's ElevenLabs account, a short test of a voice with its effect, and
 //! cloning a voice from a sample.
-use super::{eleven, fx, gemini, media, produce};
+use super::{eleven, fx, gemini, hiveagents, media, produce};
 use crate::config::App;
 use serde_json::{Value, json};
 
@@ -70,20 +70,39 @@ async fn with_effect(audio: Vec<u8>, effect: &str) -> Vec<u8> {
 pub(crate) fn route(app: &App, method: &str, path: &str, body: &[u8]) -> Option<(u16, Value)> {
     let path = path.split('?').next().unwrap_or(path);
     Some(match (method, path) {
-        ("GET", "/api/video/voices") => match gemini::eleven_key(app) {
-            None => (200, json!({"enabled": false, "voices": []})),
-            Some(key) => match block_on(eleven::list_voices(&key)) {
-                Ok(voices) => (200, json!({"enabled": true, "voices": voices})),
-                Err(e) => error(e),
-            },
-        },
+        ("GET", "/api/video/voices") => {
+            let (eleven_key, hive_key) = (gemini::eleven_key(app), hiveagents::key(app));
+            if eleven_key.is_none() && hive_key.is_none() {
+                return Some((200, json!({"enabled": false, "voices": []})));
+            }
+            let mut voices = vec![];
+            let mut failed = None;
+            if let Some(key) = eleven_key {
+                match block_on(eleven::list_voices(&key)) {
+                    Ok(v) => voices = v,
+                    Err(e) => failed = Some(e),
+                }
+            }
+            if let Some(key) = hive_key {
+                match block_on(hiveagents::list_voices(app, &key)) {
+                    Ok(v) => voices.extend(v),
+                    Err(e) => failed = failed.or(Some(e)),
+                }
+            }
+            // One service failing does not hide the voices of the other.
+            match failed {
+                Some(e) if voices.is_empty() => error(e),
+                _ => (200, json!({"enabled": true, "voices": voices})),
+            }
+        }
         ("POST", "/api/video/voices/preview") => {
             let doc: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
             let voice = doc["voice_id"].as_str().unwrap_or_default().trim();
             let text = doc["text"].as_str().unwrap_or_default().trim();
-            let Some(key) = gemini::eleven_key(app) else {
+            let eleven_key = gemini::eleven_key(app);
+            if eleven_key.is_none() && hiveagents::key(app).is_none() {
                 return Some(no_key());
-            };
+            }
             if voice.is_empty() {
                 return Some(error(gemini::ApiError::coded(
                     "Elige una voz para probarla.",
@@ -106,12 +125,13 @@ pub(crate) fn route(app: &App, method: &str, path: &str, body: &[u8]) -> Option<
             let effect = fx::normalize(&settings["fx"], "none");
             // The effect chosen is heard in the test (in the reel it is applied when the audio is assembled).
             match block_on(async {
-                let audio = eleven::synthesize(&key, voice, text, settings).await?;
+                let audio =
+                    hiveagents::speak(app, eleven_key.as_deref(), voice, text, settings).await?;
                 Ok::<_, gemini::ApiError>(with_effect(audio, &effect).await)
             }) {
                 Ok(audio) => (
                     200,
-                    json!({"ok": true, "mime": "audio/mpeg", "audio": base64_encode(&audio)}),
+                    json!({"ok": true, "mime": if hiveagents::is_voice(voice) { "audio/wav" } else { "audio/mpeg" }, "audio": base64_encode(&audio)}),
                 ),
                 Err(e) => error(e),
             }
@@ -138,7 +158,7 @@ pub(crate) fn route(app: &App, method: &str, path: &str, body: &[u8]) -> Option<
     })
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
+pub(super) fn base64_encode(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }

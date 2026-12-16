@@ -440,6 +440,9 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
     if let Some(response) = crate::images::route(app, method, path, req.body())? {
         return Ok(response);
     }
+    if let Some(response) = crate::speech::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
     if let Some(response) = crate::video::route(app, user, method, path, req.body())? {
         return Ok(response);
     }
@@ -489,6 +492,9 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
         return Ok(response);
     }
     if let Some(response) = crate::meetings::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::video::hiveagents::route(app, method, path, req.body()) {
         return Ok(response);
     }
     if let Some(response) = crate::kitten::route(app, method, path, req.body())? {
@@ -1311,7 +1317,7 @@ async fn run_image_tool(
 ) -> Value {
     let folder = crate::documents::folder_of(&context.actor);
     let result =
-        crate::images::execute(app, &context.user, folder.as_deref(), arguments, cancel).await;
+        crate::images::execute(app, &context.user, folder.as_deref(), arguments, &context.thread, cancel).await;
     if result["ok"] != true {
         return result;
     }
@@ -1467,7 +1473,7 @@ async fn drive_turn<P: TurnProvider>(
         .await??;
     if !unseen.is_empty() {
         // The chosen analyzer describes them; without one the person is asked to describe them.
-        match crate::analyzer::describe(&app, &unseen).await {
+        match crate::analyzer::describe_with(&app, &unseen, crate::analyzer::channel_choice(&app, thread.split('/').next().unwrap_or_default(), thread)).await {
             Some(described) => prompt.push_str(&described),
             None => prompt.push_str(&format!(
                 "\n\n(La persona adjuntó {} imagen(es), pero el modelo actual no puede verlas: dilo y pide que las describa.)",

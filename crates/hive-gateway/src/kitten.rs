@@ -658,6 +658,41 @@ async fn synthesize(port: u16, token: String, text: String, voice: String) -> Re
     Ok(json!({"ok":true,"audio":STANDARD.encode(bytes),"mime":"audio/wav"}))
 }
 
+/// The WAV of `text` spoken by the running local voice (`voice`, or the default one).
+pub(crate) async fn speak(app: &App, text: &str, voice: Option<&str>) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+        return Err(format!("Escribe de 1 a {MAX_TEXT_CHARS} caracteres para la voz").into());
+    }
+    let voice = voice
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_VOICE.to_owned());
+    let (port, token) = {
+        let state = app
+            .kitten
+            .inner
+            .lock()
+            .map_err(|_| "Estado de Kitten bloqueado")?;
+        match &state.server {
+            None => {
+                return Err(state
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Kitten TTS aún no está listo".into())
+                    .into());
+            }
+            Some(server) if !server.voices.iter().any(|(id, _)| *id == voice) => {
+                return Err("Voz de Kitten desconocida".into());
+            }
+            Some(server) => (server.port, server.token.clone()),
+        }
+    };
+    let reply = synthesize(port, token, text.to_owned(), voice).await?;
+    let audio = reply["audio"].as_str().ok_or("Kitten no devolvió audio")?;
+    Ok(base64::engine::general_purpose::STANDARD.decode(audio)?)
+}
+
 pub(crate) fn route(
     app: &App,
     method: &str,

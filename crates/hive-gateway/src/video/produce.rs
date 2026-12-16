@@ -4,7 +4,7 @@
 //! clip that every scene keeps.
 #![allow(clippy::too_many_arguments)]
 use super::{
-    StudioError, assert_editable, cards, eleven,
+    StudioError, assert_editable, cards, eleven, hiveagents,
     eleven::Word,
     gemini::{self, ApiError, Reference},
     load, media,
@@ -342,27 +342,29 @@ async fn dress_clip(
         .and_then(|s| s["voice_id"].as_str())
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
-    if let (Some(vid), Some(st), true, Some(key)) = (&voice_id, &settings, voice_ok, &eleven_key)
+    if let (Some(vid), Some(st), true) = (&voice_id, &settings, voice_ok)
         && st["mode"] == "narration"
+        && (hiveagents::is_voice(vid) || eleven_key.is_some())
     {
         job.note(
             "step",
             Some(n),
             &format!(
-                "{tag} · Narrando con la voz «{}» (ElevenLabs {})…",
+                "{tag} · Narrando con la voz «{}» ({} {})…",
                 speaker
                     .as_ref()
                     .and_then(|s| s["voice_name"].as_str())
                     .unwrap_or("del personaje"),
-                text(st, "model_id")
+                if hiveagents::is_voice(vid) { "HiveAgents" } else { "ElevenLabs" },
+                if hiveagents::is_voice(vid) { "" } else { text(st, "model_id") }
             ),
         );
-        match eleven::synthesize(key, vid, dialogue, st).await {
+        match hiveagents::speak(&job.app, eleven_key.as_deref(), vid, dialogue, st).await {
             Ok(line) => match media::mix_dialogue(&bytes, &line, st["volume"].as_f64().unwrap_or(1.0), st["ambient_volume"].as_f64().unwrap_or(0.3)).await {
                 Ok(mixed) => {
                     bytes = mixed;
                     voice_audio = Some(line);
-                    voice_mime = "audio/mpeg";
+                    voice_mime = if hiveagents::is_voice(vid) { "audio/wav" } else { "audio/mpeg" };
                 }
                 Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo poner tu voz en el clip ({}). Se conserva el clip sin ella.", cut(&e.0, 140))),
             },
@@ -377,7 +379,7 @@ async fn dress_clip(
             .unwrap_or("la del personaje")
             .to_owned();
         match (&voice_id, &settings, voice_ok, &eleven_key, &voice_audio) {
-            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) if st["mode"] == "convert" => {
+            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) if st["mode"] == "convert" && !hiveagents::is_voice(vid) => {
                 job.note("step", Some(n), &format!("{tag} · Cambiando la voz de Gemini por «{who}» (ElevenLabs, cambio de voz)…"));
                 match eleven::convert(key, vid, gem_audio, st).await {
                     Ok(conv) => match media::replace_audio(&bytes, &conv, st["volume"].as_f64().unwrap_or(1.0)).await {
@@ -391,7 +393,7 @@ async fn dress_clip(
                     Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo cambiar la voz ({}). Se conserva la voz de Gemini en esta escena.", cut(&e.message, 140))),
                 }
             }
-            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) => {
+            (Some(vid), Some(st), true, Some(key), Some(gem_audio)) if !hiveagents::is_voice(vid) => {
                 // «sync»: YOUR voice (text to speech) fitted word by word to the timing of Gemini's speech, which is where the lips move.
                 job.note("step", Some(n), &format!("{tag} · Generando la voz «{who}» (ElevenLabs {}) y ajustándola palabra por palabra a los labios…", text(st, "model_id")));
                 let attempt: Result<(Vec<u8>, Vec<Word>), String> = async {
@@ -1074,7 +1076,7 @@ async fn produce_scenes(job: &Job) -> Result<(), String> {
     let budget = approved * APPROVAL_TOLERANCE;
     let mut spent = 0.0;
     let total = p["scenes"].as_array().map_or(0, Vec::len);
-    let voice_ok = gemini::eleven_key(&job.app).is_some();
+    let voice_ok = gemini::eleven_key(&job.app).is_some() || hiveagents::key(&job.app).is_some();
     let pending = p["scenes"]
         .as_array()
         .into_iter()
@@ -1340,7 +1342,7 @@ async fn produce_scene(
 async fn run_redub(job: Job, force: bool) {
     let result: Result<(), String> = async {
         let mut p = job.project().map_err(|e| e.message)?;
-        let voice_ok = gemini::eleven_key(&job.app).is_some();
+        let voice_ok = gemini::eleven_key(&job.app).is_some() || hiveagents::key(&job.app).is_some();
         let total = p["scenes"].as_array().map_or(0, Vec::len);
         let targets: Vec<String> = p["scenes"].as_array().into_iter().flatten().filter(|s| can_redub(s) && (force || s["dub_key"].as_str() != Some(dub_key_for(&p, s).as_str()))).filter_map(|s| s["id"].as_str().map(str::to_owned)).collect();
         if !targets.is_empty() {

@@ -107,6 +107,8 @@ pub(crate) struct Incoming {
     pub self_chat: bool,
     pub age_secs: i64,
     pub text: Option<String>,
+    /// The message is a voice note or audio file (it has no words of its own).
+    pub audio: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -174,6 +176,8 @@ impl Gate {
         }
         match message.text.as_deref().map(str::trim) {
             Some(text) if !text.is_empty() => Verdict::Handle(text.to_owned()),
+            // A voice note: the empty text says it is heard, not read.
+            _ if message.audio => Verdict::Handle(String::new()),
             _ => Verdict::Ignore("not text"),
         }
     }
@@ -394,6 +398,7 @@ mod live {
                     .any(|j| j.user == source.chat.user),
             age_secs: (chrono::Utc::now() - ctx.info.timestamp).num_seconds(),
             text: ctx.message.text_content().map(str::to_owned),
+            audio: ctx.message.get_base_message().audio_message.as_option().is_some(),
         };
         let source_chat_user = source.chat.user.to_string();
         let verdict = match gate.lock() {
@@ -414,6 +419,49 @@ mod live {
             ctx.info.push_name.clone()
         };
         tokio::spawn(async move {
+            let voice = {
+                let (host, owner) = (app.clone(), user.clone());
+                tokio::task::spawn_blocking(move || crate::speech::for_channel(&host, &owner, KIND))
+                    .await
+                    .ok()
+            };
+            let mut text = text;
+            let mut heard_voice = false;
+            if text.is_empty() {
+                // A voice note: downloaded, decrypted and transcribed.
+                let said = async {
+                    let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+                    let base = ctx.message.get_base_message();
+                    let audio = base
+                        .audio_message
+                        .as_option()
+                        .ok_or("No pude leer la nota de voz.".to_owned())?;
+                    if audio
+                        .file_length
+                        .is_some_and(|n| n as usize > crate::speech::MAX_AUDIO_BYTES)
+                    {
+                        return Err("La nota de voz pesa más de 20 MB.".to_owned());
+                    }
+                    let mime = audio.mimetype.clone().unwrap_or_else(|| "audio/ogg".into());
+                    let bytes = ctx
+                        .client
+                        .download(audio)
+                        .await
+                        .map_err(|_| "No pude descargar la nota de voz.".to_owned())?;
+                    crate::speech::hear(voice, &bytes, &mime).await
+                }
+                .await;
+                match said {
+                    Ok(heard) => {
+                        heard_voice = true;
+                        text = format!("(nota de voz) {heard}");
+                    }
+                    Err(reason) => {
+                        let _ = ctx.reply(marked(format!("⚠️ {reason}"))).await;
+                        return;
+                    }
+                }
+            }
             let ctx_ref = &ctx;
             let notify = |question: String| async move {
                 let _ = ctx_ref.reply(marked(question)).await;
@@ -433,13 +481,59 @@ mod live {
             };
             let _ = ctx.client.chatstate().send_paused(&chat).await;
             let _ = &id;
-            let formatted = crate::markup::convert(&channels::reply_text(answer), crate::markup::Dialect::WhatsApp);
+            let answer = channels::reply_text(answer);
+            let formatted = crate::markup::convert(&answer, crate::markup::Dialect::WhatsApp);
             for part in channels::chunks(&formatted, MAX_TEXT_CHARS) {
                 if ctx.reply(marked(part)).await.is_err() {
                     break;
                 }
             }
+            if let Some(voice) = &voice
+                && let Some(audio) = crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
+            {
+                let _ = send_voice(&ctx, audio).await;
+            }
         });
+    }
+
+    /// Send a spoken answer: an audio message (a voice note when it is OGG), or a file when WhatsApp would not play
+    /// the format (WAV).
+    async fn send_voice(ctx: &MessageContext, audio: crate::speech::Audio) -> std::result::Result<(), String> {
+        use whatsapp_rust::{
+            media::{AudioOptions, DocumentOptions, audio_message, document_message},
+            upload::UploadOptions,
+            wacore::download::MediaType,
+        };
+        let wav = audio.mime == "audio/wav";
+        let kind = if wav { MediaType::Document } else { MediaType::Audio };
+        let upload = ctx
+            .client
+            .upload(audio.bytes, kind, UploadOptions::default())
+            .await
+            .map_err(|_| "no se pudo subir el audio".to_owned())?;
+        let message = if wav {
+            document_message(
+                upload,
+                DocumentOptions {
+                    mimetype: Some(audio.mime.to_owned()),
+                    file_name: Some(format!("respuesta.{}", audio.ext)),
+                    ..Default::default()
+                },
+            )
+        } else {
+            audio_message(
+                upload,
+                AudioOptions {
+                    mimetype: Some(audio.mime.to_owned()),
+                    ptt: Some(audio.mime.contains("ogg")),
+                    ..Default::default()
+                },
+            )
+        };
+        ctx.send_message(message)
+            .await
+            .map(|_| ())
+            .map_err(|_| "no se pudo enviar el audio".to_owned())
     }
 
     /// Send `text` on our own initiative to every allowed number through the connected client.
@@ -489,6 +583,7 @@ mod tests {
             self_chat: false,
             age_secs: 1,
             text: text.map(str::to_owned),
+            audio: false,
         }
     }
 

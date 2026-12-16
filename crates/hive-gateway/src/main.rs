@@ -30,6 +30,7 @@ mod scheduler;
 mod seed;
 mod server;
 mod slack;
+mod speech;
 mod telegram;
 mod video;
 mod whatsapp;

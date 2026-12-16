@@ -35,6 +35,36 @@ Una tarea programada corre sin nadie delante, así que su resultado quedaba en u
 - Se elige al **crear o editar** la tarea (`POST/PATCH /api/cron`, que valida el valor).
 - **WhatsApp:** fuera de la ventana de 24 h de atención al cliente solo admite plantillas aprobadas, así que un envío iniciado por una tarea puede ser rechazado; se registra como fallo de ese canal. No hay plantillas.
 
+## Voz e imágenes por canal
+
+Cada canal (Telegram, Discord, Slack, WhatsApp Cloud) entiende notas de voz, responde con audio y lee y crea imágenes con **los modelos que la persona habilitó**, sea cual sea el proveedor. Un modelo solo se usa mientras está habilitado, su proveedor está habilitado y activo y tiene clave (la voz local Kitten no necesita clave, pero debe estar en marcha). Si no, el canal lo dice con palabras («El proveedor X de la transcripción no está activo…») y sigue funcionando con texto.
+
+**Qué modelo usa un canal**, en este orden: la configuración del propio canal (secreto `channel:{id}:config`) y, si no dice nada, el predeterminado del sistema (`POST /api/models/{id}/default` con `stt`, `tts`, `vision` o `image`).
+
+| Clave del canal | Efecto |
+|---|---|
+| `stt_model_id` | Modelo que transcribe las notas de voz que llegan (`"none"` lo apaga en ese canal) |
+| `tts_model_id`, `tts_voice_id` | Modelo y voz con los que responde en audio (`"none"` lo apaga) |
+| `voice_reply` | `"when_voice"` (por defecto: responde con audio solo a una nota de voz), `"always"` u `"off"` |
+| `vision_model_id` | Analizador de imágenes propio del canal, cuando el modelo de la conversación no ve |
+| `image_model_id` | Modelo con el que `image_generate` crea imágenes en ese canal (`"none"` las desactiva) |
+
+**Adaptadores** (`speech.rs`, `images.rs`):
+
+| Proveedor | Transcribir | Hablar | Crear imágenes |
+|---|---|---|---|
+| OpenAI, Groq, HiveAgents y proveedores propios con `base_url` | `/audio/transcriptions` | `/audio/speech` (MP3; WAV en Groq y HiveAgents) | OpenAI y HiveAgents: `/images/generations` |
+| Gemini | `generateContent` con audio | `generateContent` con audio de salida (PCM → WAV) | `generateContent` con imagen de salida y proporción |
+| ElevenLabs | Scribe (`/v1/speech-to-text`) | `text-to-speech` (MP3) | — |
+| Kitten (local) | — | WAV | — |
+| NVIDIA | — | — | FLUX (adaptador anterior) |
+| Qwen, MiniMax, Mistral, Anthropic | **sin adaptador**: el canal dice que Hive todavía no lo soporta | | |
+
+- **Notas de voz entrantes:** Telegram (`voice` y `audio`), WhatsApp (`audio`), y los archivos de audio de Discord y Slack. Se descargan con los mismos controles que las imágenes (hosts de confianza, tamaño máximo de 20 MB), se transcriben y el agente recibe el texto marcado como «(nota de voz)». Si no se entiende o no hay modelo, la persona lo sabe y no se llama al agente.
+- **Respuesta hablada:** siempre sale **también el texto**. Solo se habla una respuesta de hasta 1 500 caracteres (sin código ni símbolos de Markdown); una más larga se envía solo escrita, porque una respuesta hablada a medias no sirve. Telegram y WhatsApp la envían como nota de voz cuando el formato es MP3 y como archivo cuando es WAV (no lo reproducen como nota); Discord y Slack la suben como archivo de audio.
+- **Imágenes:** las que llegan ya se leían (el modelo de la conversación las ve o las describe el analizador); `image_generate` ahora funciona con cualquier proveedor de la tabla y se ofrece mientras haya un modelo del sistema o de algún canal que funcione.
+- **Límites declarados:** WhatsApp QR no usa voz todavía (solo la API oficial). La edición de imágenes sigue sin existir. Los adaptadores se comprueban contra servidores locales falsos con el formato documentado de cada API, **no contra los servicios reales** (no hay claves en las pruebas): la primera nota de voz real por proveedor es la validación pendiente.
+
 ## Telegram
 
 Un bot por *long polling* (`getUpdates` / `sendMessage`). Configuración (se guarda como secreto, nunca en la fila):

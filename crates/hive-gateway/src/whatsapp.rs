@@ -211,6 +211,8 @@ pub(crate) async fn broadcast(raw: &str, text: &str) -> channels::Sent {
 /// What a message carries besides words.
 enum Media {
     Image(String),
+    /// A voice note or audio file (its media id).
+    Audio(String),
     Document {
         id: String,
         name: String,
@@ -299,6 +301,90 @@ async fn receive_document(
     .await
     .map_err(|reason| format!("No pude descargar «{name}»: {reason}."))?;
     channels::save_document(&folder, name, mime, &bytes)
+}
+
+/// A voice note sent to the number, downloaded: its bytes and type, or the reason in words.
+async fn download_audio(
+    settings: &Settings,
+    media_id: &str,
+) -> std::result::Result<(Vec<u8>, String), String> {
+    let info = media_info(settings, media_id)
+        .await
+        .ok_or("No pude descargar la nota de voz.")?;
+    if info["file_size"]
+        .as_u64()
+        .is_some_and(|s| s as usize > crate::speech::MAX_AUDIO_BYTES)
+    {
+        return Err("La nota de voz pesa más de 20 MB.".into());
+    }
+    let mime = info["mime_type"].as_str().unwrap_or("audio/ogg").to_owned();
+    let url = media_url(settings, &info).ok_or("No pude descargar la nota de voz.")?;
+    let token = settings.access_token.clone();
+    let bytes = channels::fetch_document(
+        |c| c.get(url).bearer_auth(token),
+        crate::speech::MAX_AUDIO_BYTES,
+    )
+    .await
+    .map_err(|reason| format!("No pude descargar la nota de voz: {reason}."))?;
+    Ok((bytes, mime))
+}
+
+/// Send a spoken answer: an audio message when WhatsApp plays the format (MP3, OGG), a file otherwise (WAV).
+async fn send_voice(
+    client: &reqwest::Client,
+    settings: &Settings,
+    to: &str,
+    audio: &crate::speech::Audio,
+) -> std::result::Result<(), String> {
+    let (content_type, body) = channels::multipart_typed(
+        &[("messaging_product", "whatsapp"), ("type", audio.mime)],
+        "file",
+        &format!("respuesta.{}", audio.ext),
+        audio.mime,
+        &audio.bytes,
+    );
+    let uploaded = client
+        .post(format!(
+            "{}/{}/media",
+            settings.api_base, settings.phone_number_id
+        ))
+        .bearer_auth(&settings.access_token)
+        .header("Content-Type", content_type)
+        .body(body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|_| "error de red con WhatsApp".to_owned())?;
+    let status = uploaded.status();
+    let uploaded: Value = uploaded.json().await.unwrap_or_default();
+    let media_id = uploaded["id"]
+        .as_str()
+        .filter(|_| status.is_success())
+        .ok_or_else(|| format!("WhatsApp no aceptó el audio ({})", status.as_u16()))?;
+    let message = if audio.mime == "audio/wav" {
+        json!({"type":"document","document":{"id":media_id,"filename":format!("respuesta.{}", audio.ext)}})
+    } else {
+        json!({"type":"audio","audio":{"id":media_id}})
+    };
+    let mut body = json!({"messaging_product":"whatsapp","to":to});
+    for (key, value) in message.as_object().into_iter().flatten() {
+        body[key] = value.clone();
+    }
+    let sent = client
+        .post(format!(
+            "{}/{}/messages",
+            settings.api_base, settings.phone_number_id
+        ))
+        .bearer_auth(&settings.access_token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "error de red con WhatsApp".to_owned())?;
+    if sent.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("WhatsApp respondió {}", sent.status().as_u16()))
+    }
 }
 
 /// Send one file to an allowed number: upload it as media, then send a message that points at the media id.
@@ -390,7 +476,36 @@ async fn answer(
     };
     let mut text = text;
     let mut attachments = vec![];
+    let voice = {
+        let (host, owner) = (app.clone(), user.clone());
+        tokio::task::spawn_blocking(move || crate::speech::for_channel(&host, &owner, "whatsapp"))
+            .await
+            .ok()
+    };
+    let mut heard_voice = false;
     match media {
+        Some(Media::Audio(media_id)) => {
+            let said = async {
+                let voice = voice.as_ref().ok_or("No pude preparar la voz.".to_owned())?;
+                let (bytes, mime) = download_audio(&settings, &media_id).await?;
+                crate::speech::hear(voice, &bytes, &mime).await
+            }
+            .await;
+            match said {
+                Ok(heard) => {
+                    heard_voice = true;
+                    text = if text.is_empty() {
+                        format!("(nota de voz) {heard}")
+                    } else {
+                        format!("{text}\n\n(nota de voz) {heard}")
+                    };
+                }
+                Err(reason) => {
+                    let _ = send(&client, &settings, &from, &format!("⚠️ {reason}")).await;
+                    return;
+                }
+            }
+        }
         Some(Media::Image(media_id)) => {
             match download_media(&settings, &media_id).await {
                 Some(image) => attachments.push(image),
@@ -451,8 +566,14 @@ async fn answer(
         reply = turn => reply,
         () = typing => unreachable!("the typing loop never ends"),
     };
-    let formatted = crate::markup::convert(&channels::reply_text(reply), crate::markup::Dialect::WhatsApp);
+    let answer = channels::reply_text(reply);
+    let formatted = crate::markup::convert(&answer, crate::markup::Dialect::WhatsApp);
     let _ = send(&client, &settings, &from, &formatted).await;
+    if let Some(voice) = &voice
+        && let Some(audio) = crate::speech::speak_answer(&app, voice, heard_voice, &answer).await
+    {
+        let _ = send_voice(&client, &settings, &from, &audio).await;
+    }
 }
 
 /// `(status, body)` for a request to `/webhook/whatsapp/{id}`. A string body is sent as plain text.
@@ -542,6 +663,12 @@ pub(crate) async fn handle(app: Arc<App>, request: Request<Vec<u8>>) -> (u16, Va
                                     message["image"]["id"]
                                         .as_str()
                                         .map(|id| Media::Image(id.to_owned())),
+                                ),
+                                Some("audio") => (
+                                    "",
+                                    message["audio"]["id"]
+                                        .as_str()
+                                        .map(|id| Media::Audio(id.to_owned())),
                                 ),
                                 Some("document") => (
                                     message["document"]["caption"]

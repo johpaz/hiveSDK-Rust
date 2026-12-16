@@ -52,6 +52,7 @@ pub(crate) fn ensure(app: &App) -> crate::Result<()> {
             "model_type":"tts","context_window":0,"capabilities":"[\"tts\",\"speech\",\"local\"]",
             "enabled":true,"active":true,"source":"catalog","input_per_1m":null,"output_per_1m":null}),
     )?;
+    hiveagents_voice_models(app)?;
     put_if_absent(
         app,
         "tools",
@@ -68,6 +69,30 @@ pub(crate) fn ensure(app: &App) -> crate::Result<()> {
     migrate_piper(app)
 }
 
+
+/// The speech models of the HiveAgents provider (`POST /v1/audio/speech`; its voices come from `GET /v1/audio/voices`).
+/// They are added only where the provider already exists, so a profile without HiveAgents gets no orphan rows.
+const HIVEAGENTS_VOICE_MODELS: [(&str, &str); 2] = [
+    ("kokoro", "Kokoro (voz, HiveAgents)"),
+    ("qwen3-tts", "Qwen3 TTS (voz, HiveAgents)"),
+];
+
+fn hiveagents_voice_models(app: &App) -> crate::Result<()> {
+    if app.db.col_get("providers", "hiveagents")?.is_none() {
+        return Ok(());
+    }
+    for (id, name) in HIVEAGENTS_VOICE_MODELS {
+        put_if_absent(
+            app,
+            "models",
+            id,
+            json!({"id":id,"provider_id":"hiveagents","name":name,"model_type":"tts","context_window":0,
+                "capabilities":"[\"tts\",\"speech\"]","enabled":true,"active":true,"source":"catalog",
+                "input_per_1m":0,"output_per_1m":0}),
+        )?;
+    }
+    Ok(())
+}
 
 // ─── Los tres especialistas de Google ────────────────────────────────────────
 
@@ -386,5 +411,25 @@ mod tests {
         assert!(is_piper_voice("es_ES-x-1-epoch-low"));
         assert!(!is_piper_voice("es_MX-claude"));
         assert!(!is_piper_voice("lucia"));
+    }
+
+    #[test]
+    fn the_hiveagents_voice_models_are_seeded_only_where_the_provider_exists_and_never_overwritten() {
+        let home = tempfile::tempdir().unwrap();
+        crate::server::tests::seed(home.path(), "http://127.0.0.1:9/v1");
+        let app = App::open(home.path().to_owned()).unwrap();
+        hiveagents_voice_models(&app).unwrap();
+        assert!(app.db.col_get("models", "kokoro").unwrap().is_none(), "sin proveedor no hay filas huérfanas");
+        put_if_absent(&app, "providers", "hiveagents", json!({"id":"hiveagents","category":"llm","enabled":true,"active":true})).unwrap();
+        hiveagents_voice_models(&app).unwrap();
+        let kokoro = app.db.col_get("models", "kokoro").unwrap().unwrap().doc;
+        assert_eq!((kokoro["model_type"].as_str(), kokoro["provider_id"].as_str()), (Some("tts"), Some("hiveagents")));
+        assert!(app.db.col_get("models", "qwen3-tts").unwrap().is_some());
+        // A person's choice stays.
+        let mut mine = kokoro.clone();
+        mine["enabled"] = json!(false);
+        app.db.col_put("models", "kokoro", &mine, PutOptions { expected_version: None }).unwrap();
+        hiveagents_voice_models(&app).unwrap();
+        assert_eq!(app.db.col_get("models", "kokoro").unwrap().unwrap().doc["enabled"], false);
     }
 }
