@@ -4,12 +4,13 @@
     {
       "name": "hivedb-core",
       "version": "0.7.3",
-      "source": "git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917",
-      "vcs_commit": "10fcd921d79872db881914f2e3f45bb3c20ed917",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ba4b2545c863d9c2c7e0fd5dcc1b56a3fc2cb96ea44e44f53fba520661be5383",
+      "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
       "documents": [
         {
-          "url": "https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE",
-          "commit": "10fcd921d79872db881914f2e3f45bb3c20ed917",
+          "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+          "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
         }
       ]
@@ -17,12 +18,13 @@
     {
       "name": "hivedb-index",
       "version": "0.7.3",
-      "source": "git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917",
-      "vcs_commit": "10fcd921d79872db881914f2e3f45bb3c20ed917",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "9cb780ecf7ac0383f660df6e3ca3841d553e3ccaa84ea3a41964fe700621515c",
+      "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
       "documents": [
         {
-          "url": "https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE",
-          "commit": "10fcd921d79872db881914f2e3f45bb3c20ed917",
+          "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+          "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
         }
       ]

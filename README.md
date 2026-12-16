@@ -63,7 +63,7 @@ Conserva el GGUF configurado en los checkpoints; no repite inferencias fallidas.
 
 ### SDK y bindings
 
-Requiere Rust >=1.95, Node >=24 y Python >=3.10. Estos son requisitos de desarrollo: los paquetes finales deberán incluir binarios precompilados para el consumidor.
+Requiere Rust >=1.100, Node >=24 y Python >=3.10. Estos son requisitos de desarrollo: los paquetes finales deberán incluir binarios precompilados para el consumidor.
 
 Desde esta carpeta:
 

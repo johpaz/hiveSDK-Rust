@@ -24,11 +24,12 @@ jobs:
           python-version: '3.10'
       # El gateway enlaza libdbus (llavero del sistema en Linux): sin sus cabeceras y pkg-config,
       # `libdbus-sys` no compila. gateway.yml hace lo mismo dentro de su contenedor (dbus-devel).
+      # Se quita el repositorio de Microsoft de la imagen del runner: no se usa y, cuando responde 403, `apt-get update` falla.
       - name: libdbus (llavero del sistema)
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
-      - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: cargo +1.95.0 check --workspace --all-targets --jobs 2 --locked
-      - run: cargo +1.95.0 test -p hive-agent-core --test durable_handles --test structured_output --jobs 2 --locked
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: cargo +1.100.0 check --workspace --all-targets --jobs 2 --locked
+      - run: cargo +1.100.0 test -p hive-agent-core --test durable_handles --test structured_output --jobs 2 --locked
   # The Windows and macOS desktop backends (computer use) were written from the platform
   # documentation and have only been type-checked from Linux. This is the first time they are
   # compiled and exercised on the real platforms; a failure here is the result of the external test
@@ -79,7 +80,7 @@ jobs:
       # El gateway enlaza libdbus (llavero del sistema en Linux): sin sus cabeceras y pkg-config,
       # `libdbus-sys` no compila. gateway.yml hace lo mismo dentro de su contenedor (dbus-devel).
       - name: libdbus (llavero del sistema)
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
       - run: rustup default 1.100.0
@@ -101,7 +102,7 @@ jobs:
           cargo test -p hive-agent-core --all-features --test services --test browser --test tools --locked
           cargo test -p hive-agent-core --features services --lib services::secrets --locked
       - name: Install poppler (independent PDF reader for cross-checks)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Core with every feature (tools, Office and PDF, Obscura against a fake server, policy, resilience, MCP manager, goals, queue administration)
         run: cargo test -p hive-agent-core --all-features --locked
       - name: Native durable queue, worker and scheduler contracts

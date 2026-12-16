@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "scope": "Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.",
-  "cargo_lock_sha256": "d7c7eb0eb39c6d26fe015d5d814cbe756aeb94fc6abd95054b837c6af3675046",
-  "upstream_sources_sha256": "ecacf2f38f724c5e3d799c3a378a6b149f514750b3b11debf566186bf7811d7e",
+  "cargo_lock_sha256": "a8b07c0f6aba8f3d0b5e79bab438160a2fe6c84d62f973a452cd3c92a5b98aa2",
+  "upstream_sources_sha256": "68b321a135acf0af5eada6bb0e483532170971e9d2248aeebc507f389c85e98e",
   "status": "notice_sources_collected",
   "pending": [],
   "packages": [
@@ -3090,8 +3090,8 @@
     {
       "name": "hivedb-core",
       "version": "0.7.3",
-      "source": "git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917",
-      "checksum_sha256": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ba4b2545c863d9c2c7e0fd5dcc1b56a3fc2cb96ea44e44f53fba520661be5383",
       "declared_license": "Apache-2.0",
       "repository": "https://github.com/johpaz/hive-db",
       "notices": [
@@ -3099,8 +3099,8 @@
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
           "origin": {
             "kind": "pinned_upstream",
-            "url": "https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE",
-            "commit": "10fcd921d79872db881914f2e3f45bb3c20ed917"
+            "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+            "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651"
           }
         }
       ],
@@ -3109,8 +3109,8 @@
     {
       "name": "hivedb-index",
       "version": "0.7.3",
-      "source": "git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917",
-      "checksum_sha256": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "9cb780ecf7ac0383f660df6e3ca3841d553e3ccaa84ea3a41964fe700621515c",
       "declared_license": "Apache-2.0",
       "repository": "https://github.com/johpaz/hive-db",
       "notices": [
@@ -3118,8 +3118,8 @@
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
           "origin": {
             "kind": "pinned_upstream",
-            "url": "https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE",
-            "commit": "10fcd921d79872db881914f2e3f45bb3c20ed917"
+            "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+            "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651"
           }
         }
       ],
@@ -12293,5 +12293,5 @@
       "file": "third_party/notices/ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7.txt"
     }
   ],
-  "notices_sha256": "7b50219e2213ac117b8f073fa9be9a8e8ef862332aa69ab3062ec879faec72ca"
+  "notices_sha256": "686a30c1257247c3d7325b4cc43d7470f9382d50a16fcb2d2ab8fc965595ddac"
 }

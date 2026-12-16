@@ -2,7 +2,7 @@ THIRD-PARTY NOTICES — Hive SDK Rust
 
 Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.
 This mechanical inventory is not a legal compliance certification. Pending items are listed below.
-Cargo.lock SHA-256: d7c7eb0eb39c6d26fe015d5d814cbe756aeb94fc6abd95054b837c6af3675046
+Cargo.lock SHA-256: a8b07c0f6aba8f3d0b5e79bab438160a2fe6c84d62f973a452cd3c92a5b98aa2
 Status: notice_sources_collected
 
 PENDING REVIEW
@@ -634,12 +634,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9: LICENSE-MIT
 
 hivedb-core@0.7.3 — Apache-2.0
-Source: git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917
-  SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4: https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE
+Source: registry+https://github.com/rust-lang/crates.io-index
+  SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4: https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE
 
 hivedb-index@0.7.3 — Apache-2.0
-Source: git+https://github.com/johpaz/hive-db.git?rev=10fcd921d79872db881914f2e3f45bb3c20ed917#10fcd921d79872db881914f2e3f45bb3c20ed917
-  SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4: https://raw.githubusercontent.com/johpaz/hive-db/10fcd921d79872db881914f2e3f45bb3c20ed917/LICENSE
+Source: registry+https://github.com/rust-lang/crates.io-index
+  SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4: https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE
 
 hkdf@0.12.4 — MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
