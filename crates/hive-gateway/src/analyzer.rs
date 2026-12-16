@@ -33,7 +33,7 @@ pub(crate) fn chosen(app: &App) -> Option<(String, String)> {
 /// A channel's own analyzer (`vision_model_id` in its configuration), if it names a model that can see and whose
 /// provider is active with a key; `None` when the channel names none or it does not work (the system's applies).
 pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<(String, String)> {
-    let kind = thread.splitn(3, '/').nth(1)?;
+    let kind = thread.split('/').nth(1)?;
     let raw = crate::channels::channel_config(app, user, kind)
         .ok()
         .flatten()?;

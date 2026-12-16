@@ -133,12 +133,14 @@ pub fn luminance(hex: &str) -> f64 {
     0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
 }
 
+#[cfg(test)]
 pub fn contrast_ratio(a: &str, b: &str) -> f64 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// Whether the text can be read on the background (WCAG: 4.5:1 for body text, 3:1 for the accent).
+#[cfg(test)]
 pub fn issues(id: &Value) -> Vec<&'static str> {
     let get = |k: &str| id[k].as_str().unwrap_or("#000000").to_owned();
     let mut out = vec![];

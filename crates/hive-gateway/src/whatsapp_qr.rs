@@ -127,6 +127,7 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
+    #[cfg(test)]
     pub(crate) fn new(allowed: HashSet<String>) -> Self {
         Self::with(allowed, false, false)
     }

@@ -171,7 +171,7 @@ pub(crate) fn route(
                             .db
                             .col_get("secrets", &format!("channel:{id}:config"))?
                             .is_some();
-                    let state = live_state(app, &channel, &id, &live);
+                    let state = live_state(app, &channel, id, &live);
                     rows.push(json!({"id":id,"type":channel["type"],"enabled":channel["enabled"]==true,"active":channel["active"]==true,"status":state["status"],"error":state["error"],"isConfigured":configured,"voice":channel_choices(app,id)}));
                 }
                 return ok(json!({"channels":rows}));

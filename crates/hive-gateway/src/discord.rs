@@ -575,7 +575,7 @@ async fn session(
                                 && !role_mentions.is_empty()
                             {
                                 if !bot_roles.contains_key(guild) {
-                                    let roles = member_roles(&client, &settings, guild, &bot_id).await;
+                                    let roles = member_roles(client, settings, guild, &bot_id).await;
                                     bot_roles.insert(guild.to_owned(), roles);
                                 }
                                 mentioned = role_mentions.iter().filter_map(Value::as_str).any(|r| bot_roles[guild].iter().any(|own| own == r));

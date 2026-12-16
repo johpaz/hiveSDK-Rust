@@ -88,7 +88,7 @@ fn chosen(app: &App) -> Option<(String, Value)> {
 /// What a channel's own configuration says about images: `Some(id)` its model, `Some("")` turned off, `None` the
 /// system's choice applies.
 pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<String> {
-    let kind = thread.splitn(3, '/').nth(1)?;
+    let kind = thread.split('/').nth(1)?;
     let raw = crate::channels::channel_config(app, user, kind)
         .ok()
         .flatten()?;

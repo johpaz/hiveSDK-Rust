@@ -688,75 +688,6 @@ pub(crate) async fn gemini_speech(
     Ok(as_wav(unb64(&data)))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn audio_tags_are_removed_and_spaces_collapsed() {
-        assert_eq!(
-            strip_audio_tags("[excited] Hola   mundo [curious] ¿qué tal?"),
-            "Hola mundo ¿qué tal?"
-        );
-        assert_eq!(strip_audio_tags("Sin etiquetas"), "Sin etiquetas");
-        assert_eq!(
-            strip_audio_tags(
-                "[a very long tag that does not close properly and keeps going on and on"
-            ),
-            "[a very long tag that does not close properly and keeps going on and on"
-        );
-    }
-
-    #[test]
-    fn a_wav_is_kept_and_raw_pcm_is_wrapped() {
-        let wav = pcm_to_wav(&[0, 1, 2, 3], 24000);
-        assert_eq!(&wav[..4], b"RIFF");
-        assert_eq!(wav.len(), 48);
-        assert_eq!(as_wav(wav.clone()), wav);
-        assert_eq!(&as_wav(vec![0u8; 2000])[..4], b"RIFF");
-    }
-
-    #[test]
-    fn http_errors_explain_what_to_do() {
-        assert!(http_error(402, "", "x").message.contains("saldo"));
-        assert!(!http_error(401, "", "x").retryable);
-        assert!(http_error(403, "{\"error\":{\"message\":\"denied\"}}", "x").retryable);
-        assert!(
-            http_error(
-                429,
-                "{\"error\":{\"message\":\"free_tier quota\"}}",
-                "generar video"
-            )
-            .message
-            .contains("capa gratuita")
-        );
-        assert!(http_error(429, "{\"error\":{\"message\":\"slow down\"}}", "x").retryable);
-        assert!(http_error(503, "", "x").retryable);
-        assert!(
-            http_error(400, "{\"error\":{\"message\":\"bad\"}}", "x")
-                .message
-                .contains("bad")
-        );
-    }
-
-    #[test]
-    fn the_music_request_follows_the_topic_and_the_mood() {
-        let p = music_prompt("Productividad con IA", "tips", "piano cálido", 20.0);
-        assert!(p.contains("Instrumental only, no vocals."));
-        assert!(p.contains("Productividad con IA. tips"));
-        assert!(p.contains("about 20 seconds"));
-        assert!(p.contains("Mood and style requested: piano cálido."));
-        assert!(music_prompt("t", "", "", 500.0).contains("about 120 seconds"));
-    }
-
-    #[test]
-    fn the_mime_is_read_from_the_bytes() {
-        assert_eq!(sniff_mime(&[0xff, 0xd8, 0xff, 0]), "image/jpeg");
-        assert_eq!(sniff_mime(b"RIFF...."), "image/webp");
-        assert_eq!(sniff_mime(b"\x89PNG"), "image/png");
-    }
-}
-
 /// The model that reads the web for «Investigar y escribir» (Gemini with its own Google Search tool).
 pub(crate) const RESEARCH_MODEL: &str = "gemini-3.8-flash";
 /// Only used if Gemini says the model above does not exist for this key.
@@ -825,4 +756,73 @@ pub(crate) fn parse_search(json: &Value) -> (String, Vec<String>) {
     sources.retain(|s| seen.insert(s.clone()));
     sources.truncate(6);
     (notes.trim().to_owned(), sources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_tags_are_removed_and_spaces_collapsed() {
+        assert_eq!(
+            strip_audio_tags("[excited] Hola   mundo [curious] ¿qué tal?"),
+            "Hola mundo ¿qué tal?"
+        );
+        assert_eq!(strip_audio_tags("Sin etiquetas"), "Sin etiquetas");
+        assert_eq!(
+            strip_audio_tags(
+                "[a very long tag that does not close properly and keeps going on and on"
+            ),
+            "[a very long tag that does not close properly and keeps going on and on"
+        );
+    }
+
+    #[test]
+    fn a_wav_is_kept_and_raw_pcm_is_wrapped() {
+        let wav = pcm_to_wav(&[0, 1, 2, 3], 24000);
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(wav.len(), 48);
+        assert_eq!(as_wav(wav.clone()), wav);
+        assert_eq!(&as_wav(vec![0u8; 2000])[..4], b"RIFF");
+    }
+
+    #[test]
+    fn http_errors_explain_what_to_do() {
+        assert!(http_error(402, "", "x").message.contains("saldo"));
+        assert!(!http_error(401, "", "x").retryable);
+        assert!(http_error(403, "{\"error\":{\"message\":\"denied\"}}", "x").retryable);
+        assert!(
+            http_error(
+                429,
+                "{\"error\":{\"message\":\"free_tier quota\"}}",
+                "generar video"
+            )
+            .message
+            .contains("capa gratuita")
+        );
+        assert!(http_error(429, "{\"error\":{\"message\":\"slow down\"}}", "x").retryable);
+        assert!(http_error(503, "", "x").retryable);
+        assert!(
+            http_error(400, "{\"error\":{\"message\":\"bad\"}}", "x")
+                .message
+                .contains("bad")
+        );
+    }
+
+    #[test]
+    fn the_music_request_follows_the_topic_and_the_mood() {
+        let p = music_prompt("Productividad con IA", "tips", "piano cálido", 20.0);
+        assert!(p.contains("Instrumental only, no vocals."));
+        assert!(p.contains("Productividad con IA. tips"));
+        assert!(p.contains("about 20 seconds"));
+        assert!(p.contains("Mood and style requested: piano cálido."));
+        assert!(music_prompt("t", "", "", 500.0).contains("about 120 seconds"));
+    }
+
+    #[test]
+    fn the_mime_is_read_from_the_bytes() {
+        assert_eq!(sniff_mime(&[0xff, 0xd8, 0xff, 0]), "image/jpeg");
+        assert_eq!(sniff_mime(b"RIFF...."), "image/webp");
+        assert_eq!(sniff_mime(b"\x89PNG"), "image/png");
+    }
 }
