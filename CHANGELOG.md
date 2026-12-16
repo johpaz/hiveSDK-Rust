@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+## npm y Python 0.1.1 (2026-12-16)
+
 - **HiveDB desde crates.io.** El motor usa `hivedb-core` y `hivedb-index` 0.7.3 publicados, en lugar de un commit de git.
 - **Rust 1.100 como mínimo** para compilar desde el código fuente (lo exigen esos crates). Los paquetes ya compilados de npm y PyPI no lo necesitan.
 - **Avisos de terceros** al día con las dependencias nuevas (`THIRD_PARTY_NOTICES.txt` e inventario en los paquetes).
