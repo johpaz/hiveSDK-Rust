@@ -11,7 +11,8 @@ function fixture(callback) {
   for (const dir of ['scripts', 'packages/npm', 'third_party']) mkdirSync(path.join(root, dir), { recursive: true });
   copyFileSync(new URL('../../../scripts/package-native.mjs', import.meta.url), path.join(root, 'scripts/package-native.mjs'));
   copyFileSync(new URL('../platforms.json', import.meta.url), path.join(root, 'packages/npm/platforms.json'));
-  const parent = { name: '@fixture/sdk', version: '0.1.0', private: true, license: 'MIT', engines: { node: '>=24' } };
+  const parent = { name: '@fixture/sdk', version: '0.1.0', private: true, license: 'MIT', engines: { node: '>=24' },
+    repository: { type: 'git', url: 'git+https://github.com/fixture/sdk.git' } };
   writeFileSync(path.join(root, 'packages/npm/package.json'), JSON.stringify(parent));
   writeFileSync(path.join(root, 'LICENSE'), 'SDK fixture'); writeFileSync(path.join(root, 'Cargo.lock'), 'locked fixture');
   writeFileSync(path.join(root, 'THIRD_PARTY_NOTICES.txt'), 'third-party fixture');
@@ -40,4 +41,9 @@ test('native packaging rejects modified notices and Cargo.lock drift', () => fix
   let result = run(); assert.notEqual(result.status, 0); assert.match(result.stderr, /THIRD_PARTY_NOTICES_STALE/);
   writeFileSync(path.join(root, 'THIRD_PARTY_NOTICES.txt'), 'third-party fixture'); writeFileSync(path.join(root, 'Cargo.lock'), 'changed');
   result = run(); assert.notEqual(result.status, 0); assert.match(result.stderr, /THIRD_PARTY_NOTICES_STALE/);
+}));
+test('native packaging requires repository.url (npm provenance)', () => fixture(({ root, parent, run }) => {
+  const { repository, ...withoutRepository } = parent;
+  writeFileSync(path.join(root, 'packages/npm/package.json'), JSON.stringify(withoutRepository));
+  const result = run(); assert.notEqual(result.status, 0); assert.match(result.stderr, /REPOSITORY_REQUIRED/);
 }));

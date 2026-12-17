@@ -9,7 +9,7 @@ class OfficeToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(t['name'].startswith('office_') for t in await NativeTools({'root': root}).definitions()))
             tools = NativeTools({'root': root, 'office': {'max_rows_per_sheet': 100}})
             names = [t['name'] for t in await tools.definitions() if t['name'].startswith('office_')]
-            self.assertEqual(names, ['office_read_docx', 'office_write_docx', 'office_read_xlsx', 'office_write_xlsx', 'office_read_pdf', 'office_write_pdf', 'office_read_pptx', 'office_write_pptx'])
+            self.assertEqual(names, ['office_read_docx', 'office_write_docx', 'office_read_xlsx', 'office_write_xlsx', 'office_read_pdf', 'office_write_pdf', 'office_read_pptx', 'office_write_pptx', 'office_edit_docx', 'office_edit_xlsx', 'office_edit_pptx'])
 
             await tools.execute('office_write_docx', {'path': 'docs/a.docx', 'create_dirs': True, 'title': 'Informe',
                 'paragraphs': [{'text': 'Capítulo', 'type': 'title1'}, {'text': 'hola 🦀'}],

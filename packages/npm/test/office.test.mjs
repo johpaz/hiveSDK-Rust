@@ -11,7 +11,7 @@ test('office tools write and read Word, Excel and PowerPoint inside the sandbox'
     assert.ok(!(await new NativeTools({ root }).definitions()).some(tool => tool.name.startsWith('office_')), 'disabled by default');
     const tools = new NativeTools({ root, office: { max_rows_per_sheet: 100 } });
     const names = (await tools.definitions()).map(tool => tool.name).filter(name => name.startsWith('office_'));
-    assert.deepEqual(names, ['office_read_docx', 'office_write_docx', 'office_read_xlsx', 'office_write_xlsx', 'office_read_pdf', 'office_write_pdf', 'office_read_pptx', 'office_write_pptx']);
+    assert.deepEqual(names, ['office_read_docx', 'office_write_docx', 'office_read_xlsx', 'office_write_xlsx', 'office_read_pdf', 'office_write_pdf', 'office_read_pptx', 'office_write_pptx', 'office_edit_docx', 'office_edit_xlsx', 'office_edit_pptx']);
 
     await tools.execute('office_write_docx', { path: 'docs/a.docx', create_dirs: true, title: 'Informe',
       paragraphs: [{ text: 'Capítulo', type: 'title1' }, { text: 'hola 🦀' }], tables: [{ header: true, rows: [{ cells: ['x', 'y'] }, { cells: ['1', '2'] }] }] });
