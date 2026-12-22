@@ -29,6 +29,8 @@ struct Shared {
     screenshot: Arc<Mutex<std::path::PathBuf>>,
     /// Answer the consent dialog with "cancelled" (code 1).
     decline: Arc<std::sync::atomic::AtomicBool>,
+    /// Devices granted by the dialog (1 keyboard, 2 pointer); 3 unless a test shares the screen only.
+    granted: Arc<std::sync::atomic::AtomicU32>,
 }
 
 fn request_path(header: &Header<'_>, options: &Opts) -> OwnedObjectPath {
@@ -144,10 +146,11 @@ impl RemoteDesktop {
         let path = request_path(&header, &options);
         self.0.log.lock().unwrap().push("Start".into());
         let spawner = connection.clone();
-        let (connection, reply, decline) = (
+        let (connection, reply, decline, granted) = (
             connection.clone(),
             path.clone(),
             self.0.decline.load(std::sync::atomic::Ordering::SeqCst),
+            self.0.granted.load(std::sync::atomic::Ordering::SeqCst),
         );
         spawner
             .executor()
@@ -164,7 +167,7 @@ impl RemoteDesktop {
                         &reply,
                         0,
                         HashMap::from([
-                            ("devices", Variant::from(3u32)),
+                            ("devices", Variant::from(granted)),
                             ("streams", streams),
                             ("restore_token", Variant::from("token-from-portal")),
                         ]),
@@ -351,6 +354,7 @@ async fn the_portal_flow_grants_input_maps_coordinates_and_remembers_consent() {
         log: Arc::default(),
         screenshot: Arc::new(Mutex::new(shot_path.clone())),
         decline: Arc::default(),
+        granted: Arc::new(std::sync::atomic::AtomicU32::new(3)),
     };
     let service = zbus::connection::Builder::session()
         .unwrap()
@@ -485,6 +489,39 @@ async fn the_portal_flow_grants_input_maps_coordinates_and_remembers_consent() {
         "{log:?}"
     );
     second.close().await;
+
+    // The screen is shared but "remote interaction" is left off: input was asked for, so a clear
+    // error now (not a refusal at every click later), and the remembered grant is forgotten so the
+    // dialog shows again next time.
+    shared.granted.store(0, std::sync::atomic::Ordering::SeqCst);
+    shared.log.lock().unwrap().clear();
+    std::fs::write(&token_file, "token-from-portal").unwrap();
+    let view_only = tools(
+        json!({"backend":"portal","allow_input":true,"start_timeout_ms":8000,"restore_token_path":token_file}),
+        dir.path(),
+    )
+    .await;
+    let error = run(&view_only, "computer_mouse_move", json!({"x":1,"y":1}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("remote interaction"), "{error}");
+    assert!(!token_file.exists(), "the limited grant is not remembered");
+    assert!(
+        !shared.log.lock().unwrap().iter().any(|l| l.starts_with("motion")),
+        "nothing was sent"
+    );
+    view_only.close().await;
+    // Screenshots alone do not need input, so sharing the screen only is fine for them.
+    std::fs::write(&shot_path, png(192, 108)).unwrap();
+    let screen_only = tools(
+        json!({"backend":"portal","start_timeout_ms":8000}),
+        dir.path(),
+    )
+    .await;
+    run(&screen_only, "computer_screenshot", json!({})).await.unwrap();
+    screen_only.close().await;
+    shared.granted.store(3, std::sync::atomic::Ordering::SeqCst);
 
     // The person says no to the desktop's dialog: a clear error, nothing is retried or sent.
     shared

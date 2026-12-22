@@ -2,7 +2,11 @@
 //!
 //! This sees and drives the X server it connects to. Under a Wayland session that is XWayland,
 //! which only holds the X11 applications, so Wayland sessions use the portal backend instead.
-use super::{Button, ComputerPolicy, Shot, encode_png, keys};
+//!
+//! The pointer space is the root window, which spans every monitor; the monitors come from RandR
+//! (`GetMonitors`), and a server without RandR is one monitor covering the root. X11 coordinates
+//! are physical pixels, so a monitor's pixel size is its size.
+use super::{Button, ComputerPolicy, Monitor, Shot, encode_png, keys};
 use crate::{Error, Result};
 use std::{
     sync::{Arc, Mutex},
@@ -11,6 +15,8 @@ use std::{
 use x11rb::{
     connection::Connection,
     protocol::{
+        randr::ConnectionExt as _,
+        screensaver::ConnectionExt as _,
         xproto::{self, ConnectionExt as _, ImageFormat, ImageOrder},
         xtest::ConnectionExt as _,
     },
@@ -62,7 +68,7 @@ impl X11 {
         })
     }
 
-    pub(super) fn size(&self) -> Result<(u32, u32)> {
+    fn root_size(&self) -> Result<(u32, u32)> {
         let geometry = self
             .conn
             .get_geometry(self.root)
@@ -72,17 +78,95 @@ impl X11 {
         Ok((u32::from(geometry.width), u32::from(geometry.height)))
     }
 
-    pub(super) async fn screenshot(&self) -> Result<Shot> {
+    /// From the MIT-SCREEN-SAVER extension; `None` on a server without it.
+    pub(super) fn idle_ms(&self) -> Option<u64> {
+        let info = self
+            .conn
+            .screensaver_query_info(self.root)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(u64::from(info.ms_since_user_input))
+    }
+
+    pub(super) async fn monitors(&self) -> Result<Vec<Monitor>> {
+        let root = self.root_size()?;
+        let whole = || Monitor {
+            id: "screen".into(),
+            name: "Pantalla".into(),
+            x: 0,
+            y: 0,
+            width: root.0,
+            height: root.1,
+            pixel_width: root.0,
+            pixel_height: root.1,
+            primary: true,
+        };
+        // No RandR (some nested or virtual servers): the root is the one monitor.
+        let Ok(reply) = self
+            .conn
+            .randr_get_monitors(self.root, true)
+            .map_err(err)
+            .and_then(|cookie| cookie.reply().map_err(err))
+        else {
+            return Ok(vec![whole()]);
+        };
+        let mut monitors = Vec::new();
+        for info in reply.monitors {
+            let name = self
+                .conn
+                .get_atom_name(info.name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                .unwrap_or_else(|| format!("monitor-{}", monitors.len()));
+            let (x, y) = (info.x.max(0) as u32, info.y.max(0) as u32);
+            // Clip to the root, which is all XTEST and GetImage can reach.
+            let width = u32::from(info.width).min(root.0.saturating_sub(x));
+            let height = u32::from(info.height).min(root.1.saturating_sub(y));
+            if width == 0 || height == 0 {
+                continue;
+            }
+            monitors.push(Monitor {
+                id: name.clone(),
+                name,
+                x,
+                y,
+                width,
+                height,
+                pixel_width: width,
+                pixel_height: height,
+                primary: info.primary,
+            });
+        }
+        if monitors.is_empty() {
+            monitors.push(whole());
+        }
+        Ok(monitors)
+    }
+
+    pub(super) async fn capture(&self, monitor: &Monitor) -> Result<Shot> {
         let conn = self.conn.clone();
         let root = self.root;
+        let to16 = |v: u32| i16::try_from(v).map_err(|_| err("monitor outside the X11 range"));
+        let (x, y) = (to16(monitor.x)?, to16(monitor.y)?);
+        let (w, h) = (
+            u16::try_from(monitor.width).map_err(|_| err("monitor too large"))?,
+            u16::try_from(monitor.height).map_err(|_| err("monitor too large"))?,
+        );
         tokio::task::spawn_blocking(move || -> Result<Shot> {
-            let geometry = conn.get_geometry(root).map_err(err)?.reply().map_err(err)?;
-            let (w, h) = (geometry.width, geometry.height);
             let image = conn
-                .get_image(ImageFormat::Z_PIXMAP, root, 0, 0, w, h, !0)
+                .get_image(ImageFormat::Z_PIXMAP, root, x, y, w, h, !0)
                 .map_err(err)?
                 .reply()
-                .map_err(err)?;
+                .map_err(|e| {
+                    // XWayland keeps no picture of the desktop: its root cannot be read.
+                    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
+                        err("this is a Wayland session, where X11 (XWayland) cannot capture the screen; use the portal backend (or auto)")
+                    } else {
+                        err(e)
+                    }
+                })?;
             let setup = conn.setup();
             let bits = setup
                 .pixmap_formats

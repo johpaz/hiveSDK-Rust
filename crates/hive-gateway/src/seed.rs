@@ -37,6 +37,7 @@ fn put_if_absent(app: &App, collection: &str, id: &str, doc: Value) -> crate::Re
 /// Add what is missing and migrate Piper. Safe to run at every boot.
 pub(crate) fn ensure(app: &App) -> crate::Result<()> {
     let at = now();
+    crate::coordinator::update_prompts(app)?;
     put_if_absent(
         app,
         "providers",

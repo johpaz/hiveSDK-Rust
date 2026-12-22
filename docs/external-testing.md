@@ -37,19 +37,21 @@ Genera `external-report.json` (plataforma, versiones, qué corrió y cómo acab�
 Requisitos: Rust (el del repositorio, `rust-toolchain.toml`). El código está en `crates/hive-core/src/tools/computer/win.rs` y `mac.rs`.
 
 1. **Compila primero** en el sistema real: `cargo build -p hive-agent-core --features computer-use --examples`. Si falla, el error es la prueba más valiosa: envíalo entero.
-2. **Captura (no toca nada):**
+2. **Monitores (no toca nada):** `cargo run -p hive-agent-core --features computer-use --example computer_demo -- screens` → lista cada monitor con su id, posición, tamaño y píxeles (`*` = principal). Comprueba que están todos, que el principal es el correcto y, en HiDPI/Retina, que `pixels` es mayor que `size`.
+3. **Captura (no toca nada):**
    `cargo run -p hive-agent-core --features computer-use --example computer_demo -- screenshot shot.png`
    Imprime el backend y los tamaños; abre `shot.png` en la carpeta temporal que indica. Debe ser tu pantalla real.
    - **macOS:** la primera vez pedirá **Grabación de pantalla** (Ajustes del Sistema → Privacidad y seguridad). Concédelo a la aplicación desde la que ejecutas (la terminal) y **reinicia esa aplicación**. Sin el permiso, el sistema devuelve una imagen vacía sin avisar; el backend lo comprueba antes y lo dice.
-   - **Windows:** captura todo el escritorio virtual (todos los monitores). Una pantalla de UAC o de bloqueo no se puede capturar y debe dar un error claro.
-3. **Entrada (mueve tu ratón y escribe: ten un documento vacío abierto y enfocado):** añade `--allow-input`.
+   - **Windows:** captura solo el monitor principal. Una pantalla de UAC o de bloqueo no se puede capturar y debe dar un error claro.
+   - Con dos monitores, repite con `--screen ID` (un id de `screens`): la captura debe ser **ese** monitor y nada del otro.
+4. **Entrada (mueve tu ratón y escribe: ten un documento vacío abierto y enfocado):** añade `--allow-input`.
    - `... -- --allow-input move 400 300` → el puntero debe ir al punto equivalente de la captura (las coordenadas son de la captura reducida a 1280).
    - `... -- --allow-input click 400 300`
    - `... -- --allow-input type "hola"` y `... -- --allow-input key ctrl+a`
    - **macOS:** necesita **Accesibilidad** para la aplicación que ejecuta; sin él los eventos se descartan en silencio (el backend lo comprueba al conectar).
    - **Windows:** una ventana que corre como administrador ignora la entrada de un proceso sin elevar.
-4. **Qué comprobar y anotar:** ¿el clic cae donde debe con 1, 2 monitores y pantallas HiDPI/Retina? ¿`type` escribe tildes, `ñ` y emojis? ¿`ctrl+c`/`cmd+c`, flechas, F5? (En macOS, `ctrl+...` es la tecla Control; el atajo normal es `super+...`.) ¿Se queda alguna tecla o botón «pegado» tras un error?
-5. **Multi-monitor:** Windows usa el escritorio virtual completo; macOS, solo la pantalla principal; X11, toda la raíz; en Wayland, **la pantalla que la persona elige en el diálogo del portal**.
+5. **Qué comprobar y anotar:** ¿el clic cae donde debe con 1, 2 monitores y pantallas HiDPI/Retina? ¿`type` escribe tildes, `ñ` y emojis? ¿`ctrl+c`/`cmd+c`, flechas, F5? (En macOS, `ctrl+...` es la tecla Control; el atajo normal es `super+...`.) ¿Se queda alguna tecla o botón «pegado» tras un error?
+6. **Multi-monitor:** con `--screen ID`, `move 0 0` debe llevar el puntero a la esquina superior izquierda de **ese** monitor (y no del principal), también si está a la izquierda o encima del principal (coordenadas negativas en Windows y macOS). En Wayland el monitor se elige en el diálogo del portal.
 
 **Devuelve:** sistema y versión, resultado de cada paso, texto de los errores.
 

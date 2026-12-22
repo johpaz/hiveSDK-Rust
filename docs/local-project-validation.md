@@ -1,20 +1,20 @@
-# Cómo probar el SDK con el proyecto local
+# How to test the SDK with the local project
 
-## Objetivo y alcance
+## Goal and scope
 
-Validar el SDK nuevo con datos/tareas del proyecto local, con bases nuevas, un único coordinador y gasto explícitamente acotado. En este workspace el proyecto de referencia es ../hive. No se modifica su UI, configuración, node_modules ni bases existentes.
+Validate the new SDK with data/tasks of the local project, with new databases, a single coordinator and explicitly bounded spend. In this workspace the reference project is ../hive. Its UI, configuration, node_modules and existing databases are not modified.
 
-Hay tres etapas diferentes:
+There are three different stages:
 
-1. **Consumidor instalado + datos locales, sin gasto:** disponible y probado con [el ejemplo ejecutable](../examples/local-project-validation.mjs). Lee solo name/version del package.json del proyecto y usa un proveedor determinista.
-2. **Mismo consumidor con modelo real:** listo para ejecutar cuando se elijan endpoint/modelo/credenciales y presupuesto. No se ha ejecutado aquí.
-3. **Flujo de negocio del backend:** necesita un adaptador de prueba. Leer package.json no demuestra que AgentService, canales o toda la aplicación estén integrados.
+1. **Installed consumer + local data, no spend:** available and tested with [the executable example](../examples/local-project-validation.mjs). It only reads name/version from the project's package.json and uses a deterministic provider.
+2. **The same consumer with a real model:** ready to run once an endpoint/model/credentials and a budget are chosen. It has not been run here.
+3. **Backend business flow:** needs a test adapter. Reading package.json does not prove that AgentService, channels or the whole application are integrated.
 
-Consultar [avance y pendientes](progress-2026-11-10.md) para la fotografía de entrega.
+See [progress and pending items](progress-2026-11-10.md) for the delivery snapshot.
 
-## 1. Preparar un consumidor independiente
+## 1. Prepare an independent consumer
 
-Comandos para bash en Linux x64, con node/npm de Node >=24 activos. Usar un directorio nuevo fuera del proyecto; no ejecutar npm install dentro de Hive. No hace falta compilar Rust ni instalar Bun para este consumidor.
+Commands for bash on Linux x64, with node/npm of Node >=24 active. Use a new directory outside the project; do not run npm install inside Hive. There is no need to compile Rust or install Bun for this consumer.
 
 ```bash
 export HIVE_SDK_ROOT='/home/johnpaez/Documentos/Agents/Hive/hiveSDK-Rust'
@@ -41,138 +41,138 @@ npm install --offline --ignore-scripts --omit=optional --no-audit --no-fund \
 cp "$HIVE_SDK_ROOT/examples/local-project-validation.mjs" "$HIVE_TEST_ROOT/validate.mjs"
 ```
 
-Se instala el facade y el binding correcto de forma explícita porque todavía no están publicados. La importación se resuelve desde los node_modules del consumidor, sin usar el binding debug del checkout. En macOS, Windows o ARM64 este procedimiento queda pendiente de los binarios y validaciones de esas plataformas.
+The facade and the right binding are installed explicitly because they were not yet published when this procedure was written (the published packages can now be installed with `npm install @johpaz/hive-sdk-rust`). The import is resolved from the consumer's node_modules, without using the checkout's debug binding. On macOS, Windows or ARM64 this procedure is pending the binaries and validations of those platforms.
 
-## 2. Ejecutar la primera prueba sin gasto
+## 2. Run the first test with no spend
 
 ```bash
 HIVE_VALIDATION_MODE=offline node "$HIVE_TEST_ROOT/validate.mjs"
 ```
 
-Salida esperada:
+Expected output:
 
 ```json
 {"passed":true,"mode":"offline","report":"/tmp/hive-sdk-local.XXXXXX/run-XXXXXX/report.json"}
 ```
 
-El nombre real del directorio varía. Cada invocación crea run-*/db y report.json nuevos; no reutiliza ni borra una base previa. Las identidades de tenant/agente/sesión son propias de la prueba. El ejemplo rechaza un HIVE_TEST_ROOT situado dentro del proyecto que se está leyendo.
+The real name of the directory varies. Each invocation creates a new run-*/db and report.json; it does not reuse or delete an earlier database. The tenant/agent/session identities belong to the test. The example rejects a HIVE_TEST_ROOT located inside the project being read.
 
-El criterio de éxito es:
+The success criterion is:
 
-- Paquete instalado y binding nativo cargados; versión/ruta/hash registrados.
-- Tool leer_proyecto ejecutada exactamente una vez, devolviendo solo name/version del manifiesto configurado. No importa módulos ni inicializa Hive.
-- Resultado completed, JSON igual a esos campos y exactamente dos llamadas al proveedor determinista.
-- Presupuesto raíz con dos llamadas/una tool; reapertura de Agent sobre el mismo store y conservación de su respuesta sin otra inferencia.
-- passed=true y proceso con salida 0. Un fallo produce salida distinta de cero; si el flujo llegó a abrir su directorio de ejecución, guarda su reporte.
+- The installed package and native binding are loaded; version/path/hash are recorded.
+- The tool leer_proyecto is executed exactly once, returning only the name/version of the configured manifest. It imports no modules and does not initialize Hive.
+- Result completed, JSON equal to those fields and exactly two calls to the deterministic provider.
+- A root budget with two calls/one tool; reopening of the Agent on the same store and keeping its response without another inference.
+- passed=true and a process exit of 0. A failure produces a non-zero exit; if the flow got as far as opening its run directory, it saves its report.
 
-En offline, input_tokens=2 y output_tokens=2 son valores sintéticos suministrados por el fixture. No representan tokens del proyecto ni consumo de un modelo. La reapertura comprobada es la de Agent dentro del mismo proceso; no es una prueba de caída/reinicio del proceso ni de recuperación de efectos inciertos.
+In offline mode, input_tokens=2 and output_tokens=2 are synthetic values supplied by the fixture. They do not represent the project's tokens or a model's consumption. The reopening verified is that of the Agent within the same process; it is not a test of a crash/restart of the process or of recovery from uncertain effects.
 
-No borrar el directorio indicado hasta revisar el reporte. Si se desea conservar evidencia después de limpiar /tmp, copiar manualmente el report.json a un directorio de resultados elegido, junto con los hashes de los artefactos usados. El ejemplo conserva también su base de prueba para diagnóstico; no hay limpieza automática de esos resultados.
+Do not delete the indicated directory until you have reviewed the report. If you want to keep evidence after cleaning /tmp, copy report.json manually to a chosen results directory, together with the hashes of the artifacts used. The example also keeps its test database for diagnosis; there is no automatic cleanup of those results.
 
-## 3. Probar un proveedor real
+## 3. Test a real provider
 
-El ejemplo soporta un endpoint compatible con Chat Completions y tools. Para Anthropic/Gemini nativos se debe preparar un caso usando sus clases y contratos específicos; cambiar solo la URL no los vuelve Chat Completions.
+The example supports an endpoint compatible with Chat Completions and tools. For native Anthropic/Gemini a case must be prepared using their specific classes and contracts; changing only the URL does not make them Chat Completions.
 
-Configurar en esta shell o en un archivo privado externo al proyecto:
+Configure in this shell or in a private file outside the project:
 
-| Variable | Valor necesario |
+| Variable | Required value |
 | --- | --- |
-| HIVE_VALIDATION_MODEL | Identificador explícito de un modelo que soporte tools y los límites elegidos. |
-| HIVE_PROVIDER_BASE_URL | Base HTTP(S) del endpoint compatible, incluyendo su prefijo /v1 cuando corresponda. |
-| HIVE_PROVIDER_API_KEY | Solo si ese endpoint requiere autenticación. No se recupera del Hive existente. |
-| HIVE_OUTPUT_TOKEN_PARAMETER | max_completion_tokens por defecto; elegir max_tokens explícitamente si el endpoint requiere ese nombre. No hay fallback con otra solicitud. |
+| HIVE_VALIDATION_MODEL | An explicit identifier of a model that supports tools and the chosen limits. |
+| HIVE_PROVIDER_BASE_URL | HTTP(S) base of the compatible endpoint, including its /v1 prefix when applicable. |
+| HIVE_PROVIDER_API_KEY | Only if that endpoint requires authentication. It is not retrieved from the existing Hive. |
+| HIVE_OUTPUT_TOKEN_PARAMETER | max_completion_tokens by default; explicitly choose max_tokens if the endpoint requires that name. There is no fallback with another request. |
 
-Esta etapa envía al endpoint la conversación de prueba, definición de tool y los campos name/version. Elegir primero modelo y endpoint; no hay un modelo predeterminado que pueda generar gasto accidentalmente. No hay que poner credenciales en el código, los reportes ni el historial de comandos. El ejemplo no vuelca variables/cabeceras y redacta la API key configurada en el mensaje de error.
+This stage sends the endpoint the test conversation, the tool definition and the name/version fields. Choose the model and endpoint first; there is no default model that could generate accidental spend. Credentials must not be put in the code, the reports or the command history. The example does not dump variables/headers and redacts the configured API key in the error message.
 
-Con las variables configuradas:
+With the variables configured:
 
 ```bash
 HIVE_VALIDATION_MODE=live node "$HIVE_TEST_ROOT/validate.mjs"
 ```
 
-Opcionalmente, Node 24 puede leer variables de un archivo privado creado por el operador:
+Optionally, Node 24 can read variables from a private file created by the operator:
 
 ```bash
-HIVE_VALIDATION_MODE=live node --env-file=/ruta/privada/hive-sdk-test.env "$HIVE_TEST_ROOT/validate.mjs"
+HIVE_VALIDATION_MODE=live node --env-file=/private/path/hive-sdk-test.env "$HIVE_TEST_ROOT/validate.mjs"
 ```
 
-Los límites del ejemplo son:
+The example's limits are:
 
-| Control | Valor |
+| Control | Value |
 | --- | --- |
-| Llamadas al modelo | 2, en Agent y Objective |
-| Intentos de tool | 1 |
-| Salida solicitada por llamada | 128 tokens |
-| Salida agregada | 256 tokens |
-| Entrada + salida reportadas | 1024 tokens, comprobación según el uso recibido |
-| Tiempo | 20 segundos por turno/objetivo; timeout HTTP de 10 segundos |
-| Contexto neutral | 16384 bytes |
+| Model calls | 2, in Agent and Objective |
+| Tool attempts | 1 |
+| Output requested per call | 128 tokens |
+| Aggregate output | 256 tokens |
+| Reported input + output | 1024 tokens, checked according to the usage received |
+| Time | 20 seconds per turn/objective; HTTP timeout of 10 seconds |
+| Neutral context | 16384 bytes |
 
-Estos son límites técnicos, no un máximo garantizado en dinero. El proveedor debe respetar caps y reportar uso; la entrada en bytes no equivale a su tokenizador. Elegir un presupuesto económico antes de llamar y contrastar uso/costo con el proveedor. Un modelo que no respete el prompt, omita la tool, produzca JSON inválido o exceda límites falla la aceptación; no se le pide reparar automáticamente ni se cambia de endpoint/modelo para repetir.
+These are technical limits, not a guaranteed maximum in money. The provider must respect caps and report usage; input in bytes is not equivalent to its tokenizer. Choose an economic budget before calling and compare usage/cost with the provider. A model that does not follow the prompt, omits the tool, produces invalid JSON or exceeds limits fails acceptance; it is not asked to repair automatically and the endpoint/model is not changed to repeat.
 
-Cada comando crea otro objetivo con otro presupuesto. Repetirlo manualmente puede generar gasto adicional. El ejemplo no hace bucles de pruebas ni reintentos de proveedor. Un fallo de red puede dejar consumo incierto: conservar su reporte/base e inspeccionar antes de decidir otra llamada; ver [checkpoints](checkpoints.md).
+Each command creates another objective with another budget. Repeating it manually may generate additional spend. The example does no test loops or provider retries. A network failure may leave consumption uncertain: keep its report/database and inspect before deciding on another call; see [checkpoints](checkpoints.md).
 
-## 4. Conectar un flujo del backend local
+## 4. Connect a local backend flow
 
-Hive declara Bun >=1.4.4 y su servicio actual está en packages/core/src/agent/service.ts, con su agent-loop.ts. La compatibilidad directa de este SDK con Bun no está validada. Para el piloto se propone un proceso Node >=24 separado; este puente aún no está implementado.
+Hive declares Bun >=1.4.4 and its current service is in packages/core/src/agent/service.ts, with its agent-loop.ts. Direct compatibility of this SDK with Bun is not validated. For the pilot a separate Node >=24 process is proposed; this bridge is not yet implemented.
 
 ```mermaid
 flowchart LR
-  H[Solicitud de prueba del backend Hive] --> N[Proceso Node 24]
-  N --> R[SDK y motor Rust]
-  R --> P[Proveedor elegido]
-  N --> T[Callback de negocio acotado]
+  H[Hive backend test request] --> N[Node 24 process]
+  N --> R[SDK and Rust engine]
+  R --> P[Chosen provider]
+  N --> T[Bounded business callback]
 ```
 
-Procedimiento:
+Procedure:
 
-1. Elegir una operación de negocio pequeña, verificable y de lectura. Preparar entradas y resultado esperado antes de invocar un modelo.
-2. Crear una entrada de prueba del backend/CLI que envíe una solicitud al consumidor Node; stdout puede devolver JSON con run_id, status, content, stop_reason, stats y elapsed_ms, dejando diagnóstico en stderr. Las credenciales quedan en configuración del proceso.
-3. Registrar como tools callbacks de dominio o endpoints locales de prueba con JSON Schema explícito. Sus dependencias y datos deben ser de prueba; no importar el bootstrap/index global de Hive para leer un dato aislado.
-4. Usar un único Agent como coordinador, bajo un Objective por tarea. Evitar anidar el agent loop anterior dentro de una tool: sus llamadas no quedarían automáticamente dentro del mismo presupuesto Rust. Revisores, resúmenes, delegación y triggers permanecen desactivados en el primer caso.
-5. Guardar el resultado con la misma estructura de evidencia y comprobarlo contra el resultado esperado. Habilitar otras tareas únicamente después de que esa prueba pase.
+1. Choose a small, verifiable, read-only business operation. Prepare the inputs and expected result before invoking a model.
+2. Create a backend/CLI test entry that sends a request to the Node consumer; stdout can return JSON with run_id, status, content, stop_reason, stats and elapsed_ms, leaving diagnostics on stderr. Credentials stay in the process configuration.
+3. Register domain callbacks or local test endpoints as tools with an explicit JSON Schema. Their dependencies and data must be test ones; do not import Hive's global bootstrap/index to read an isolated datum.
+4. Use a single Agent as coordinator, under one Objective per task. Avoid nesting the previous agent loop inside a tool: its calls would not automatically fall within the same Rust budget. Reviewers, summaries, delegation and triggers stay disabled in the first case.
+5. Save the result with the same evidence structure and check it against the expected result. Enable other tasks only after that test passes.
 
-No es un cambio de imports ni una migración de la base anterior. No ejecutar bun run dev para este piloto: en el proyecto local ese script construye la UI y arranca el flujo completo. La incorporación efectiva al backend se hará en un cambio posterior, con esa entrada de prueba concreta.
+This is not an import change or a migration of the previous database. Do not run bun run dev for this pilot: in the local project that script builds the UI and starts the whole flow. The actual incorporation into the backend will be done in a later change, with that concrete test entry.
 
-## 5. Matriz de aceptación antes de ampliar uso
+## 5. Acceptance matrix before expanding use
 
-La primera fila está ejecutada; las siguientes describen el trabajo de aceptación que falta en la integración real.
+The first row has been executed; the following ones describe the acceptance work still missing in the real integration.
 
-| Caso | Qué comprobar |
+| Case | What to check |
 | --- | --- |
-| Consumidor offline del manifiesto | completed; datos correctos; dos llamadas simuladas; una tool; historial reabierto. Ejecutado en Node 24. |
-| Mismo caso con modelo real | Mismo resultado/efecto, uso medible, latencia y presupuesto respetados. Pendiente. |
-| Tarea de negocio de lectura | Resultado validado con datos de prueba y sin UI/bases anteriores. Adaptador pendiente. |
-| Límite intencional | Reducir el presupuesto de un caso separado; ninguna llamada/efecto fuera del límite. No reparar reiniciando otro objetivo automáticamente. |
-| Cancelación/error de proveedor | Detener nuevos despachos, conservar estado conocido y señalar incertidumbre. No reintentar por defecto. |
-| Persistencia tras reinicio real | Reabrir una base creada por el SDK, mismos IDs/configuración, callbacks registrados de nuevo y uso durable conservado. El ejemplo inicial no implementa este reinicio. |
-| Tool con efecto externo | Exponer execution_id como clave de idempotencia en la integración y reconciliar un resultado incierto antes de continuar. No habilitar escrituras en el primer caso. |
-| Concurrencia | Agentes/sesiones diferenciados, mismo presupuesto raíz cuando comparten tarea y rechazo CAS antes de duplicar efectos. |
+| Offline consumer of the manifest | completed; correct data; two simulated calls; one tool; reopened history. Executed on Node 24. |
+| The same case with a real model | The same result/effect, measurable usage, latency and budget respected. Pending. |
+| Read-only business task | Result validated with test data and without the UI/earlier databases. Adapter pending. |
+| Intentional limit | Reduce the budget of a separate case; no call/effect outside the limit. Do not repair by automatically restarting another objective. |
+| Cancellation/provider error | Stop new dispatches, keep known state and flag uncertainty. Do not retry by default. |
+| Persistence after a real restart | Reopen a database created by the SDK, same IDs/configuration, callbacks registered again and durable usage preserved. The initial example does not implement this restart. |
+| Tool with an external effect | Expose execution_id as an idempotency key in the integration and reconcile an uncertain result before continuing. Do not enable writes in the first case. |
+| Concurrency | Distinct agents/sessions, the same root budget when they share a task and CAS rejection before duplicating effects. |
 
-Los tests del SDK ya cubren controles de este tipo con fixtures; eso no sustituye probar los callbacks y servicios reales del proyecto. Ver [validación](validation.md), [presupuestos](budgets.md) y [API asíncrona](async-storage.md).
+The SDK's tests already cover controls of this kind with fixtures; that does not replace testing the project's real callbacks and services. See [validation](validation.md), [budgets](budgets.md) and the [async API](async-storage.md).
 
-## 6. Evidencia que debemos conservar
+## 6. Evidence we must keep
 
-El report.json del ejemplo incluye versión del SDK, hash/ruta del binding instalado, versión Node, modo/modelo, políticas, eventos de ciclo de vida, resultado/stats, Objective, efectos de tool, latencia y reapertura. En live registra el origen del endpoint sin credenciales, no su URL completa.
+The example's report.json includes the SDK version, the hash/path of the installed binding, the Node version, mode/model, policies, lifecycle events, result/stats, Objective, tool effects, latency and reopening. In live mode it records the endpoint's origin without credentials, not its full URL.
 
-Si falla un paso, el resultado o snapshot pueden faltar; conservar la base para inspección. Los IDs del ejemplo son tenant local-validation, Objective project-metadata, agente project-reader y sesión metadata. No reanudar creando otro objetivo para el mismo efecto incierto. Un error de configuración previo a crear run-* no genera reporte.
+If a step fails, the result or snapshot may be missing; keep the database for inspection. The example's IDs are tenant local-validation, Objective project-metadata, agent project-reader and session metadata. Do not resume by creating another objective for the same uncertain effect. A configuration error before creating run-* generates no report.
 
-Para cada tarea real añadir: identificador de caso, entrada controlada, criterio/resultado esperado, versión de los datos y del modelo, resultado de aceptación, errores/paradas y costo estimado/facturado cuando esté disponible. Distinguir tokens reportados, estimados y ficticios. Registrar también cualquier llamada auxiliar de resumen/verificación y su efecto en la calidad.
+For each real task add: a case identifier, a controlled input, the expected criterion/result, the version of the data and of the model, the acceptance result, errors/stops and the estimated/billed cost when available. Distinguish reported, estimated and fictitious tokens. Also record any auxiliary summary/verification call and its effect on quality.
 
-El baseline debe ser la ejecución mínima que resuelve la tarea. Comparar candidatos sobre las mismas entradas/modelo, cambiando una política a la vez. No afirmar ahorro por bajar llamadas si también baja la tasa de tareas correctas. El criterio para ampliar el piloto es resultado correcto y gasto observable/acotado, sin efectos duplicados ni continuaciones innecesarias.
+The baseline must be the minimal run that solves the task. Compare candidates on the same inputs/model, changing one policy at a time. Do not claim savings from lowering calls if the rate of correct tasks also drops. The criterion to extend the pilot is a correct result and observable/bounded spend, with no duplicated effects or unnecessary continuations.
 
-## Python como consumidor alternativo
+## Python as an alternative consumer
 
-El backend Hive actual hace de Node el camino inicial del piloto. Para comprobar por separado el wheel local, desde una shell con Python >=3.10 usar exactamente un archivo:
+The current Hive backend makes Node the pilot's initial path. To check the local wheel separately, from a shell with Python >=3.10 use exactly one file:
 
 ```bash
 # Linux x64 GNU:
 python3.10 "$HIVE_SDK_ROOT/scripts/test-python-install.py" \
   "$HIVE_SDK_ROOT/dist/wheels/johpaz_hive_sdk_rust-0.1.0-cp310-abi3-manylinux_2_28_x86_64.whl"
 
-# Alpine/musl: ejecutar en ese entorno, con su wheel específico:
+# Alpine/musl: run in that environment, with its specific wheel:
 # python3.10 "$HIVE_SDK_ROOT/scripts/test-python-install.py" \
 #   "$HIVE_SDK_ROOT/dist/wheels/johpaz_hive_sdk_rust-0.1.0-cp310-abi3-musllinux_1_2_x86_64.whl"
 ```
 
-El helper crea un venv temporal e instala sin índices/dependencias; ejecuta el smoke con -I y sin PYTHONPATH. Verifica factories, tools, HiveDB y presupuestos, pero no conecta Python al backend Hive ni hace llamadas reales a modelos. Para usar Python en una tarea de negocio hará falta su adaptador equivalente con Agent/Tool y la misma matriz de aceptación.
+The helper creates a temporary venv and installs without indexes/dependencies; it runs the smoke test with -I and without PYTHONPATH. It verifies factories, tools, HiveDB and budgets, but it does not connect Python to the Hive backend or make real model calls. To use Python in a business task, its equivalent adapter with Agent/Tool and the same acceptance matrix will be needed.

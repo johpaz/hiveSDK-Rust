@@ -377,7 +377,7 @@ pub fn request_body(request: &ModelRequest, default_max_output_tokens: u64) -> R
                 return Err(Error::Input("invalid Gemini function name".into()));
             }
         }
-        body["tools"] = json!([{"functionDeclarations":request.tools.iter().map(|tool|json!({"name":tool.name,"description":tool.description,"parametersJsonSchema":tool.parameters})).collect::<Vec<_>>()}]);
+        body["tools"] = json!([{"functionDeclarations":request.tools.iter().map(|tool|json!({"name":tool.name,"description":tool.description,"parametersJsonSchema":super::wire_schema(&tool.parameters)})).collect::<Vec<_>>()}]);
     }
     if let Some(output) = &request.structured_output {
         body["generationConfig"]["responseMimeType"] = json!("application/json");
@@ -492,14 +492,14 @@ impl Accumulator {
             {
                 return Err(invalid("invalid candidate index"));
             }
+            // `citationMetadata` is Gemini noting that the answer quotes a source (the model read a
+            // web page and repeated a sentence of it): the text is still the answer, so it is not an
+            // error. Grounding only comes from search tools Hive never sends, so it stays refused.
             if candidate
-                .get("citationMetadata")
+                .get("groundingMetadata")
                 .is_some_and(|v| !v.is_null())
-                || candidate
-                    .get("groundingMetadata")
-                    .is_some_and(|v| !v.is_null())
             {
-                return Err(invalid("citations and grounding are not supported"));
+                return Err(invalid("grounding is not supported"));
             }
             if let Some(content) = candidate.get("content").filter(|v| !v.is_null()) {
                 if self.stopped {

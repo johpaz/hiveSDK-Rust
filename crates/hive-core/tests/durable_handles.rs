@@ -191,3 +191,131 @@ fn context_plan_updates_use_cas_and_keep_the_visible_copy_consistent() {
         plan
     );
 }
+
+#[test]
+fn a_refused_model_call_frees_the_conversation_unless_a_tool_was_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared(dir.path());
+    let h = open(&store, false);
+    finish(&h);
+    let abandon = |frame: &Value| {
+        h.dispatch(
+            &json!({"op":"abandon_refused","execution_id":frame["operation"]["execution_id"]})
+                .to_string(),
+        )
+    };
+    call(&h, json!({"op":"begin_run","prompt":"Refused"}));
+    let frame = call(&h, json!({"op":"claim"}));
+    assert!(matches!(
+        h.dispatch(r#"{"op":"abandon_refused","execution_id":"other"}"#),
+        Err(Error::SessionConflict)
+    ));
+    let after: Value = serde_json::from_str(&abandon(&frame).unwrap()).unwrap();
+    assert_eq!(after["action"]["type"], "complete");
+    // What was committed stays, here and after opening the session again; the next message goes through.
+    assert_eq!(call(&h, json!({"op":"messages"})).as_array().unwrap().len(), 2);
+    let again = open(&store, false);
+    assert_eq!(call(&again, json!({"op":"messages"})).as_array().unwrap().len(), 2);
+    drop(again);
+    call(&h, json!({"op":"begin_run","prompt":"Next"}));
+    let frame = call(&h, json!({"op":"claim"}));
+    // Once a tool was claimed the run may have had effects: it stays for review.
+    advance(
+        &h,
+        &frame,
+        json!({"content":null,"tool_calls":[{"id":"c1","name":"read","arguments":{}}],"usage":{"input_tokens":1,"output_tokens":1}}),
+    );
+    let tool = call(&h, json!({"op":"claim"}));
+    assert!(matches!(abandon(&tool), Err(Error::State(_))));
+    call(
+        &h,
+        json!({"op":"advance","execution_id":tool["operation"]["execution_id"],"outcome":{"type":"tool","result":{"ok":true}}}),
+    );
+    let model = call(&h, json!({"op":"claim"}));
+    assert!(matches!(abandon(&model), Err(Error::State(_))));
+    assert!(matches!(
+        h.dispatch(r#"{"op":"begin_run","prompt":"No"}"#),
+        Err(Error::SessionInterrupted)
+    ));
+}
+
+#[test]
+fn a_failed_turn_is_closed_with_what_it_did_unless_a_tool_was_half_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared(dir.path());
+    let h = open(&store, false);
+    let ask = |frame: &Value, id: &str| {
+        advance(
+            &h,
+            frame,
+            json!({"content":null,"tool_calls":[{"id":id,"name":"read","arguments":{}}],"usage":{"input_tokens":1,"output_tokens":1}}),
+        )
+    };
+    call(&h, json!({"op":"begin_run","prompt":"Read it"}));
+    ask(&call(&h, json!({"op":"claim"})), "c1");
+    let tool = call(&h, json!({"op":"claim"}));
+    // The tool may have acted: not closed, neither here nor by a later process.
+    assert!(matches!(
+        h.dispatch(r#"{"op":"settle_run"}"#),
+        Err(Error::SessionOperationUncertain)
+    ));
+    let settle = || {
+        store
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .settle_run("a", "s")
+            .map(|_| ())
+    };
+    assert!(matches!(settle(), Err(Error::SessionOperationUncertain)));
+    call(
+        &h,
+        json!({"op":"advance","execution_id":tool["operation"]["execution_id"],"outcome":{"type":"tool","result":{"page":1}}}),
+    );
+    // The model's answer broke half way: the question, the call and its result stay, and the next message goes on.
+    call(&h, json!({"op":"claim"}));
+    let after = call(&h, json!({"op":"settle_run"}));
+    assert_eq!(after["action"]["type"], "idle");
+    let messages = call(&h, json!({"op":"messages"}));
+    assert_eq!(messages.as_array().unwrap().len(), 3);
+    assert_eq!(messages[2]["content"], r#"{"page":1}"#);
+    assert!(h.dispatch(r#"{"op":"settle_run"}"#).is_err());
+    call(&h, json!({"op":"begin_run","prompt":"Go on"}));
+    call(&h, json!({"op":"claim"}));
+    drop(h);
+    // The process died waiting for the model: the next one can close that turn and go on too.
+    settle().unwrap();
+    let again = open(&store, false);
+    assert_eq!(
+        call(&again, json!({"op":"messages"})).as_array().unwrap().len(),
+        4
+    );
+    call(&again, json!({"op":"begin_run","prompt":"Still here"}));
+}
+
+#[test]
+fn a_conversation_moves_to_a_new_configuration_with_its_messages_but_never_in_the_middle_of_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared(dir.path());
+    let h = open(&store, false);
+    let other = json!({"op":"create","model":"another","system":"New rules","max_turns":3,"tools":[
+        {"name":"write","description":"w","parameters":{"type":"object"}}]})
+    .to_string();
+    call(&h, json!({"op":"begin_run","prompt":"Hello"}));
+    assert!(matches!(h.reconfigure(&other), Err(Error::SessionInterrupted)));
+    let frame = call(&h, json!({"op":"claim"}));
+    advance(&h, &frame, json!({"content":"Hi","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1}}));
+    call(&h, json!({"op":"commit"}));
+    h.reconfigure(&other).unwrap();
+    h.reconfigure(&other).unwrap();
+    let messages = call(&h, json!({"op":"messages"}));
+    let said: Vec<_> = messages.as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap()).collect();
+    assert_eq!(said, ["New rules", "Hello", "Hi"]);
+    drop(h);
+    // It is what is stored: the old configuration no longer opens it and the new one does.
+    let again = DurableEngineHandle::open(store.clone(), "a".into(), "s".into(), &other, false).unwrap();
+    let frame = call(&again, json!({"op":"begin_run","prompt":"Go on"}));
+    assert_eq!(frame["action"]["request"]["model"], "another");
+    assert_eq!(frame["action"]["request"]["tools"][0]["name"], "write");
+}

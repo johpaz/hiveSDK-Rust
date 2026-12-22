@@ -4,22 +4,25 @@
 //! `x86_64-pc-windows-msvc`, but never run on Windows: treat every behavior below as unverified until
 //! it has been tried on a real machine (see docs/external-testing.md).
 //!
-//! The pointer space and the screenshot are the whole **virtual desktop** (every monitor), in
-//! physical pixels (the process declares itself DPI aware). Input to a window running as
+//! The pointer space is the whole **virtual desktop** (every monitor), in physical pixels (the
+//! process declares itself DPI aware); each monitor is found with `EnumDisplayMonitors` and
+//! captured on its own. Input to a window running as
 //! administrator is ignored by Windows (UIPI) unless this process is elevated too.
-use super::{Button, Shot, encode_png};
+use super::{Button, Monitor, Shot, encode_png};
 use crate::{Error, Result};
 use std::mem::{size_of, zeroed};
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{BOOL, HWND, LPARAM, RECT},
+    System::SystemInformation::GetTickCount,
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
-        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
+        GetDIBits, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC,
         SRCCOPY, SelectObject,
     },
     UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+            GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, LASTINPUTINFO, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
             KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
             MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
             MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
@@ -29,7 +32,7 @@ use windows_sys::Win32::{
             VkKeyScanW,
         },
         WindowsAndMessaging::{
-            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
             SM_YVIRTUALSCREEN, SetProcessDPIAware,
         },
     },
@@ -78,10 +81,102 @@ impl Windows {
         Ok((w as u32, h as u32))
     }
 
-    pub(super) async fn screenshot(&self) -> Result<Shot> {
-        let (w, h) = self.size()?;
-        let origin = self.origin;
-        tokio::task::spawn_blocking(move || capture(origin, w as i32, h as i32))
+    /// From `GetLastInputInfo`: the tick of the last input of the session, against the tick now
+    /// (both wrap after 49.7 days, so the difference is taken modulo 2^32).
+    pub(super) fn idle_ms(&self) -> Option<u64> {
+        let mut info = LASTINPUTINFO {
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: `info` is a LASTINPUTINFO with its cbSize set, as the call requires.
+        if unsafe { GetLastInputInfo(&mut info) } == 0 {
+            return None;
+        }
+        // SAFETY: no arguments, no side effects.
+        let now = unsafe { GetTickCount() };
+        Some(u64::from(now.wrapping_sub(info.dwTime)))
+    }
+
+    /// Every monitor, from `EnumDisplayMonitors`, relative to the virtual desktop's top-left (the
+    /// pointer space of `motion`). Physical pixels: the process is DPI aware, so the pixel size is
+    /// the size.
+    pub(super) fn monitors(&self) -> Result<Vec<Monitor>> {
+        unsafe extern "system" fn each(
+            monitor: HMONITOR,
+            _: HDC,
+            _: *mut RECT,
+            data: LPARAM,
+        ) -> BOOL {
+            // SAFETY: `data` is the `Vec` passed to EnumDisplayMonitors below, alive for the call.
+            let found = unsafe { &mut *(data as *mut Vec<(RECT, bool, String)>) };
+            // SAFETY: zeroed MONITORINFOEXW is valid; cbSize tells the call which form it is.
+            let mut info: MONITORINFOEXW = unsafe { zeroed() };
+            info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            // SAFETY: `info` is a MONITORINFOEXW with its cbSize set, as the call requires.
+            if unsafe { GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) } != 0 {
+                let len = info.szDevice.iter().position(|&c| c == 0).unwrap_or(32);
+                found.push((
+                    info.monitorInfo.rcMonitor,
+                    info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                    String::from_utf16_lossy(&info.szDevice[..len]),
+                ));
+            }
+            1
+        }
+        let mut found: Vec<(RECT, bool, String)> = Vec::new();
+        // SAFETY: the callback only touches `found` through the pointer given here, during the call.
+        let ok = unsafe {
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(each),
+                &mut found as *mut _ as LPARAM,
+            )
+        };
+        if ok == 0 || found.is_empty() {
+            let (w, h) = self.size()?;
+            return Ok(vec![Monitor {
+                id: "desktop".into(),
+                name: "Escritorio".into(),
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                pixel_width: w,
+                pixel_height: h,
+                primary: true,
+            }]);
+        }
+        Ok(found
+            .into_iter()
+            .filter_map(|(rect, primary, device)| {
+                let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+                if w <= 0 || h <= 0 {
+                    return None;
+                }
+                let (w, h) = (w as u32, h as u32);
+                Some(Monitor {
+                    id: device.clone(),
+                    name: device.trim_start_matches(r"\\.\").to_string(),
+                    x: (rect.left - self.origin.0).max(0) as u32,
+                    y: (rect.top - self.origin.1).max(0) as u32,
+                    width: w,
+                    height: h,
+                    pixel_width: w,
+                    pixel_height: h,
+                    primary,
+                })
+            })
+            .collect())
+    }
+
+    pub(super) async fn capture(&self, monitor: &Monitor) -> Result<Shot> {
+        let at = (
+            self.origin.0 + monitor.x as i32,
+            self.origin.1 + monitor.y as i32,
+        );
+        let (w, h) = (monitor.width as i32, monitor.height as i32);
+        tokio::task::spawn_blocking(move || capture(at, w, h))
             .await
             .map_err(|_| err("screenshot task failed"))?
     }

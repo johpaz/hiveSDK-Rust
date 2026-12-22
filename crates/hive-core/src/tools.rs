@@ -12,13 +12,17 @@ mod fs;
 mod obscura;
 mod obscura_install;
 mod office;
+#[cfg(feature = "user-browser")]
+mod user_browser;
 mod web;
 
 pub use command::CommandPolicy;
 #[cfg(feature = "computer-use")]
-pub use computer::{ComputerBackend, ComputerPolicy, ScriptedDesktop};
+pub use computer::{ComputerBackend, ComputerPolicy, Monitor, ScriptedDesktop};
 pub use obscura::ObscuraPolicy;
 pub use office::{OfficePolicy, PdfPageImage, PdfPageImages, pdf_page_images};
+#[cfg(feature = "user-browser")]
+pub use user_browser::{BrowserKind, UserBrowserPolicy};
 pub use web::{SearchProvider, WebPolicy};
 
 use crate::{Error, Result, Tool, provider::CancellationToken};
@@ -66,6 +70,11 @@ pub struct ToolsConfig {
     #[cfg(feature = "computer-use")]
     #[serde(default)]
     pub computer: Option<ComputerPolicy>,
+    /// Enables the `browser_*` tools: the person's own Brave or Chrome, in a visible window,
+    /// with a profile of Hive's own; see docs/user-browser.md.
+    #[cfg(feature = "user-browser")]
+    #[serde(default)]
+    pub browser: Option<UserBrowserPolicy>,
 }
 
 impl ToolsConfig {
@@ -81,6 +90,8 @@ impl ToolsConfig {
             obscura: None,
             #[cfg(feature = "computer-use")]
             computer: None,
+            #[cfg(feature = "user-browser")]
+            browser: None,
         }
     }
 }
@@ -98,6 +109,10 @@ pub(crate) struct Inner {
     pub(crate) computer: Option<ComputerPolicy>,
     #[cfg(feature = "computer-use")]
     pub(crate) computer_state: computer::State,
+    #[cfg(feature = "user-browser")]
+    pub(crate) user_browser: Option<UserBrowserPolicy>,
+    #[cfg(feature = "user-browser")]
+    pub(crate) user_browser_state: user_browser::State,
     /// The running Obscura session, started lazily and stopped by `close` or on drop.
     pub(crate) obscura_state: tokio::sync::Mutex<Option<obscura::Session>>,
 }
@@ -125,6 +140,12 @@ enum Dispatch {
     ComputerResume,
     ComputerReset,
     ComputerStatus,
+    /// The desktop's monitors and the one the actions use (`computer_screens`).
+    ComputerScreens,
+    /// Who holds the pointer and keyboard, and the person taking or giving them back.
+    ComputerControl,
+    ComputerTakeControl,
+    ComputerGiveControl,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -163,6 +184,10 @@ impl NativeTools {
         if let Some(computer) = &config.computer {
             computer.validate()?;
         }
+        #[cfg(feature = "user-browser")]
+        if let Some(browser) = &config.browser {
+            browser.validate()?;
+        }
         Ok(Self {
             inner: Arc::new(Inner {
                 root,
@@ -177,6 +202,10 @@ impl NativeTools {
                 computer: config.computer,
                 #[cfg(feature = "computer-use")]
                 computer_state: Default::default(),
+                #[cfg(feature = "user-browser")]
+                user_browser: config.browser,
+                #[cfg(feature = "user-browser")]
+                user_browser_state: Default::default(),
                 obscura_state: Default::default(),
             }),
         })
@@ -266,6 +295,10 @@ impl NativeTools {
         if let Some(computer) = &self.inner.computer {
             tools.extend(computer::specs(computer));
         }
+        #[cfg(feature = "user-browser")]
+        if let Some(browser) = &self.inner.user_browser {
+            tools.extend(user_browser::specs(browser));
+        }
         tools
             .into_iter()
             .map(|(name, description, properties, required)| Tool {
@@ -273,7 +306,8 @@ impl NativeTools {
                 description: description.into(),
                 parameters: json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
                 // A click always answers {"ok":true}, and an unchanged screen looks the same twice.
-                allow_repeated_results: name.starts_with("computer_"),
+                allow_repeated_results: name.starts_with("computer_")
+                    || matches!(name, "browser_snapshot" | "browser_screenshot" | "browser_wait"),
             })
             .collect()
     }
@@ -301,6 +335,10 @@ impl NativeTools {
             #[cfg(feature = "computer-use")]
             name if name.starts_with("computer_") => {
                 computer::run(&inner, name, &arguments, cancel).await
+            }
+            #[cfg(feature = "user-browser")]
+            name if name.starts_with("browser_") => {
+                user_browser::run(&inner, name, &arguments, cancel).await
             }
             name if name.starts_with("obscura_") => {
                 obscura::run(&inner, name, &arguments, cancel).await
@@ -349,6 +387,44 @@ impl NativeTools {
         obscura::shutdown(&self.inner).await;
         #[cfg(feature = "computer-use")]
         self.inner.computer_state.shutdown().await;
+        #[cfg(feature = "user-browser")]
+        self.inner.user_browser_state.shutdown().await;
+    }
+
+    /// Refuse every later `browser_*` action, cutting the one in progress, until
+    /// [`browser_resume`](Self::browser_resume). The window stays open for the person.
+    #[cfg(feature = "user-browser")]
+    pub fn browser_stop(&self) {
+        self.inner.user_browser_state.stop();
+    }
+    #[cfg(feature = "user-browser")]
+    pub fn browser_resume(&self) {
+        self.inner.user_browser_state.resume();
+    }
+    /// What the host's live panel shows: `{stopped, active, url, title, action, action_ms, seq}`
+    /// and, with `with_image`, `image: {mime_type, data}` (a small JPEG of the page after the last
+    /// action). Never connects to the browser.
+    #[cfg(feature = "user-browser")]
+    pub fn browser_live(&self, with_image: bool) -> Value {
+        self.inner.user_browser_state.live(with_image)
+    }
+    /// Open the visible window (for the person to sign in to what the agent may use) without the
+    /// agent doing anything. `{ok, browser}`.
+    #[cfg(feature = "user-browser")]
+    pub async fn browser_open(&self) -> Result<Value> {
+        user_browser::open(&self.inner).await
+    }
+    /// Reopen Hive's browser profile as an ordinary window, without debugging, for the person to
+    /// sign in (Google refuses sign-in under remote debugging). Closes the debugging window first.
+    /// `{ok, browser, signing_in}`.
+    #[cfg(feature = "user-browser")]
+    pub async fn browser_login(&self) -> Result<Value> {
+        user_browser::login(&self.inner).await
+    }
+    /// The Chromium-based browsers installed on this computer, in preference order.
+    #[cfg(feature = "user-browser")]
+    pub fn browsers_available() -> Value {
+        user_browser::available()
     }
 
     /// Replace the desktop with a scripted one (for the tests of a host that embeds these tools).
@@ -373,6 +449,34 @@ impl NativeTools {
     #[cfg(feature = "computer-use")]
     pub fn computer_reset(&self) {
         self.inner.computer_state.reset();
+    }
+    /// The person takes the pointer and keyboard back: the action in progress is interrupted and
+    /// no `computer_*` action runs (the model is told to wait) until
+    /// [`computer_give_control`](Self::computer_give_control). The approvals and the budget stay.
+    #[cfg(feature = "computer-use")]
+    pub fn computer_take_control(&self) {
+        self.inner.computer_state.take_control();
+    }
+    /// The person hands control back to the agent.
+    #[cfg(feature = "computer-use")]
+    pub fn computer_give_control(&self) {
+        self.inner.computer_state.give_control();
+    }
+    /// Who holds the pointer and keyboard: `{holder: "agent"|"person"|"none", reason?: "manual"|"auto",
+    /// since_ms?, last_action?, last_action_ms?}`. Looks for the person's own mouse or keyboard input
+    /// first and, if there was any since the agent's last action, pauses the agent (`reason: "auto"`):
+    /// poll it about once a second to show «Hive has control of your computer». Never connects.
+    #[cfg(feature = "computer-use")]
+    pub async fn computer_control(&self) -> Value {
+        computer::control(&self.inner).await
+    }
+    /// The desktop's monitors and the one the actions use:
+    /// `{backend, chosen_in_dialog, screens:[{id,name,x,y,width,height,pixel_width,pixel_height,primary}], selected}`.
+    /// Connects to the desktop if needed, except on Wayland, where that would open the desktop's
+    /// sharing dialog: there `screens` stays empty until the first action and `chosen_in_dialog` is true.
+    #[cfg(feature = "computer-use")]
+    pub async fn computer_screens(&self) -> Result<Value> {
+        computer::screens(&self.inner).await
     }
     /// `{stopped, actions}`.
     #[cfg(feature = "computer-use")]
@@ -413,8 +517,26 @@ impl NativeTools {
             }
             #[cfg(feature = "computer-use")]
             Dispatch::ComputerStatus => self.computer_status(),
+            #[cfg(feature = "computer-use")]
+            Dispatch::ComputerScreens => self.computer_screens().await?,
+            #[cfg(feature = "computer-use")]
+            Dispatch::ComputerControl => self.computer_control().await,
+            #[cfg(feature = "computer-use")]
+            Dispatch::ComputerTakeControl => {
+                self.computer_take_control();
+                self.computer_control().await
+            }
+            #[cfg(feature = "computer-use")]
+            Dispatch::ComputerGiveControl => {
+                self.computer_give_control();
+                self.computer_control().await
+            }
             #[cfg(not(feature = "computer-use"))]
             Dispatch::ComputerStop
+            | Dispatch::ComputerScreens
+            | Dispatch::ComputerControl
+            | Dispatch::ComputerTakeControl
+            | Dispatch::ComputerGiveControl
             | Dispatch::ComputerResume
             | Dispatch::ComputerReset
             | Dispatch::ComputerStatus => {

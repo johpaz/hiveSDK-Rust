@@ -57,6 +57,14 @@ enum Command {
         execution_id: String,
         outcome: OperationResult,
     },
+    /// The turn failed or was cancelled: close it, keeping what it did (refused with a tool in flight).
+    SettleRun,
+    /// The person goes on after a turn that a limit stopped.
+    ReopenStopped,
+    /// The provider refused the claimed model call (nothing ran): forget this run.
+    AbandonRefused {
+        execution_id: String,
+    },
     Commit,
 }
 fn engine_frame(engine: &Engine) -> Value {
@@ -109,6 +117,37 @@ impl DurableEngineHandle {
                 active: false,
             }),
         })
+    }
+    /// Go on with another configuration, keeping the conversation (see [`SessionStore::reconfigure`]). Nothing
+    /// happens if it is already the current one. Refused while a turn is running.
+    pub fn reconfigure(&self, config: &str) -> Result<()> {
+        let to = crate::handles::create_engine(config)?;
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| Error::State("poisoned durable handle".into()))?;
+        if state.active {
+            return Err(Error::SessionInterrupted);
+        }
+        if state.revision == 0 {
+            // Nothing is stored yet.
+            let mut engine = (*self.visible()?).clone();
+            engine.adopt(&to);
+            return self.publish(engine);
+        }
+        let changed = self
+            .store
+            .lock()
+            .map_err(|_| Error::Storage("poisoned store handle".into()))?
+            .as_ref()
+            .ok_or(Error::StoreClosed)?
+            .reconfigure(&self.agent, &self.session, &to)?;
+        if let Some((revision, engine)) = changed {
+            state.revision = revision;
+            state.run = None;
+            self.publish(engine)?;
+        }
+        Ok(())
     }
     fn visible(&self) -> Result<Arc<Engine>> {
         Ok(self
@@ -205,6 +244,48 @@ impl DurableEngineHandle {
                     return Err(Error::SessionInterrupted);
                 }
                 store.resume_run(&self.agent, &self.session, state.revision)?
+            }
+            Command::ReopenStopped => {
+                if state.active {
+                    return Err(Error::SessionInterrupted);
+                }
+                let (revision, engine) =
+                    store.reopen_stopped(&self.agent, &self.session, state.revision)?;
+                state.revision = revision;
+                state.run = None;
+                let mut frame = engine_frame(&engine);
+                frame["revision"] = json!(revision);
+                self.publish(engine)?;
+                return Ok(frame.to_string());
+            }
+            Command::SettleRun => {
+                if !state.active {
+                    return Err(Error::State("no active durable turn".into()));
+                }
+                let (revision, engine) = store.settle_run(&self.agent, &self.session)?;
+                state.revision = revision;
+                state.run = None;
+                state.active = false;
+                let mut frame = engine_frame(&engine);
+                frame["revision"] = json!(revision);
+                self.publish(engine)?;
+                return Ok(frame.to_string());
+            }
+            Command::AbandonRefused { execution_id } => {
+                if !state.active {
+                    return Err(Error::State("no active durable turn".into()));
+                }
+                state.revision = store.abandon_refused(
+                    &self.agent,
+                    &self.session,
+                    state.revision,
+                    &execution_id,
+                )?;
+                state.run = None;
+                state.active = false;
+                let mut frame = engine_frame(self.visible()?.as_ref());
+                frame["revision"] = json!(state.revision);
+                return Ok(frame.to_string());
             }
             Command::Commit => {
                 if !state.active {

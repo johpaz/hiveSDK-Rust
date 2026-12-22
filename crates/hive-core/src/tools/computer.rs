@@ -19,9 +19,14 @@
 //! ScreenCast and Screenshot over D-Bus), where the desktop itself asks the person for consent.
 //! Coordinates the model uses are those of the screenshot it was given: the screen scaled to fit
 //! `max_dimension`, so one screenshot and the clicks that follow it always agree.
+//!
+//! **One monitor.** Every backend lists the desktop's monitors ([`Monitor`]); the actions happen
+//! on the one the person chose (`screen`, by id; the primary one when absent) and never outside it.
+//! It is captured at its own resolution, so a HiDPI monitor is not blurred before the model sees
+//! it. On Wayland the person picks it in the desktop's sharing dialog instead.
 use super::{Inner, fs, invalid};
 use crate::{Error, Result, image_transform, media, provider::CancellationToken};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -29,7 +34,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) mod fake;
@@ -81,6 +86,9 @@ pub struct ComputerPolicy {
     /// Absolute file where the portal's restore token is kept, so the next start does not ask
     /// again. Created with owner-only permissions.
     pub restore_token_path: Option<PathBuf>,
+    /// Id of the monitor to work on ([`Monitor::id`]); the primary monitor when absent. Not used
+    /// on Wayland, where the person picks the monitor in the desktop's dialog.
+    pub screen: Option<String>,
 }
 
 impl Default for ComputerPolicy {
@@ -96,6 +104,7 @@ impl Default for ComputerPolicy {
             max_text_chars: 2_000,
             display: None,
             restore_token_path: None,
+            screen: None,
         }
     }
 }
@@ -137,6 +146,13 @@ impl ComputerPolicy {
         {
             return Err(invalid("computer.display is not a display name"));
         }
+        if self
+            .screen
+            .as_ref()
+            .is_some_and(|s| s.len() > 256 || s.contains('\0'))
+        {
+            return Err(invalid("computer.screen is not a monitor id"));
+        }
         Ok(())
     }
 }
@@ -146,6 +162,50 @@ pub(crate) enum Button {
     Left,
     Middle,
     Right,
+}
+
+/// One monitor of the desktop. `x`, `y`, `width` and `height` are in the backend's pointer space
+/// (where `motion` moves; never negative: each backend counts from the top-left of its whole
+/// desktop). `pixel_width` x `pixel_height` is the monitor's own resolution, which on a HiDPI or
+/// Retina display is larger than its size in pointer units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Monitor {
+    /// Stable while the monitor stays connected: the output name on X11 (`HDMI-1`), the device on
+    /// Windows (`\\.\DISPLAY1`), the display id on macOS, `shared` on Wayland.
+    pub id: String,
+    /// For people: maker and model when the system knows them, else the id.
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub primary: bool,
+}
+
+/// The monitor the actions happen on: the one the person chose (`wanted`, by id), else the
+/// primary one, else the first. A chosen monitor that is not connected is an error, never a
+/// silent switch to another screen.
+pub(crate) fn choose(monitors: &[Monitor], wanted: Option<&str>) -> Result<Monitor> {
+    if let Some(id) = wanted.filter(|id| !id.is_empty()) {
+        return monitors.iter().find(|m| m.id == id).cloned().ok_or_else(|| {
+            let connected: Vec<String> = monitors
+                .iter()
+                .map(|m| format!("{} ({}x{})", m.id, m.pixel_width, m.pixel_height))
+                .collect();
+            Error::State(format!(
+                "the monitor {id} chosen in the settings is not connected; connected: {}",
+                connected.join(", ")
+            ))
+        });
+    }
+    monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| monitors.first())
+        .cloned()
+        .ok_or_else(|| Error::State("the desktop reports no monitor".into()))
 }
 
 /// PNG of 8-bit RGB pixels (the form every backend converts its capture to).
@@ -190,31 +250,58 @@ impl Backend {
             Self::Mac(_) => "macos",
         }
     }
-    /// Size of the space pointer coordinates are in.
-    pub(crate) async fn size(&self) -> Result<(u32, u32)> {
+    /// Milliseconds since the last mouse or keyboard input the system saw, when it says.
+    pub(crate) async fn idle_ms(&self) -> Option<u64> {
         match self {
-            Self::Fake(b) => b.size(),
+            Self::Fake(b) => b.idle_ms(),
             #[cfg(target_os = "linux")]
-            Self::X11(b) => b.size(),
+            Self::X11(b) => b.idle_ms(),
             #[cfg(target_os = "linux")]
-            Self::Portal(b) => b.size(),
+            Self::Portal(b) => b.idle_ms().await,
             #[cfg(target_os = "windows")]
-            Self::Windows(b) => b.size(),
+            Self::Windows(b) => b.idle_ms(),
             #[cfg(target_os = "macos")]
-            Self::Mac(b) => b.size(),
+            Self::Mac(b) => b.idle_ms(),
         }
     }
-    pub(crate) async fn screenshot(&self) -> Result<Shot> {
-        match self {
-            Self::Fake(b) => b.screenshot(),
+    /// The monitors of the desktop, in the pointer space. Never empty.
+    pub(crate) async fn monitors(&self) -> Result<Vec<Monitor>> {
+        let monitors = match self {
+            Self::Fake(b) => b.monitors(),
             #[cfg(target_os = "linux")]
-            Self::X11(b) => b.screenshot().await,
+            Self::X11(b) => b.monitors().await,
+            #[cfg(target_os = "linux")]
+            Self::Portal(b) => b.monitors(),
+            #[cfg(target_os = "windows")]
+            Self::Windows(b) => b.monitors(),
+            #[cfg(target_os = "macos")]
+            Self::Mac(b) => b.monitors(),
+        }?;
+        if monitors.is_empty() {
+            return Err(Error::State("the desktop reports no monitor".into()));
+        }
+        Ok(monitors)
+    }
+    /// On Wayland the person picks the monitor in the desktop's own dialog; the setting is not used.
+    pub(crate) fn chosen_in_dialog(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Portal(_) => true,
+            _ => false,
+        }
+    }
+    /// That monitor alone, at its own resolution (`pixel_width` x `pixel_height`).
+    pub(crate) async fn capture(&self, monitor: &Monitor) -> Result<Shot> {
+        match self {
+            Self::Fake(b) => b.capture(monitor),
+            #[cfg(target_os = "linux")]
+            Self::X11(b) => b.capture(monitor).await,
             #[cfg(target_os = "linux")]
             Self::Portal(b) => b.screenshot().await,
             #[cfg(target_os = "windows")]
-            Self::Windows(b) => b.screenshot().await,
+            Self::Windows(b) => b.capture(monitor).await,
             #[cfg(target_os = "macos")]
-            Self::Mac(b) => b.screenshot().await,
+            Self::Mac(b) => b.capture(monitor).await,
         }
     }
     pub(crate) async fn motion(&self, x: u32, y: u32) -> Result<()> {
@@ -290,6 +377,10 @@ impl ScriptedDesktop {
     pub fn events(&self) -> Vec<String> {
         self.0.events()
     }
+    /// Report these monitors instead of one covering the whole desktop.
+    pub fn set_monitors(&self, monitors: Vec<Monitor>) {
+        *self.0.monitors.lock().unwrap() = monitors;
+    }
 }
 
 /// What is held down right now, so a failed or cancelled action can let go of it.
@@ -299,12 +390,47 @@ struct Held {
     buttons: Vec<Button>,
 }
 
+/// Why the person has the pointer and keyboard back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pause {
+    /// They pressed «take control» in the host.
+    Manual,
+    /// They used the mouse or the keyboard while the agent was working.
+    Auto,
+}
+
+/// Who holds the pointer and keyboard. The agent never fights the person for them: once the
+/// person takes control (by hand or by using the input), nothing runs until they give it back.
+#[derive(Default)]
+struct Control {
+    paused: Option<(Pause, Instant)>,
+    /// When the agent last sent input: any input the system saw after this was the person's.
+    last_injected: Option<Instant>,
+    /// The agent's last action, for the host's «Hive has control» indicator.
+    last_action: Option<(Instant, String)>,
+}
+
+/// The agent counts as being in control while its last action is this recent.
+const AGENT_ACTIVE: Duration = Duration::from_secs(45);
+/// The person's input is only looked for while the agent is active.
+const WATCH_WINDOW: Duration = Duration::from_secs(120);
+/// Slack between the agent's own input and the system's idle clock.
+const IDLE_SLACK_MS: u128 = 400;
+
+pub(crate) const CONTROL_TAKEN: &str = "CONTROL_TAKEN: the person is using the computer and has taken control; no action was performed. Do not act until they give it back: call computer_wait, which returns as soon as they give control back (up to 2 minutes), then look at the screen and go on; if it says the control is still with the person, tell them you are waiting for them to give it back";
+
+/// How long `computer_wait` waits, while the person has control, for them to give it back.
+const CONTROL_WAIT: Duration = Duration::from_secs(120);
+
 pub(crate) struct State {
     backend: tokio::sync::Mutex<Option<Arc<Backend>>>,
     actions: AtomicU32,
     stopped: AtomicBool,
     /// Wakes an action already running when the host stops.
     stop_signal: tokio::sync::watch::Sender<bool>,
+    control: Mutex<Control>,
+    /// Wakes an action already running when the person takes control.
+    pause_signal: tokio::sync::watch::Sender<bool>,
     held: Mutex<Held>,
     /// Tests inject a backend here instead of connecting to a desktop.
     pub(crate) preset: Mutex<Option<Arc<Backend>>>,
@@ -317,6 +443,8 @@ impl Default for State {
             actions: Default::default(),
             stopped: Default::default(),
             stop_signal: tokio::sync::watch::channel(false).0,
+            control: Default::default(),
+            pause_signal: tokio::sync::watch::channel(false).0,
             held: Default::default(),
             preset: Default::default(),
         }
@@ -334,6 +462,83 @@ impl State {
     }
     pub(crate) fn reset(&self) {
         self.actions.store(0, Ordering::SeqCst);
+    }
+    fn pause(&self, why: Pause) {
+        if let Ok(mut control) = self.control.lock()
+            && control.paused.is_none()
+        {
+            control.paused = Some((why, Instant::now()));
+        }
+        self.pause_signal.send_replace(true);
+    }
+    /// The person takes the pointer and keyboard back; the action in progress is interrupted.
+    pub(crate) fn take_control(&self) {
+        self.pause(Pause::Manual);
+    }
+    /// The person hands control back. Their input until now is not held against the agent.
+    pub(crate) fn give_control(&self) {
+        if let Ok(mut control) = self.control.lock() {
+            control.paused = None;
+            control.last_injected = None;
+        }
+        self.pause_signal.send_replace(false);
+    }
+    fn paused(&self) -> bool {
+        self.control.lock().is_ok_and(|c| c.paused.is_some())
+    }
+    fn noted(&self, action: &str, injected: bool) {
+        if let Ok(mut control) = self.control.lock() {
+            let now = Instant::now();
+            control.last_action = Some((now, action.to_owned()));
+            if injected {
+                control.last_injected = Some(now);
+            }
+        }
+    }
+    /// Whether the person used the mouse or keyboard since the agent's last input; if so, the
+    /// agent is paused. Works from the system's idle clock, so it sees the keyboard too, and holds
+    /// whether or not the agent's own input resets that clock.
+    async fn person_took_over(&self, backend: &Backend) -> bool {
+        let since = match self.control.lock() {
+            Ok(c) if c.paused.is_some() => return true,
+            Ok(c) => c.last_injected.map(|t| t.elapsed()),
+            Err(_) => None,
+        };
+        let Some(since) = since.filter(|s| *s < WATCH_WINDOW) else {
+            return false;
+        };
+        let Some(idle) = backend.idle_ms().await else {
+            return false;
+        };
+        if u128::from(idle) + IDLE_SLACK_MS < since.as_millis() {
+            self.pause(Pause::Auto);
+            return true;
+        }
+        false
+    }
+    /// `{holder: agent|person|none, reason, since_ms, last_action, last_action_ms}`.
+    fn control_status(&self) -> Value {
+        let Ok(control) = self.control.lock() else {
+            return json!({"holder":"none"});
+        };
+        let last = control
+            .last_action
+            .as_ref()
+            .map(|(at, name)| (at.elapsed(), name.clone()));
+        let mut status = match control.paused {
+            Some((why, at)) => json!({"holder":"person",
+                "reason": if why == Pause::Manual { "manual" } else { "auto" },
+                "since_ms": at.elapsed().as_millis() as u64}),
+            None if last.as_ref().is_some_and(|(ago, _)| *ago < AGENT_ACTIVE) => {
+                json!({"holder":"agent"})
+            }
+            None => json!({"holder":"none"}),
+        };
+        if let Some((ago, name)) = last {
+            status["last_action"] = json!(name);
+            status["last_action_ms"] = json!(ago.as_millis() as u64);
+        }
+        status
     }
     pub(crate) fn status(&self) -> Value {
         json!({"stopped":self.stopped.load(Ordering::SeqCst),"actions":self.actions.load(Ordering::SeqCst)})
@@ -407,7 +612,7 @@ pub(super) fn specs(
     }
     tools.push((
         "computer_wait",
-        "Wait for the screen to settle (at most 10 seconds).",
+        "Wait for the screen to settle (at most 10 seconds). While the person has control (CONTROL_TAKEN), it instead waits until they give it back, up to 2 minutes.",
         json!({"ms":{"type":"integer","minimum":1,"maximum":10000}}),
         vec!["ms"],
     ));
@@ -491,6 +696,98 @@ async fn connect(inner: &Inner, policy: &ComputerPolicy) -> Result<Arc<Backend>>
     }
 }
 
+/// The desktop this session drives, connecting on first use (on Wayland that is when the person
+/// answers the desktop's dialog).
+async fn connected(
+    inner: &Inner,
+    policy: &ComputerPolicy,
+    cancel: &CancellationToken,
+) -> Result<Arc<Backend>> {
+    let mut slot = inner.computer_state.backend.lock().await;
+    if let Some(backend) = slot.as_ref() {
+        return Ok(backend.clone());
+    }
+    let backend = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+        r = tokio::time::timeout(Duration::from_millis(policy.start_timeout_ms), connect(inner, policy)) => r.map_err(|_| Error::Timeout)??,
+    };
+    *slot = Some(backend.clone());
+    Ok(backend)
+}
+
+/// The monitor the actions happen on, looked up again each time (monitors come and go).
+async fn current_monitor(policy: &ComputerPolicy, backend: &Backend) -> Result<Monitor> {
+    let wanted = if backend.chosen_in_dialog() {
+        None
+    } else {
+        policy.screen.as_deref()
+    };
+    choose(&backend.monitors().await?, wanted)
+}
+
+/// Whether connecting would open the desktop's consent dialog (Wayland), which a settings page
+/// must not trigger just to list the monitors.
+fn connect_asks_the_person(inner: &Inner, policy: &ComputerPolicy) -> bool {
+    if inner
+        .computer_state
+        .preset
+        .lock()
+        .ok()
+        .is_some_and(|p| p.is_some())
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        matches!(
+            (policy.backend, wayland),
+            (ComputerBackend::Portal, _) | (ComputerBackend::Auto, true)
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = policy;
+        false
+    }
+}
+
+/// For the host's indicator: who has control, after looking for the person's own input (so the
+/// agent is paused within one poll of the person touching the mouse or keyboard, even between
+/// actions). Never connects to the desktop.
+pub(crate) async fn control(inner: &Inner) -> Value {
+    let state = &inner.computer_state;
+    let backend = state.backend.lock().await.clone();
+    if let Some(backend) = backend {
+        state.person_took_over(&backend).await;
+    }
+    state.control_status()
+}
+
+/// For the host's settings: the monitors of the desktop and the one the actions would use.
+/// `{backend, chosen_in_dialog, screens:[Monitor], selected}`; on Wayland, before the person has
+/// shared a monitor, `screens` is empty and `chosen_in_dialog` is true (listing must not open the
+/// desktop's dialog).
+pub(crate) async fn screens(inner: &Inner) -> Result<Value> {
+    let policy = inner
+        .computer
+        .as_ref()
+        .ok_or_else(|| invalid("computer tools are disabled"))?;
+    let existing = inner.computer_state.backend.lock().await.clone();
+    let backend = match existing {
+        Some(backend) => backend,
+        None if connect_asks_the_person(inner, policy) => {
+            return Ok(json!({"backend":"portal","chosen_in_dialog":true,"screens":[],"selected":null}));
+        }
+        None => connected(inner, policy, &CancellationToken::default()).await?,
+    };
+    let monitors = backend.monitors().await?;
+    let selected = current_monitor(policy, &backend).await.ok().map(|m| m.id);
+    Ok(json!({"backend":backend.name(),"chosen_in_dialog":backend.chosen_in_dialog(),
+        "screens":monitors,"selected":selected}))
+}
+
 fn int(arguments: &Value, key: &str) -> Option<u32> {
     arguments[key]
         .as_u64()
@@ -513,6 +810,20 @@ pub(super) async fn run(
             "computer use was stopped by the host; no action was performed".into(),
         ));
     }
+    if name == "computer_wait" && state.paused() {
+        // The person has control: wait for them to give it back, so the turn goes on when they do.
+        let started = Instant::now();
+        let mut paused = state.pause_signal.subscribe();
+        let mut stopped = state.stop_signal.subscribe();
+        let given = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::Cancelled),
+            _ = stopped.wait_for(|stopped| *stopped) => return Err(Error::Cancelled),
+            r = tokio::time::timeout(CONTROL_WAIT, paused.wait_for(|paused| !*paused)) => r.is_ok_and(|r| r.is_ok()),
+        };
+        return Ok(json!({"ok":true,"waited_ms":started.elapsed().as_millis() as u64,
+            "control": if given { "given_back" } else { "still_with_the_person" }}));
+    }
     if name == "computer_wait" {
         let ms = int(arguments, "ms").unwrap_or(1).min(10_000);
         tokio::select! {
@@ -526,6 +837,9 @@ pub(super) async fn run(
     if (is_input && !policy.allow_input) || (!is_input && !policy.allow_screenshot) {
         return Err(invalid("that computer tool was not granted"));
     }
+    if state.paused() {
+        return Err(Error::State(CONTROL_TAKEN.into()));
+    }
     // The budget is charged when the action starts: an action that fails midway may still have had effects.
     if state.actions.fetch_add(1, Ordering::SeqCst) >= policy.max_actions {
         state.actions.fetch_sub(1, Ordering::SeqCst);
@@ -534,28 +848,34 @@ pub(super) async fn run(
             policy.max_actions
         )));
     }
-    let backend = {
-        let mut slot = state.backend.lock().await;
-        match slot.as_ref() {
-            Some(backend) => backend.clone(),
-            None => {
-                let connected = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    r = tokio::time::timeout(Duration::from_millis(policy.start_timeout_ms), connect(inner, policy)) => r.map_err(|_| Error::Timeout)??,
-                };
-                *slot = Some(connected.clone());
-                connected
-            }
-        }
-    };
+    let backend = connected(inner, policy, cancel).await?;
+    // The person's own mouse or keyboard since the agent's last input: they are using the computer.
+    if is_input && state.person_took_over(&backend).await {
+        state.actions.fetch_sub(1, Ordering::SeqCst);
+        return Err(Error::State(CONTROL_TAKEN.into()));
+    }
     let mut stopped = state.stop_signal.subscribe();
+    let mut paused = state.pause_signal.subscribe();
+    let mut taken = false;
     let outcome = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(Error::Cancelled),
         _ = stopped.wait_for(|stopped| *stopped) => Err(Error::Cancelled),
+        _ = paused.wait_for(|paused| *paused) => { taken = true; Err(Error::Cancelled) }
         r = tokio::time::timeout(Duration::from_millis(policy.action_timeout_ms), act(inner, &backend, name, arguments)) => r.unwrap_or(Err(Error::Timeout)),
     };
+    if outcome.is_ok() {
+        state.noted(name, is_input);
+    } else if is_input {
+        // Something may have been sent before it failed: the person's input is what came after.
+        state.noted(name, true);
+    }
+    if taken {
+        release_all(&state.held, &backend).await;
+        return Err(Error::State(format!(
+            "{CONTROL_TAKEN}. The interrupted action may have been partly performed: look at the screen first"
+        )));
+    }
     if outcome.is_err() {
         // Whatever was held down when it stopped is let go; an input action's effect is unknown.
         release_all(&state.held, &backend).await;
@@ -576,11 +896,14 @@ async fn act(
 ) -> Result<Value> {
     let policy = inner.computer.as_ref().expect("enabled");
     let held = &inner.computer_state.held;
-    let screen = backend.size().await?;
+    let monitor = current_monitor(policy, backend).await?;
+    let screen = (monitor.width, monitor.height);
     let view = view_size(screen, policy.max_dimension);
+    // A point of the view → that monitor → the backend's pointer space.
     let point = |x: &str, y: &str| -> Result<Option<(u32, u32)>> {
         match (int(arguments, x), int(arguments, y)) {
-            (Some(px), Some(py)) => to_screen((px, py), view, screen).map(Some),
+            (Some(px), Some(py)) => to_screen((px, py), view, screen)
+                .map(|(lx, ly)| Some((monitor.x + lx, monitor.y + ly))),
             (None, None) => Ok(None),
             _ => Err(invalid("give both x and y, or neither")),
         }
@@ -591,7 +914,7 @@ async fn act(
         _ => Button::Left,
     };
     match name {
-        "computer_screenshot" => screenshot(inner, backend, arguments, screen, view).await,
+        "computer_screenshot" => screenshot(inner, backend, arguments, &monitor, view).await,
         "computer_mouse_move" => {
             let (x, y) = point("x", "y")?.ok_or_else(|| invalid("x and y are required"))?;
             backend.motion(x, y).await?;
@@ -715,13 +1038,16 @@ async fn screenshot(
     inner: &Arc<Inner>,
     backend: &Backend,
     arguments: &Value,
-    screen: (u32, u32),
+    monitor: &Monitor,
     view: (u32, u32),
 ) -> Result<Value> {
     let policy = inner.computer.as_ref().expect("enabled");
-    let shot = backend.screenshot().await?;
-    // The capture may be at another resolution than the pointer space (HiDPI); bring it to the
-    // pointer space first so the view's coordinates and the pixels agree.
+    let shot = backend.capture(monitor).await?;
+    // The capture is the monitor at its own resolution (more pixels than pointer units on HiDPI).
+    // A region is cut from those pixels, so zooming in shows real detail, not an upscaled view.
+    let base = shot.png;
+    let captured = crate::image::info(&base)
+        .ok_or_else(|| Error::State("the desktop returned an unreadable image".into()))?;
     let mut crop = None;
     let (mut max_w, mut max_h) = view;
     if let Some(region) = arguments["region"].as_object() {
@@ -736,31 +1062,18 @@ async fn screenshot(
             )));
         }
         let (sx, sy) = (
-            f64::from(screen.0) / f64::from(view.0),
-            f64::from(screen.1) / f64::from(view.1),
+            f64::from(captured.width) / f64::from(view.0),
+            f64::from(captured.height) / f64::from(view.1),
         );
+        let cx = ((f64::from(x) * sx).round() as u32).min(captured.width - 1);
+        let cy = ((f64::from(y) * sy).round() as u32).min(captured.height - 1);
         crop = Some((
-            (f64::from(x) * sx).round() as u32,
-            (f64::from(y) * sy).round() as u32,
-            ((f64::from(w) * sx).round() as u32).max(1),
-            ((f64::from(h) * sy).round() as u32).max(1),
+            cx,
+            cy,
+            ((f64::from(w) * sx).round() as u32).clamp(1, captured.width - cx),
+            ((f64::from(h) * sy).round() as u32).clamp(1, captured.height - cy),
         ));
         (max_w, max_h) = (policy.max_dimension, policy.max_dimension);
-    }
-    let captured = crate::image::info(&shot.png)
-        .ok_or_else(|| Error::State("the desktop returned an unreadable image".into()))?;
-    let mut base = shot.png;
-    if (captured.width, captured.height) != screen {
-        base = image_transform::apply(
-            &base,
-            &image_transform::Transform {
-                format: Some(image_transform::Format::Png),
-                max_width: Some(screen.0),
-                max_height: Some(screen.1),
-                ..Default::default()
-            },
-        )?
-        .bytes;
     }
     let max_output = inner.max_output;
     let save_to = arguments["path"].as_str();
@@ -790,7 +1103,8 @@ async fn screenshot(
             },
         )?;
         let mut result = json!({"mime_type":transformed.format.mime_type(),"width":transformed.width,"height":transformed.height,
-            "bytes":transformed.bytes.len(),"screen":{"width":view.0,"height":view.1},"backend":backend.name()});
+            "bytes":transformed.bytes.len(),"screen":{"width":view.0,"height":view.1},"backend":backend.name(),
+            "monitor":{"id":monitor.id,"name":monitor.name,"pixel_width":monitor.pixel_width,"pixel_height":monitor.pixel_height}});
         if crop.is_some() {
             result["region_of_screenshot"] = arguments["region"].clone();
         }

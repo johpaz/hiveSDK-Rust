@@ -1,7 +1,13 @@
-# Hive SDK Rust — Python (preview)
+# Hive SDK Rust — Python
 
-Binding PyO3 con API asyncio, tools y proveedores Python. Python >=3.10.
+A PyO3 binding with an asyncio API, tools and Python providers. Python >=3.10.
 
-El desarrollo local puede compilar ambos bindings con `python3 scripts/build-dev.py` desde la raíz. Añadir `packages/python/python` a `PYTHONPATH` para importar `hive_sdk`.
+```bash
+pip install johpaz-hive-sdk-rust
+```
 
-Para construir wheels: `maturin build --release` desde esta carpeta, con Maturin instalado. La distribución multiplataforma y publicación PyPI siguen pendientes. Ver el README raíz para ejemplos y limitaciones.
+It is imported as `hive_sdk`. The wheels are abi3 and prebuilt for six platforms, so installing them needs no Rust toolchain.
+
+Working from a checkout of the repository: build both bindings with `python3 scripts/build-dev.py` from the root, and add `packages/python/python` to `PYTHONPATH` to import `hive_sdk`. To build wheels yourself, run `maturin build --release` from this folder with Maturin installed.
+
+See the root README for examples and limits.

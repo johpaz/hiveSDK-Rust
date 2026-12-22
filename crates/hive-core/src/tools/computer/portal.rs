@@ -4,7 +4,7 @@
 //! `RemoteDesktop` (input) and `ScreenCast` (the output the pointer coordinates refer to) and asks
 //! the person for consent when the session starts. Screenshots use the `Screenshot` portal.
 //! Declining the dialog is an error, never a retry.
-use super::{Button, ComputerPolicy, Shot};
+use super::{Button, ComputerPolicy, Monitor, Shot};
 use crate::{Error, Result};
 use futures_util::StreamExt;
 use std::{collections::HashMap, path::PathBuf};
@@ -28,6 +28,9 @@ pub(crate) struct Portal {
     session: OwnedObjectPath,
     stream: u32,
     size: (u32, u32),
+    /// Where the shared monitor sits on the desktop, when the portal says so. The Screenshot
+    /// portal captures the whole desktop; with several monitors only this one is the pointer's.
+    position: Option<(i32, i32)>,
 }
 
 impl Portal {
@@ -104,7 +107,35 @@ impl Portal {
             Options::new(),
         )
         .await?;
-        let (stream, size) = first_stream(&started)?;
+        let Stream {
+            node: stream,
+            size,
+            position,
+        } = first_stream(&started)?;
+        // The dialog lets the person share the screen without "remote interaction"; the portal
+        // then refuses every pointer and keyboard call. When input was asked for, say so now, and
+        // forget the remembered grant so the next start shows the dialog again.
+        let granted: Option<u32> = started
+            .get("devices")
+            .and_then(|v| v.try_clone().ok()?.try_into().ok());
+        if policy.allow_input && granted.is_some_and(|devices| devices & 3 != 3) {
+            if let Some(path) = &policy.restore_token_path {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = conn
+                .call_method(
+                    Some(DEST),
+                    session.as_str(),
+                    Some("org.freedesktop.portal.Session"),
+                    "Close",
+                    &(),
+                )
+                .await;
+            return Err(Error::State(format!(
+                "portal: the screen was shared without control of the pointer and keyboard (granted devices: {}). Try again and, in the desktop's dialog, turn on remote interaction (\"Allow remote interaction\"); the saved permission was cleared so the dialog will show again",
+                granted.unwrap_or_default()
+            )));
+        }
         if let (Some(path), Some(token)) = (
             &policy.restore_token_path,
             started
@@ -118,11 +149,41 @@ impl Portal {
             session,
             stream,
             size,
+            position,
         })
     }
 
-    pub(super) fn size(&self) -> Result<(u32, u32)> {
-        Ok(self.size)
+    /// GNOME's idle clock (`org.gnome.Mutter.IdleMonitor`), which counts every real input device.
+    /// Other desktops do not offer one to applications: `None`, and only the buttons pause the agent.
+    pub(super) async fn idle_ms(&self) -> Option<u64> {
+        let reply = self
+            .conn
+            .call_method(
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "GetIdletime",
+                &(),
+            )
+            .await
+            .ok()?;
+        reply.body().deserialize::<u64>().ok()
+    }
+
+    /// The one monitor the person shared in the desktop's dialog: the only one the portal lets
+    /// the pointer reach. Its pixel size is that of the stream; the capture may be finer (HiDPI).
+    pub(super) fn monitors(&self) -> Result<Vec<Monitor>> {
+        Ok(vec![Monitor {
+            id: "shared".into(),
+            name: "Pantalla compartida en el diálogo del sistema".into(),
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
+            pixel_width: self.size.0,
+            pixel_height: self.size.1,
+            primary: true,
+        }])
     }
 
     pub(super) async fn close(&self) {
@@ -155,6 +216,7 @@ impl Portal {
             .ok_or_else(|| err("the Screenshot portal returned no file"))?;
         let path = file_uri_path(&uri)
             .ok_or_else(|| err("the Screenshot portal returned an unusable location"))?;
+        let (size, position) = (self.size, self.position);
         tokio::task::spawn_blocking(move || {
             let png = std::fs::read(&path)
                 .map_err(|e| err(format!("could not read the screenshot ({e})")))?;
@@ -162,7 +224,9 @@ impl Portal {
             if path.extension().is_some_and(|e| e == "png") {
                 let _ = std::fs::remove_file(&path);
             }
-            Ok(Shot { png })
+            Ok(Shot {
+                png: to_shared_monitor(png, size, position)?,
+            })
         })
         .await
         .map_err(|_| err("screenshot task failed"))?
@@ -291,7 +355,56 @@ where
     }
 }
 
-fn first_stream(results: &Results) -> Result<(u32, (u32, u32))> {
+/// The Screenshot portal captures the whole desktop, but the pointer moves on the one monitor that
+/// was shared. With several monitors, cut the capture down to that monitor so the model's
+/// coordinates and the clicks agree. A capture with the monitor's proportions (one monitor, maybe
+/// HiDPI) is left whole: scaling it later is enough.
+fn to_shared_monitor(
+    png: Vec<u8>,
+    size: (u32, u32),
+    position: Option<(i32, i32)>,
+) -> Result<Vec<u8>> {
+    let Some(info) = crate::image::info(&png) else {
+        return Ok(png);
+    };
+    let (iw, ih) = (u64::from(info.width), u64::from(info.height));
+    let (sw, sh) = (u64::from(size.0), u64::from(size.1));
+    // Same proportions within 1%: the capture is the shared monitor.
+    if (iw * sh).abs_diff(ih * sw) * 100 <= iw * sh {
+        return Ok(png);
+    }
+    let fits = position.filter(|&(x, y)| {
+        x >= 0 && y >= 0 && x as u64 + sw <= iw && y as u64 + sh <= ih
+    });
+    let Some((x, y)) = fits else {
+        return Err(err(format!(
+            "the screenshot ({iw}x{ih}) covers more than the shared monitor ({sw}x{sh}) and that monitor could not be located in it"
+        )));
+    };
+    crate::image_transform::apply(
+        &png,
+        &crate::image_transform::Transform {
+            crop: Some(crate::image_transform::Crop {
+                x: x as u32,
+                y: y as u32,
+                width: size.0,
+                height: size.1,
+            }),
+            format: Some(crate::image_transform::Format::Png),
+            ..Default::default()
+        },
+    )
+    .map(|t| t.bytes)
+}
+
+/// The PipeWire node of the shared monitor, its size and, when the portal says, its position.
+struct Stream {
+    node: u32,
+    size: (u32, u32),
+    position: Option<(i32, i32)>,
+}
+
+fn first_stream(results: &Results) -> Result<Stream> {
     let streams = results
         .get("streams")
         .ok_or_else(|| err("no screen was shared"))?;
@@ -311,7 +424,14 @@ fn first_stream(results: &Results) -> Result<(u32, (u32, u32))> {
     if w <= 0 || h <= 0 {
         return Err(err("the shared screen has an empty size"));
     }
-    Ok((node, (w as u32, h as u32)))
+    let position: Option<(i32, i32)> = props
+        .get("position")
+        .and_then(|v| v.try_clone().ok()?.try_into().ok());
+    Ok(Stream {
+        node,
+        size: (w as u32, h as u32),
+        position,
+    })
 }
 
 fn save_token(path: &PathBuf, token: &str) {
@@ -350,7 +470,54 @@ fn file_uri_path(uri: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_uri_path;
+    use super::{file_uri_path, to_shared_monitor};
+
+    /// A desktop of two monitors side by side: the left one red, the right one blue.
+    fn two_monitors(left: (u32, u32), right: (u32, u32)) -> Vec<u8> {
+        let (w, h) = (left.0 + right.0, left.1.max(right.1));
+        let img = image_codec::RgbaImage::from_fn(w, h, |x, _| {
+            if x < left.0 {
+                image_codec::Rgba([255, 0, 0, 255])
+            } else {
+                image_codec::Rgba([0, 0, 255, 255])
+            }
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image_codec::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn decode(png: &[u8]) -> image_codec::RgbaImage {
+        image_codec::load_from_memory(png).unwrap().to_rgba8()
+    }
+
+    #[test]
+    fn a_desktop_capture_is_cut_to_the_shared_monitor() {
+        // The real layout this was found on: 1600x900 on the left, 1360x768 shared on the right.
+        let desktop = two_monitors((160, 90), (136, 76));
+        let shot = decode(&to_shared_monitor(desktop.clone(), (136, 76), Some((160, 0))).unwrap());
+        assert_eq!(shot.dimensions(), (136, 76));
+        assert!(shot.pixels().all(|p| p.0 == [0, 0, 255, 255]));
+        let left = decode(&to_shared_monitor(desktop, (160, 90), Some((0, 0))).unwrap());
+        assert_eq!(left.dimensions(), (160, 90));
+        assert!(left.pixels().all(|p| p.0 == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn a_single_monitor_capture_is_kept_whole_even_at_another_scale() {
+        let one = two_monitors((200, 100), (0, 100));
+        assert_eq!(to_shared_monitor(one.clone(), (200, 100), None).unwrap(), one);
+        // HiDPI: twice the logical size, same proportions.
+        assert_eq!(to_shared_monitor(one.clone(), (100, 50), Some((0, 0))).unwrap(), one);
+    }
+
+    #[test]
+    fn a_wider_capture_without_a_usable_position_is_refused_not_misaligned() {
+        let desktop = two_monitors((160, 90), (136, 76));
+        assert!(to_shared_monitor(desktop.clone(), (136, 76), None).is_err());
+        assert!(to_shared_monitor(desktop, (136, 76), Some((250, 0))).is_err());
+    }
+
     #[test]
     fn file_uris_are_decoded_and_must_be_absolute_local_paths() {
         assert_eq!(

@@ -238,7 +238,7 @@ pub fn request_body(request: &ModelRequest, default_max_output_tokens: u64) -> R
         body["system"] = json!(system);
     }
     if !request.tools.is_empty() {
-        body["tools"] = json!(request.tools.iter().map(|tool|json!({"name":tool.name,"description":tool.description,"input_schema":tool.parameters})).collect::<Vec<_>>());
+        body["tools"] = json!(request.tools.iter().map(|tool|json!({"name":tool.name,"description":tool.description,"input_schema":super::wire_schema(&tool.parameters)})).collect::<Vec<_>>());
     }
     if let Some(output) = &request.structured_output {
         body["output_config"] = json!({"format":{"type":"json_schema","schema":output.schema}});

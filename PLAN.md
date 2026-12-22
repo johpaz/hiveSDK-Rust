@@ -1,124 +1,127 @@
-# Plan de implementación
+# Implementation plan
 
-## Objetivo acordado
+## Agreed goal
 
-Actualización del 15 de noviembre: completar la **paridad funcional** con la referencia local de `../../hive-sdk`, manteniendo APIs propias y un motor Rust compartido por npm/Python. Se excluyen gestión de proyectos, sus entidades, tools, contexto y scaffolding. No se incluyen compatibilidad de imports ni migración de datos del SDK anterior. No se admiten procesos auxiliares Node/Bun para implementar las capacidades. El gateway y las integraciones serán opcionales.
+November 15 update: complete **functional parity** with the local reference `../../hive-sdk`, keeping its own APIs and one Rust engine shared by npm/Python. Project management, its entities, tools, context and scaffolding are excluded. Import compatibility and data migration from the previous SDK are not included. Auxiliary Node/Bun processes are not allowed to implement the capabilities. The gateway and the integrations will be optional.
 
-La [matriz de paridad](docs/parity.md) registra la referencia, implementación y validaciones pendientes. Esta ampliación reemplaza la exclusión anterior de canales, navegador, Office y gateway; las fases históricas de abajo conservan su evidencia original, pero **no certifican paridad completa**. Node >=24 y Python >=3.10 siguen siendo los mínimos de los bindings.
+The [parity matrix](docs/parity.md) records the reference, the implementation and the pending validations. This expansion replaces the earlier exclusion of channels, browser, Office and gateway; the historical phases below keep their original evidence, but **do not certify complete parity**. Node >=24 and Python >=3.10 remain the minimums of the bindings.
 
-### Etapas de ampliación
+### Expansion stages
 
-1. Inventario fijado por hashes, matriz de capacidades y validación temprana de navegador/WhatsApp QR nativos.
-2. Servicios embebidos compartidos, catálogo, credenciales, aislamiento y administración sin servidor.
-3. Skills, contexto unificado, oráculos opt-in, proveedores/multimodalidad y MCP completo.
-4. Harness durable con cola, leases, recuperación, pool Rust, scheduler y pruebas de aceptación.
-5. Catálogo de tools, navegador/computer use, Office, imágenes, artefactos y medios.
-6. Canales nativos y gateway opcional, conservando Desktop Rune.
-7. Bindings, CLI nativa, CI y distribución en las seis plataformas previstas.
+1. Inventory pinned by hashes, capability matrix and early validation of the native browser/WhatsApp QR.
+2. Shared embedded services, catalog, credentials, isolation and serverless administration.
+3. Skills, unified context, opt-in oracles, providers/multimodality and complete MCP.
+4. Durable harness with queue, leases, recovery, Rust pool, scheduler and acceptance tests.
+5. Tool catalog, browser/computer use, Office, images, artifacts and media.
+6. Native channels and an optional gateway, keeping Desktop Rune.
+7. Bindings, native CLI, CI and distribution on the six planned platforms.
 
-Cada fila incluida debe contar con implementación, contrato documentado y evidencia de prueba. Las filas parciales o pendientes impiden declarar completada la ampliación. Los registros de catálogo no equivalen a ejecutores instalados.
+Each included row must have an implementation, a documented contract and test evidence. Partial or pending rows prevent declaring the expansion complete. Catalog records are not equivalent to installed executors.
 
-**Cierre de la Fase 1 (15 de noviembre).** Hecho y probado en Linux x64: tools de archivos/comandos/web ([native-tools](docs/native-tools.md)); [multimodalidad](docs/multimodal.md); [presets de proveedor y oráculo opt-in](docs/providers.md), [oráculo](docs/oracle.md); [artefactos](docs/artifacts.md); [Office](docs/office.md) (DOCX, XLSX, PPTX con estilo y PDF con estilos: bloques, tablas, enlaces, cabecera/pie con número de página); [navegador Obscura](docs/obscura.md) (sin Chromium ni Playwright) que el SDK **descarga y verifica solo** (última release a `~/.hive/bin`, SHA-256 publicado), probado contra un servidor MCP falso y contra el binario real (0.2.4 y 0.2.7); skills `obscura_browser`, `office_document_manager` y `pdf_report_writer` con las reglas validadas por prueba. **No se cierra en la Fase 1, y queda decidido así:** control del escritorio (`computer_use`, sin backend de SO y con modelo de autorización por definir); transformaciones de imagen (requieren un códec); OCR y PDF cifrados; y todo lo que exige cuentas, presupuesto o modelos reales (evaluación costo/calidad de proveedores, oráculo contra OpenRouter/Kev, canales en vivo). Ninguna fila de la matriz está completa: las de la fase quedan `partial` con sus pendientes escritos en `docs/parity/capabilities.json`.
+**Close of Phase 1 (November 15).** Done and tested on Linux x64: file/command/web tools ([native-tools](docs/native-tools.md)); [multimodality](docs/multimodal.md); [provider presets and opt-in oracle](docs/providers.md), [oracle](docs/oracle.md); [artifacts](docs/artifacts.md); [Office](docs/office.md) (DOCX, XLSX, styled PPTX and PDF with styles: blocks, tables, links, header/footer with page number); the [Obscura browser](docs/obscura.md) (no Chromium or Playwright) that the SDK **downloads and verifies by itself** (latest release into `~/.hive/bin`, published SHA-256), tested against a fake MCP server and against the real binary (0.2.4 and 0.2.7); skills `obscura_browser`, `office_document_manager` and `pdf_report_writer` with rules validated by tests. **Not closed in Phase 1, and decided so:** desktop control (`computer_use`, with no OS backend and an authorization model still to be defined); image transformations (they require a codec); OCR and encrypted PDFs; and everything that requires accounts, budget or real models (cost/quality evaluation of providers, oracle against OpenRouter/Kev, live channels). No row of the matrix is complete: those of the phase remain `partial`, with their pending items written in `docs/parity/capabilities.json`.
 
-**Cierre de la Fase 2 del plan de implementación (goal runner y administración).** Hecho y probado en Linux x64 (Rust, npm y Python): [goal runner](docs/goals.md) con `runGoal`/`run_goal`; [administración de la cola](docs/durable-queue.md) (filtros, reintento explícito, cancelación masiva, log de eventos atómico con cursor, purga); y el cron del gateway sobre el scheduler compartido ([native-scheduler](docs/native-scheduler.md)), con `cronJobs` como definición y `taskRuns` derivado. **Pendiente y declarado:** evaluar el goal runner con modelos reales (solo hay proveedores de guion), la ejecución del cron del gateway contra un escritorio real (solo pruebas con fixtures) y ~~los triggers cron de la API Objective~~ (hechos después: [triggers.md](docs/triggers.md)). Ninguna fila de la matriz está completa.
+**Close of Phase 2 of the implementation plan (goal runner and administration).** Done and tested on Linux x64 (Rust, npm and Python): [goal runner](docs/goals.md) with `runGoal`/`run_goal`; [queue administration](docs/durable-queue.md) (filters, explicit retry, bulk cancellation, atomic event log with cursor, purge); and the gateway's cron on the shared scheduler ([native-scheduler](docs/native-scheduler.md)), with `cronJobs` as the definition and `taskRuns` derived. **Pending and declared:** evaluating the goal runner with real models (there are only scripted providers), running the gateway's cron against a real desktop (fixture tests only) and ~~the cron triggers of the Objective API~~ (done later: [triggers.md](docs/triggers.md)). No row of the matrix is complete.
 
-**Cierre de la Fase 3 del plan de implementación (gateway multiusuario y políticas).** Hecho y probado en Linux x64: [multiusuario del gateway](docs/gateway-multiuser.md) (tokens por usuario, superficie restringida, store/cola/scheduler por usuario, aislamiento entre inquilinos incluido WebSocket); [políticas y hooks](docs/policy.md) (evaluador nativo, hooks y aprobación humana en npm/Python y política con aprobación por WebSocket en el gateway); [resiliencia del proveedor](docs/resilience.md); y administración de tareas sobre el kernel compartido con validación previa. **Políticas por usuario, registro de auditoría de decisiones y [límites de tasa](docs/rate-limits.md) (opt-in)** añadidos después. **Pendiente y declarado:** ~~interfaz de aprobación en el escritorio~~ (hecha después en `hive-desktop-rune`, sin probar con un gateway real), inicio de sesión por usuario que entregue su token, y probarlo con el escritorio y modelos reales. Ninguna fila de la matriz está completa.
+**Close of Phase 3 of the implementation plan (multi-user gateway and policies).** Done and tested on Linux x64: the gateway's [multi-user support](docs/gateway-multiuser.md) (per-user tokens, restricted surface, per-user store/queue/scheduler, tenant isolation including WebSocket); [policies and hooks](docs/policy.md) (native evaluator, hooks and human approval in npm/Python and policy with approval over WebSocket in the gateway); [provider resilience](docs/resilience.md); and task administration on the shared kernel with prior validation. **Per-user policies, a decision audit log and [rate limits](docs/rate-limits.md) (opt-in)** were added later. **Pending and declared:** ~~approval interface on the desktop~~ (done later in `hive-desktop-rune`, untested with a real gateway), per-user sign-in that hands over its token, and testing it with the desktop and real models. No row of the matrix is complete.
 
-Avance de servicios/tools: [vault cifrado embebido](docs/embedded-secrets.md) con claves explícitas, CAS, tombstones, rotación atómica y bindings; [tools Rust de archivos, comandos y web](docs/native-tools.md) bajo políticas optativas. La reapertura entre Node/Python usa bases aisladas. Siguen pendientes la resolución autorizada de credential_ref por integración, aprovisionamiento compartido de claves, HTTP genérico y extracción HTML; estos avances no completan las etapas 2 y 5.
+Services/tools progress: an [embedded encrypted vault](docs/embedded-secrets.md) with explicit keys, CAS, tombstones, atomic rotation and bindings; [Rust file, command and web tools](docs/native-tools.md) under optional policies. Reopening across Node/Python uses isolated databases. Still pending are authorized credential_ref resolution per integration, shared key provisioning, generic HTTP and HTML extraction; this progress does not complete stages 2 and 5.
 
-Avance de harness: la [cola durable y el pool Rust](docs/durable-queue.md) ya ofrecen ejecución opcional, límites por lane/cola, fencing, presupuesto raíz y recuperación/reconciliación entre procesos y lenguajes. Los [grupos y pruebas por tarea](docs/durable-delegation.md), la [integración local del gateway](docs/gateway-durable-delegation.md) y el [scheduler embebido](docs/native-scheduler.md) amplían ese contrato. Siguen pendientes goal runner, proof packets generales, bus/administración y la migración completa del cron del gateway; no se marca completada la paridad del harness completo.
+Harness progress: the [durable queue and Rust pool](docs/durable-queue.md) now offer optional execution, per-lane/queue limits, fencing, root budget and recovery/reconciliation across processes and languages. [Groups and per-task tests](docs/durable-delegation.md), the [gateway's local integration](docs/gateway-durable-delegation.md) and the [embedded scheduler](docs/native-scheduler.md) extend that contract. Still pending are the goal runner, general proof packets, bus/administration and the complete migration of the gateway's cron; parity of the complete harness is not marked complete.
 
-Evidencia histórica de la primera entrega: [avance al 10 de noviembre](docs/progress-2026-11-10.md). Su aceptación funcional original: [validación con el proyecto local](docs/local-project-validation.md), con ejemplo offline ejecutable y procedimiento live con presupuesto explícito. La primera prueba lee solo el manifiesto del proyecto; la conexión al backend y la evaluación con modelos reales siguen pendientes.
+Historical evidence of the first delivery: [progress as of November 10](docs/progress-2026-11-10.md). Its original functional acceptance: [validation with the local project](docs/local-project-validation.md), with an executable offline example and a live procedure with an explicit budget. The first test only reads the project's manifest; connecting to the backend and evaluating with real models remain pending.
 
-## Fase 1 — Corte vertical y control de gasto
+## Phase 1 — Vertical slice and spend control
 
-- [x] Workspace Rust y bindings napi-rs / PyO3.
-- [x] Ciclo compartido de conversación, modelo, tools y respuesta.
-- [x] Cliente HTTP Rust compatible con OpenAI y proveedores personalizados.
-- [x] Tools síncronas/asíncronas en ambos lenguajes.
-- [x] Eventos, métricas de uso y resultados de parada explícitos.
-- [x] Límites de llamadas y detector configurable de resultados repetidos.
-- [x] Pruebas del motor y de ambos bindings, incluido transporte HTTP local.
-- [x] Validar JSON Schema mediante un motor Rust compartido: schemas al registrar y argumentos antes del callback; errores estructurados, referencias incluidas, rechazo sin efectos externos y presupuesto de intentos.
-- [x] Reservar salida antes de llamadas, reconciliar uso y conservar reservas inciertas. Añadir deadline global persistido que impide nuevos despachos y limita HTTP activo; callbacks cooperativos.
+- [x] Rust workspace and napi-rs / PyO3 bindings.
+- [x] Shared loop of conversation, model, tools and response.
+- [x] Rust HTTP client compatible with OpenAI and custom providers.
+- [x] Synchronous/asynchronous tools in both languages.
+- [x] Explicit events, usage metrics and stop results.
+- [x] Call limits and a configurable repeated-results detector.
+- [x] Tests of the engine and of both bindings, including local HTTP transport.
+- [x] Validate JSON Schema through a shared Rust engine: schemas at registration and arguments before the callback; structured errors, included references, rejection with no external effects and attempt budget.
+- [x] Reserve output before calls, reconcile usage and keep uncertain reservations. Add a persisted global deadline that prevents new dispatches and bounds active HTTP; cooperative callbacks.
 
-Validación inicial: 13 pruebas Rust, 7 npm y 7 Python; estas últimas ejecutadas en Python 3.10 y 3.15. Build de ambos bindings y Clippy sin advertencias en Linux x64. Ver `docs/validation.md`. Esta fase no equivale al SDK público completo.
+Initial validation: 13 Rust tests, 7 npm and 7 Python; the latter run on Python 3.10 and 3.15. Build of both bindings and Clippy with no warnings on Linux x64. See `docs/validation.md`. This phase is not equivalent to the complete public SDK.
 
-## Fase 2 — Streaming y proveedores
+## Phase 2 — Streaming and providers
 
-- [x] Exponer eventos incrementales mediante iteradores asíncronos en npm y Python: texto, fragmentos de tools, uso y resultado final, con reanudación de checkpoints.
-- [x] Mover el transporte a I/O asíncrono Rust, reutilizar clientes y abortar HTTP activo mediante token de cancelación; cola acotada y límites de respuesta.
-- [x] Añadir Anthropic Messages nativo para texto y tools del cliente, JSON/SSE, uso de caché y checkpoints, compartiendo el transporte y presupuestos.
-- [x] Añadir Gemini GenerateContent nativo para texto y tools, JSON/SSE, firmas durables y uso de thoughts/caché sin duplicación.
-- [ ] Ampliar capacidades de proveedores conservando contratos neutrales; no simular compatibilidad con APIs que tienen semánticas distintas.
-  - [x] Salida estructurada explícita mediante JSON Schema, validación final Rust, mappings nativos JSON/SSE y persistencia/paridad; sin reescritura del schema ni solicitudes de reparación. Ver `docs/structured-output.md`.
-- [x] Probar timeout/cancelación y cierre del socket, respuestas parciales, fragmentos UTF-8, ensamblado de tools y errores de protocolo sin reintentos.
-- [x] Limitar salida por llamada/turno mediante el contrato neutral y los parámetros modernos o legacy del adaptador compatible, sin fallback con otra solicitud.
-- [x] Acotar contexto en bytes JSON antes de inferir; detener u omitir turnos antiguos completos sin llamadas auxiliares ni borrar historial.
-- [x] Añadir presupuesto BPE local con codificación explícita persistida junto al modelo, margen y estimación de entrada antes de inferir, sin consultas auxiliares.
-- [ ] Añadir perfiles de framing por proveedor, presupuesto acumulado de entrada y ventana combinada de entrada/salida; seguir midiendo costo/calidad por tarea. El conteo neutral y el total reportado aún no son un techo monetario.
-  - [x] Perfiles explícitos con los constructores JSON de los adaptadores, carga acumulada conservadora, reserva persistida y ventana combinada con cap explícito; comprobación antes del despacho, reapertura y paridad npm/Python.
-  - [ ] Ampliar evaluación por tarea de costo/calidad del contexto seleccionado; no atribuir ahorro ni precisión de un modelo remoto a fixtures locales.
-    - [x] Harness determinista de contexto completo, descarte, resumen y recuperación; 3 tareas, costo acumulado/auxiliar, respuestas esperadas y reporte reproducible `evals/context-contract.json`.
+- [x] Expose incremental events through async iterators in npm and Python: text, tool fragments, usage and final result, with checkpoint resume.
+- [x] Move the transport to async Rust I/O, reuse clients and abort active HTTP through a cancellation token; bounded queue and response limits.
+- [x] Add native Anthropic Messages for text and client tools, JSON/SSE, cache usage and checkpoints, sharing the transport and budgets.
+- [x] Add native Gemini GenerateContent for text and tools, JSON/SSE, durable signatures and thoughts/cache usage without duplication.
+- [ ] Extend provider capabilities while keeping neutral contracts; do not simulate compatibility with APIs that have different semantics.
+  - [x] Explicit structured output through JSON Schema, final Rust validation, native JSON/SSE mappings and persistence/parity; no schema rewriting and no repair requests. See `docs/structured-output.md`.
+- [x] Test timeout/cancellation and socket closing, partial responses, fragmented UTF-8, tool assembly and protocol errors without retries.
+- [x] Limit output per call/turn through the neutral contract and the modern or legacy parameters of the compatible adapter, with no fallback to another request.
+- [x] Bound context in JSON bytes before inferring; stop or omit whole old turns with no auxiliary calls and without deleting history.
+- [x] Add a local BPE budget with explicit encoding persisted alongside the model, margin and input estimate before inferring, with no auxiliary queries.
+- [ ] Add per-provider framing profiles, an accumulated input budget and a combined input/output window; keep measuring cost/quality per task. The neutral count and the reported total are not yet a monetary ceiling.
+  - [x] Explicit profiles with the adapters' JSON builders, conservative accumulated load, persisted reservation and combined window with an explicit cap; check before dispatch, reopening and npm/Python parity.
+  - [ ] Extend per-task cost/quality evaluation of the selected context; do not attribute the savings or accuracy of a remote model to local fixtures.
+    - [x] Deterministic harness for full context, dropping, summary and retrieval; 3 tasks, accumulated/auxiliary cost, expected answers and a reproducible report `evals/context-contract.json`.
 
-Aceptación: contratos de eventos y cancelación equivalentes en Rust, npm y Python; medición de llamadas/tokens por tarea y calidad de resultado.
+Acceptance: equivalent event and cancellation contracts in Rust, npm and Python; measurement of calls/tokens per task and quality of result.
 
-## Fase 3 — HiveDB, sesiones y contexto
+## Phase 3 — HiveDB, sessions and context
 
-- [x] Integrar HiveDB directamente por crate Rust, fijado a un commit remoto; sin bindings npm/Python ni rutas locales. Publicación del crate en crates.io pendiente por dependencia Git.
-- [x] Persistir historial, configuración del motor, uso y razones de parada por inquilino/agente/sesión. Callbacks y configuración de credenciales del proveedor no se serializan.
-- [x] Reclamar sesiones con comparación de versión antes de efectos externos; marcar interrupciones y exigir recuperación explícita, sin repetir tools automáticamente.
-- [x] Persistir checkpoints y ledger de tools dentro del turno, con identidad de ejecución y operación.
-- [x] Reanudar explícitamente sin reiniciar uso ni detector de repetición; bloquear operaciones inciertas hasta reconciliación.
-- [x] Reconstruir la selección de contexto bajo presupuesto de bytes al reanudar, preservando sistema, turno activo y pares tool/resultado.
-- [x] Añadir resumen y recuperación de contexto; hacer explícito el costo de cualquier llamada auxiliar.
-  - [x] Fuentes con SHA-256, búsqueda local acotada, resumen proporcionado y recuperación de turnos completos; proyección bajo bytes/BPE, instalación CAS entre turnos, reapertura y APIs npm/Python.
-  - [x] Generación explícita de resúmenes mediante callbacks y agentes auxiliares con ledger, reconciliación y uso del mismo presupuesto raíz; evaluación del contrato por tarea con fixtures. La evaluación de calidad/costo de modelos remotos permanece abierta en fase 2.
-    - [x] Kernel Rust de claims/resultados, fuente ligada por hash y costo atribuible por permisos, sin usar diferencias de snapshots globales; persistencia raíz formato 4 y pruebas de incertidumbre/reapertura.
-    - [x] Callbacks npm/Python, propagación del ámbito por delegación/checkpoints, cancelación y paridad Node → Python → Node; sesiones atribuidas formato 5.
-    - [x] Evaluación del contrato por tarea con fixtures reproducibles; la evaluación de calidad/ahorro de modelos remotos sigue abierta en fase 2.
-- [x] Exponer el ID durable de la tool como clave de idempotencia para integraciones; guardar resultados y checkpoint de manera atómica. La idempotencia del sistema externo sigue siendo responsabilidad de esa integración.
+- [x] Integrate HiveDB directly as a Rust crate, pinned to a remote commit; no npm/Python bindings and no local paths. (HiveDB is now consumed from crates.io; see the changelog.)
+- [x] Persist history, engine configuration, usage and stop reasons per tenant/agent/session. Callbacks and the provider's credential configuration are not serialized.
+- [x] Claim sessions with a version comparison before external effects; mark interruptions and require explicit recovery, without repeating tools automatically.
+- [x] Persist checkpoints and tool ledger within the turn, with execution and operation identity.
+- [x] Resume explicitly without resetting usage or the repetition detector; block uncertain operations until reconciliation.
+- [x] Rebuild the context selection under a byte budget on resume, preserving the system prompt, the active turn and tool/result pairs.
+- [x] Add context summary and retrieval; make the cost of any auxiliary call explicit.
+  - [x] Sources with SHA-256, bounded local search, supplied summary and retrieval of whole turns; projection under bytes/BPE, CAS installation between turns, reopening and npm/Python APIs.
+  - [x] Explicit summary generation through callbacks and auxiliary agents with ledger, reconciliation and use of the same root budget; contract evaluation per task with fixtures. Quality/cost evaluation of remote models remains open in phase 2.
+    - [x] Rust kernel of claims/results, source bound by hash and cost attributable by permissions, without using global snapshot differences; root persistence format 4 and uncertainty/reopening tests.
+    - [x] npm/Python callbacks, scope propagation through delegation/checkpoints, cancellation and Node → Python → Node parity; attributed sessions format 5.
+    - [x] Per-task contract evaluation with reproducible fixtures; quality/savings evaluation of remote models remains open in phase 2.
+- [x] Expose the tool's durable ID as an idempotency key for integrations; save results and checkpoint atomically. The idempotency of the external system remains the responsibility of that integration.
 
-Aceptación parcial disponible: reapertura, ámbitos por inquilino, conflictos, checkpoints, ledger, contexto acotado, BPE local, perfiles JSON, entrada acumulada, ventana combinada, recuperación local, resúmenes explícitos presupuestados y reanudación. Hay evaluación reproducible por tarea con fixtures. Sigue abierta la evaluación con modelos remotos. Los callbacks se registran otra vez al reabrir; no se ofrecen garantías exactly-once sobre sistemas externos.
+Partial acceptance available: reopening, tenant scopes, conflicts, checkpoints, ledger, bounded context, local BPE, JSON profiles, accumulated input, combined window, local recovery, budgeted explicit summaries and resume. There is a reproducible per-task evaluation with fixtures. Evaluation with remote models remains open. Callbacks are registered again on reopening; no exactly-once guarantees are offered over external systems.
 
-## Fase 4 — MCP y delegación
+## Phase 4 — MCP and delegation
 
-- [x] MCP stdio y Streamable HTTP para revisiones 2025, catálogo acotado, validaciones compartidas, mismos presupuestos de tools y reconciliación de respuestas inciertas. Ver `docs/mcp.md`.
-- [x] Delegación a agentes del mismo proceso, con presupuesto global compartido entre padre e hijos, profundidad limitada y cancelación propagada.
-  - [x] Objetivo explícito dentro del proceso, contador/reservas atómicos Rust, consumo compartido de tools y modelos, profundidad y cancelación heredadas, cierre del ámbito de hijos y paridad de bindings.
-  - [x] Presupuesto raíz durable coordinado con checkpoints: reserva/claim y liquidación/respuesta en transacciones HiveDB; identidad y profundidad persistidas, reapertura y reconciliación sin reiniciar saldos.
-- [x] Verificación explícita mediante callbacks, veredictos estrictos, caché por clave y reconciliación durable sin repetir efectos. Revisores opt-in consumen el mismo presupuesto y registran referencia de evaluación/justificación; evaluación de fixtures en `evals/verifier-contract.json` sin modelos de pago.
-- [x] Triggers recurrentes o proactivos separados del ciclo de un turno; desactivados por defecto y sin reiniciar presupuestos de un objetivo.
-  - [x] Kernel Rust para eventos, fecha UTC e intervalos con coalescencia, deduplicación y claims/resultados durables bajo el presupuesto raíz.
-  - [x] Bindings de callbacks, watcher opt-in y pruebas de cancelación/paridad de los triggers en npm/Python. Reapertura Node → Python → Node tras cierre real del proceso, sin repetir el callback.
+- [x] MCP stdio and Streamable HTTP for 2025 revisions, bounded catalog, shared validations, the same tool budgets and reconciliation of uncertain responses. See `docs/mcp.md`.
+- [x] Delegation to agents in the same process, with a global budget shared between parent and children, bounded depth and propagated cancellation.
+  - [x] Explicit in-process objective, atomic Rust counter/reservations, shared consumption of tools and models, inherited depth and cancellation, closing of the children's scope and binding parity.
+  - [x] Durable root budget coordinated with checkpoints: reservation/claim and settlement/response in HiveDB transactions; persisted identity and depth, reopening and reconciliation without resetting balances.
+- [x] Explicit verification through callbacks, strict verdicts, per-key cache and durable reconciliation without repeating effects. Opt-in reviewers consume the same budget and record an evaluation/justification reference; fixture evaluation in `evals/verifier-contract.json` with no paid models.
+- [x] Recurring or proactive triggers separate from a turn's loop; disabled by default and without resetting an objective's budgets.
+  - [x] Rust kernel for events, UTC date and intervals with coalescing, deduplication and durable claims/results under the root budget.
+  - [x] Callback bindings, opt-in watcher and cancellation/parity tests of the triggers in npm/Python. Node → Python → Node reopening after a real process exit, without repeating the callback.
 
-Aceptación: ninguna ruta de delegación, MCP, revisión o reintento puede omitir los límites del objetivo raíz.
+- [x] Gateway: tools found per turn (`search_knowledge` over HiveDB), specialists with a fixed list of tools, and one relay to a specialist when the coordinator is stuck. See `docs/gateway-agents.md`.
+  - [ ] Rewrite the stored coordinator prompt, which still orders delegating first; add the code, API, audio and cron tools; choose «always delegate» from the app.
 
-## Fase 5 — Distribución pública
+Acceptance: no delegation, MCP, review or retry path can bypass the root objective's limits.
 
-- [x] Reducir copias mediante handles Rust, alternativas públicas e I/O durable interno en workers; medir intercambio e impacto local en el event loop con historial y concurrencia. Las APIs síncronas explícitas se conservan como compatibilidad; la medición no certifica rendimiento de producción.
-  - [x] Handle propietario para agentes en memoria, rollback del turno, consultas de contexto y exportación explícita del historial en npm/Python; medición reproducible de bytes frente al puente anterior.
-  - [x] Handles para sesiones durables sin snapshots completos en el ciclo; workers para begin/resume/check/claim/advance/reject/commit, cancelación con join, guards y medición reproducible del puente con HiveDB real.
-  - [x] Factories asíncronas de store/agente/objetivo y alternativas explícitas de ámbitos, inspección, recuperación, resolución, cierre, planes y cancelación de objetivo; guards y join con limpieza de recursos tardíos. Ver `docs/async-storage.md`.
-  - [x] Migrar checks/inspecciones y claims/finalizaciones internos de Objective/Trigger a rutas asíncronas, proteger ámbitos desde antes del claim y medir un fixture durable concurrente con historial en npm/Python. Ver `docs/objective-runtime.md`; los constructores y métodos síncronos explícitos todavía pueden bloquear.
-- Publicar crates del motor y paquetes npm/PyPI con versiones coordinadas.
-- Compilar y probar Linux x64 GNU/musl y ARM64 GNU, macOS x64/ARM64 y Windows x64; producir paquetes opcionales npm y wheels compatibles.
-  - [x] Selector npm y generador de paquetes opcionales por plataforma, sin binario de desarrollo dentro del paquete principal; versión coordinada y metadata del build.
-  - [x] Construcción release local de ambos bindings y primer wheel abi3 instalado en entornos Python 3.10 y 3.15 sin Rust/Bun en PATH.
-  - [x] GNU Linux x64 actual reconstruido el 10 de noviembre en manylinux 2.28; siete instalaciones aisladas: Node 24/26 y Python 3.10/3.15 locales, Node 24 en Debian y Python 3.10/3.15 en manylinux limpio. Factories asíncronas y contabilidad durable comprobadas; hashes de fuentes/artefactos en `evals/distribution-linux-x64-gnu.json`. No sustituye la matriz ni las instalaciones desde registros.
-  - [x] Linux x64 musl construido en musllinux 1.2 con compilador nativo musl; cuatro consumidores limpios pasan (Node 24/26 en Alpine y Python 3.10/3.15 en musllinux). ELF, fuentes y avisos Cargo verificados; reporte `evals/distribution-linux-x64-musl.json`. El wheel incluye libgcc_s y su atribución queda pendiente por separado.
-  - [ ] Ejecutar matriz completa; GNU x64 no certifica musl, ARM64, macOS ni Windows.
-- Verificar instalación en máquinas limpias sin Rust ni Bun; probar Node >=24 y Python >=3.10 en la matriz soportada.
-- Añadir CI de compilación, paridad, empaquetado y release; publicar únicamente artefactos que hayan pasado sus pruebas.
-  - [x] Workflows de regresión y builds de seis plataformas preparados y validados con actionlint; mínimo Node 24.
-  - [x] Rust 1.95 comprobado en Linux x64 con check del workspace/all-targets y 14 pruebas de handles/schema; job MSRV dedicado preparado en CI.
-  - [x] Inventario offline ligado a Cargo.lock, textos con SHA-256/procedencia y avisos dentro de previews npm/wheel; check reproducible y bloqueo de generación de nativos públicos incompletos.
-  - [ ] Cerrar las cinco revisiones de atribución/avisos registradas en `third_party/inventory.json`; el inventario sigue marcado incomplete.
-    - MIT de OpenAI incorporado para el código vendorizado de tiktoken-rs con cadena offline de submódulo/fuente; su revisión pendiente se acota a assets. 225 documentos, sin habilitar publicación.
-  - [ ] Resolver la atribución y avisos de libgcc_s copiado por Maturin al wheel musl, con paquete APK/hashes en `third_party/runtime-review.json`; esta biblioteca adicional no está cubierta por el inventario Cargo.
-  - [ ] Ejecutarlos en el repositorio destino, completar licencias y conectar publicación a los artefactos verificados.
-- Completar la guía de inicio para instalaciones nuevas y retirar `private: true` de npm solo al tener los binarios listos.
+## Phase 5 — Public distribution
 
-**Cierre posterior (tanda de «terminar el SDK»).** Hecho y probado en Linux x64: transformaciones de imagen ([artifacts.md](docs/artifacts.md)); PDF cifrados RC4/AES-128/AES-256 ([office.md](docs/office.md)); triggers cron de `Objective` ([triggers.md](docs/triggers.md)); límite de fallos de login por cuenta ([rate-limits.md](docs/rate-limits.md)); WhatsApp QR opt-in sin probar con un teléfono ([whatsapp-qr.md](docs/whatsapp-qr.md)); aprobaciones por A2UI en el chat web, por texto en los canales y con botones en Slack ([policy.md](docs/policy.md), [channels.md](docs/channels.md)); login que entrega un token propio a los usuarios no propietarios ([gateway-multiuser.md](docs/gateway-multiuser.md)); razonamiento de ida y vuelta, interruptores de NVIDIA, llamadas en texto y saneado de huérfanos ([providers.md](docs/providers.md)); `tools/list_changed` y refresco de herramientas MCP ([mcp.md](docs/mcp.md)); hilos, comandos con barra y botones de Slack; y en el escritorio Rune la aprobación, la elección de cámara y el cambio de aparatos en caliente. **Sigue pendiente y declarado:** todo lo que exige cuentas, claves, modelos o decisiones tuyas (voz embebible, `computer_use`, OCR, WhatsApp QR real), la validación en seis plataformas y la publicación.
+- [x] Reduce copies through Rust handles, public alternatives and internal durable I/O in workers; measure exchange and local event-loop impact with history and concurrency. The explicit synchronous APIs are kept for compatibility; the measurement does not certify production performance.
+  - [x] Owning handle for in-memory agents, turn rollback, context queries and explicit history export in npm/Python; reproducible measurement of bytes against the earlier bridge.
+  - [x] Handles for durable sessions without full snapshots in the loop; workers for begin/resume/check/claim/advance/reject/commit, cancellation with join, guards and a reproducible measurement of the bridge with real HiveDB.
+  - [x] Async factories of store/agent/objective and explicit alternatives for scopes, inspection, recovery, resolution, closing, plans and objective cancellation; guards and join with cleanup of late resources. See `docs/async-storage.md`.
+  - [x] Migrate Objective/Trigger's internal checks/inspections and claims/finalizations to async paths, protect scopes from before the claim and measure a concurrent durable fixture with history in npm/Python. See `docs/objective-runtime.md`; the explicit synchronous constructors and methods may still block.
+- Publish the engine crates and the npm/PyPI packages with coordinated versions. (Superseded: npm/Python and the crates are versioned independently; see the changelog.)
+- Build and test Linux x64 GNU/musl and ARM64 GNU, macOS x64/ARM64 and Windows x64; produce optional npm packages and compatible wheels.
+  - [x] npm selector and generator of optional per-platform packages, with no development binary inside the main package; coordinated version and build metadata.
+  - [x] Local release build of both bindings and a first abi3 wheel installed in Python 3.10 and 3.15 environments without Rust/Bun on PATH.
+  - [x] Current Linux x64 GNU rebuilt on November 10 on manylinux 2.28; seven isolated installations: Node 24/26 and Python 3.10/3.15 locally, Node 24 on Debian and Python 3.10/3.15 on clean manylinux. Async factories and durable accounting verified; source/artifact hashes in `evals/distribution-linux-x64-gnu.json`. It does not replace the matrix or installations from registries.
+  - [x] Linux x64 musl built on musllinux 1.2 with a native musl compiler; four clean consumers pass (Node 24/26 on Alpine and Python 3.10/3.15 on musllinux). ELF, sources and Cargo notices verified; report `evals/distribution-linux-x64-musl.json`. The wheel includes libgcc_s and its attribution is pending separately.
+  - [ ] Run the full matrix; GNU x64 does not certify musl, ARM64, macOS or Windows.
+- Verify installation on clean machines without Rust or Bun; test Node >=24 and Python >=3.10 across the supported matrix.
+- Add CI for build, parity, packaging and release; publish only artifacts that have passed their tests.
+  - [x] Regression workflows and six-platform builds prepared and validated with actionlint; Node 24 minimum.
+  - [x] Rust 1.95 verified on Linux x64 with a workspace/all-targets check and 14 handle/schema tests; a dedicated MSRV job prepared in CI. (The minimum is now Rust 1.100.)
+  - [x] Offline inventory bound to Cargo.lock, texts with SHA-256/provenance and notices inside npm/wheel previews; reproducible check and blocking of generating incomplete public natives.
+  - [ ] Close the five attribution/notice reviews recorded in `third_party/inventory.json`; the inventory is still marked incomplete.
+    - OpenAI's MIT licence incorporated for the vendored tiktoken-rs code with an offline submodule/source chain; its pending review is narrowed to assets. 225 documents, without enabling publication.
+  - [ ] Resolve the attribution and notices of the libgcc_s copied by Maturin into the musl wheel, with the APK package/hashes in `third_party/runtime-review.json`; this additional library is not covered by the Cargo inventory.
+  - [ ] Run them in the target repository, complete licences and connect publication to the verified artifacts.
+- Complete the getting-started guide for new installations and remove `private: true` from npm only when the binaries are ready. (Done with the 0.1.1 release.)
 
-Aceptación: instalación real de los paquetes construidos en la matriz objetivo y todos los criterios de las fases anteriores. No sustituir ni publicar sobre el paquete anterior de forma implícita.
+**Later close (the "finish the SDK" batch).** Done and tested on Linux x64: image transformations ([artifacts.md](docs/artifacts.md)); encrypted PDFs RC4/AES-128/AES-256 ([office.md](docs/office.md)); `Objective` cron triggers ([triggers.md](docs/triggers.md)); per-account login-failure limit ([rate-limits.md](docs/rate-limits.md)); opt-in WhatsApp QR, untested with a phone ([whatsapp-qr.md](docs/whatsapp-qr.md)); approvals through A2UI in the web chat, by text in the channels and with buttons in Slack ([policy.md](docs/policy.md), [channels.md](docs/channels.md)); login that hands its own token to non-owner users ([gateway-multiuser.md](docs/gateway-multiuser.md)); round-trip reasoning, NVIDIA switches, calls in text and orphan sanitizing ([providers.md](docs/providers.md)); `tools/list_changed` and refresh of MCP tools ([mcp.md](docs/mcp.md)); threads, slash commands and Slack buttons; and on the Rune desktop, approval, camera choice and hot-swapping of devices. **Still pending and declared:** everything that requires accounts, keys, models or decisions of yours (embeddable voice, `computer_use`, OCR, real WhatsApp QR), validation on six platforms and publication.
+
+Acceptance: real installation of the built packages across the target matrix and all the criteria of the earlier phases. Do not replace or publish over the previous package implicitly.

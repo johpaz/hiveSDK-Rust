@@ -6,8 +6,8 @@
 //!
 //! * A document that arrives is saved in `adjuntos/<date>/` inside that folder, and the message the agent
 //!   reads says where it is and which tool opens it. The file is never put into the conversation.
-//! * The coordinator gets the Word, Excel, PowerPoint and PDF readers, the three in-place editors (they save
-//!   a copy and never touch the original) and `send_file`, all rooted at that folder.
+//! * The agent gets the Word, Excel, PowerPoint and PDF readers and writers, the three in-place editors (they
+//!   save a copy and never touch the original) and `send_file`, all rooted at that folder.
 //! * `send_file` sends a file of that folder back to the chat the turn belongs to.
 //!
 //! Each call goes through the same tool policy and audit as any other tool.
@@ -20,7 +20,7 @@ pub(crate) const SEND: &str = "send_file";
 pub(crate) const INBOX: &str = "adjuntos";
 /// Largest document taken from a channel.
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 50 * 1024 * 1024;
-const OFFICE: [&str; 7] = [
+const OFFICE: [&str; 11] = [
     "office_read_pdf",
     "office_read_docx",
     "office_read_xlsx",
@@ -28,6 +28,10 @@ const OFFICE: [&str; 7] = [
     "office_edit_docx",
     "office_edit_xlsx",
     "office_edit_pptx",
+    "office_write_docx",
+    "office_write_xlsx",
+    "office_write_pptx",
+    "office_write_pdf",
 ];
 
 pub(crate) fn is_tool(name: &str) -> bool {
@@ -57,9 +61,8 @@ fn office_tools(folder: &Path) -> Option<NativeTools> {
 }
 
 /// The tools the coordinator is offered, or `None` when the agent has no folder.
-pub(crate) fn offer(agent: &Value) -> Option<Offer> {
-    let folder = folder_of(agent)?;
-    let mut tools: Vec<Value> = office_tools(&folder)?
+pub(crate) fn offer(folder: &Path) -> Option<Offer> {
+    let mut tools: Vec<Value> = office_tools(folder)?
         .tool_definitions()
         .into_iter()
         .filter(|tool| OFFICE.contains(&tool.name.as_str()))
@@ -73,7 +76,7 @@ pub(crate) fn offer(agent: &Value) -> Option<Offer> {
     Some(Offer {
         tools,
         guidance: format!(
-            "\nTienes una carpeta de trabajo. Los documentos que la persona te envía por un canal (Word, Excel, PowerPoint, PDF, texto) quedan guardados en «{INBOX}/» y el mensaje te dice la ruta: ábrelos con las herramientas office_read_* y nunca supongas su contenido. Para corregir o mejorar un documento usa office_edit_* (guarda una copia «_corregido» y no toca el original) y devuélvesela con send_file. Un PDF escaneado no tiene texto que leer: dilo."
+            "\nTienes una carpeta de trabajo. Los documentos que la persona te envía por un canal (Word, Excel, PowerPoint, PDF, texto) quedan guardados en «{INBOX}/» y el mensaje te dice la ruta: ábrelos con las herramientas office_read_* y nunca supongas su contenido. Para corregir o mejorar un documento usa office_edit_* (guarda una copia «_corregido» y no toca el original) y devuélvesela con send_file. Para crear uno nuevo usa office_write_*. Un PDF escaneado no tiene texto que leer: dilo."
         ),
     })
 }
@@ -488,24 +491,20 @@ mod tests {
 
     #[test]
     fn the_tools_exist_only_when_the_agent_has_an_existing_folder() {
-        assert!(offer(&json!({})).is_none());
-        assert!(offer(&json!({"workspace":""})).is_none());
-        assert!(offer(&json!({"workspace":"/no/existe/de/verdad"})).is_none());
+        assert!(folder_of(&json!({})).is_none());
+        assert!(folder_of(&json!({"workspace":""})).is_none());
+        assert!(folder_of(&json!({"workspace":"/no/existe/de/verdad"})).is_none());
         let dir = tempfile::tempdir().unwrap();
-        let offer = offer(&json!({"workspace":dir.path()})).unwrap();
+        let offer = offer(&folder_of(&json!({"workspace":dir.path()})).unwrap()).unwrap();
         let names: Vec<&str> = offer
             .tools
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 8);
+        assert_eq!(names.len(), 12);
         for expected in OFFICE.iter().chain([&SEND]) {
             assert!(names.contains(expected), "falta {expected}");
         }
-        assert!(
-            !names.contains(&"office_write_docx"),
-            "crear documentos desde cero no se ofrece aquí"
-        );
         assert!(offer.guidance.contains(INBOX));
     }
 

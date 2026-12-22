@@ -116,8 +116,16 @@ impl Browser {
                         if value["id"] != 1 {
                             return Err(error("unexpected CDP response id"));
                         }
-                        if value.get("error").is_some() {
-                            return Err(error("CDP rejected command"));
+                        if let Some(rejected) = value.get("error") {
+                            // A refusal is a known outcome, not an uncertain one: keep the connection.
+                            *slot = Some(socket);
+                            let message = rejected["message"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .chars()
+                                .take(200)
+                                .collect::<String>();
+                            return Err(error(&format!("CDP rejected command: {message}")));
                         }
                         break value
                             .get("result")

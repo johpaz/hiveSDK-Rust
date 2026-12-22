@@ -268,6 +268,24 @@ fn discovered(provider: &str, value: &Value) -> Result<Vec<Value>> {
                 entry["capabilities"] = json!(["image_generation"]);
             }
         }
+        // Hive Agents lists the GGUF files it can load, by name only. A new one is a language model with the
+        // window the gateway already loads it with, unless its name says it is a voice; parts of a music or
+        // other pipeline stay unknown, so nobody picks them for an agent.
+        if provider == "hiveagents" && entry["model_type"] == "unknown" {
+            let name = wire.to_ascii_lowercase();
+            if ["tts", "kokoro"].iter().any(|k| name.contains(k)) {
+                entry["model_type"] = json!("tts");
+                entry["capabilities"] = json!(["tts", "speech"]);
+            } else if name.ends_with(".gguf")
+                && !["music", "vocoder", "encoder", "decoder", "mmproj", "embed"]
+                    .iter()
+                    .any(|k| name.contains(k))
+            {
+                entry["model_type"] = json!("llm");
+                entry["capabilities"] = json!(["chat", "streaming"]);
+                entry["context_window"] = json!(crate::config::HIVEAGENTS_DEFAULT_CONTEXT);
+            }
+        }
         // Mistral declares capabilities as an object; OpenRouter lists the parameters a model supports. Both are
         // added to whatever the entry already declares: never replacing, never dropping one.
         let mut caps: Vec<String> = entry["capabilities"]
@@ -978,5 +996,20 @@ mod tests {
         assert_eq!(rows[0]["model_type"], "unknown");
         assert!(supports(&rows[1], "vision"));
         assert_eq!(key("groq", "groq/compound"), "groq/groq/compound");
+    }
+    #[test]
+    fn a_new_hive_agents_gguf_is_a_language_model_unless_its_name_says_otherwise() {
+        let rows = discovered("hiveagents", &json!({"data":[
+            {"id":"Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"},
+            {"id":"qwen3-tts-1.7b-base-q4_k_m.gguf"},
+            {"id":"MiniMax-Music3-vocoder-F32.gguf"},
+            {"id":"local"}]})).unwrap();
+        assert_eq!(
+            (rows[0]["model_type"].as_str(), rows[0]["context_window"].as_u64()),
+            (Some("llm"), Some(crate::config::HIVEAGENTS_DEFAULT_CONTEXT))
+        );
+        assert_eq!(rows[1]["model_type"], "tts");
+        assert_eq!(rows[2]["model_type"], "unknown", "a part of a music pipeline is not offered to agents");
+        assert_eq!(rows[3]["model_type"], "unknown", "not a GGUF file");
     }
 }

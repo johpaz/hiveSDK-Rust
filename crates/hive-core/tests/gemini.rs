@@ -262,7 +262,7 @@ fn malformed_calls_unsupported_parts_and_inconsistent_candidates_fail_before_too
         assert!(parse_reply(reply(p)).is_err());
     }
     let mut value = reply(parts());
-    value["candidates"][0]["citationMetadata"] = json!({});
+    value["candidates"][0]["groundingMetadata"] = json!({});
     assert!(parse_reply(value).is_err());
     let mut value = reply(parts());
     value["candidates"][0]["index"] = json!(1);
@@ -272,6 +272,18 @@ fn malformed_calls_unsupported_parts_and_inconsistent_candidates_fail_before_too
     assert!(
         acc.push(json!({"candidates":[{"content":{"parts":[{"text":"after"}]}}]}))
             .is_err()
+    );
+}
+
+#[test]
+fn an_answer_that_quotes_a_source_keeps_its_text_and_calls() {
+    let mut quoted = reply(parts());
+    quoted["candidates"][0]["citationMetadata"] = json!({"citations":[
+        {"startIndex":0,"endIndex":10,"uri":"https://es.wikipedia.org/wiki/Anthophila"}
+    ]});
+    assert_eq!(
+        serde_json::to_value(parse_reply(quoted).unwrap()).unwrap(),
+        serde_json::to_value(parse_reply(reply(parts())).unwrap()).unwrap()
     );
 }
 

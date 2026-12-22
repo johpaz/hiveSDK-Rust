@@ -18,6 +18,8 @@ pub mod ollama;
 pub mod profile;
 mod resilience;
 pub mod streaming;
+mod wire_schema;
+pub(crate) use wire_schema::{wire_schema, without_grammar_limits};
 
 #[derive(Clone, Deserialize)]
 pub struct OpenAiConfig {
@@ -151,6 +153,17 @@ pub struct NativeProvider {
     inner: Arc<HttpProvider>,
 }
 impl NativeProvider {
+    /// Gets `model` ready to answer without asking it anything: a managed backend (Hive Agents) loads
+    /// it and this returns once the backend serves it, true; other providers have nothing to load, false.
+    /// It waits behind an answer in progress on the same backend, as a turn would.
+    pub async fn prepare_model(&self, model: &str) -> Result<bool> {
+        let Some(managed) = &self.inner.managed else {
+            return Ok(false);
+        };
+        let _lease = managed.lease.lock().await;
+        hiveagents::prepare(&self.inner, managed, model).await?;
+        Ok(true)
+    }
     /// Host-supplied provider headers (for example HiveDB's encrypted headers).
     pub fn with_headers(
         mut self,
@@ -471,6 +484,13 @@ impl HttpProvider {
             let lease = managed.lease.lock().await;
             hiveagents::prepare(self, managed, &request.model).await?;
             body["model"] = json!("local");
+            for tool in body["tools"].as_array_mut().into_iter().flatten() {
+                let parameters = &mut tool["function"]["parameters"];
+                *parameters = without_grammar_limits(parameters);
+            }
+            if let Some(schema) = body.pointer_mut("/response_format/json_schema/schema") {
+                *schema = without_grammar_limits(schema);
+            }
             Some(lease)
         } else {
             None
@@ -535,17 +555,20 @@ impl HttpProvider {
             break sent.map_err(http_error)?;
         };
         if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let reason = refusal_reason(response, &request.model, &route).await;
+            let error = if is_refusal(status) {
+                Error::ProviderRefused
+            } else {
+                Error::Provider
+            };
             if self.managed.is_some() {
-                return Err(Error::Provider(format!(
-                    "HiveAgents inference for model {} returned HTTP {}; check model readiness and backend availability (request not retried)",
+                return Err(error(format!(
+                    "HiveAgents inference for model {} returned HTTP {status}{reason}; check model readiness and backend availability (request not retried)",
                     request.model,
-                    response.status().as_u16()
                 )));
             }
-            return Err(Error::Provider(format!(
-                "HTTP {}",
-                response.status().as_u16()
-            )));
+            return Err(error(format!("HTTP {status}{reason}")));
         }
         if !stream {
             let mut bytes = Vec::new();
@@ -586,8 +609,18 @@ impl HttpProvider {
                     send(sender, ModelEvent::Reply { reply }).await?;
                     return Ok(());
                 }
-                let value = serde_json::from_str(&frame)
+                let value: Value = serde_json::from_str(&frame)
                     .map_err(|_| Error::Provider("invalid SSE JSON".into()))?;
+                // The server gave up half way: its reason goes to the local log, only a known cause to the error.
+                if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+                    let text: String = error.to_string().chars().take(4096).collect();
+                    log_refusal(200, &request.model, &route, &text);
+                    if let Some(cause) = refusal_cause(&text.to_lowercase()) {
+                        return Err(Error::Provider(format!(
+                            "provider returned a stream error ({cause})"
+                        )));
+                    }
+                }
                 let events = match self.protocol {
                     Protocol::OpenAi => accumulator.push(value)?,
                     Protocol::Anthropic { .. } => anthropic_accumulator.push(value)?,
@@ -634,6 +667,77 @@ fn parse_profile(profile: Option<Value>) -> Result<OpenAiProfile> {
         .transpose()
         .map_err(|error| Error::Input(format!("invalid provider profile: {error}")))
         .map(Option::unwrap_or_default)
+}
+
+/// The server answered no, so it ran nothing. 408 is a timeout: what it did by then is not known.
+fn is_refusal(status: u16) -> bool {
+    (400..500).contains(&status) && status != 408
+}
+
+/// Why a provider refused a request, when its body names a cause we know, in our own words: the server's
+/// text itself is never echoed (it may carry paths or secrets). Empty when no known cause is named.
+async fn refusal_reason(mut response: reqwest::Response, model: &str, route: &str) -> String {
+    let status = response.status().as_u16();
+    let mut bytes = Vec::new();
+    while bytes.len() < 4096 {
+        match response.chunk().await {
+            Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    bytes.truncate(4096);
+    let text = String::from_utf8_lossy(&bytes);
+    log_refusal(status, model, route, &text);
+    refusal_cause(&text.to_lowercase())
+        .map(|cause| format!(" ({cause})"))
+        .unwrap_or_default()
+}
+
+static REFUSAL_LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Where a host keeps, on its own machine, the text a provider refused a request with: one JSON line per
+/// refusal. It never reaches the model or the person's screen (it may carry paths or other details of the
+/// server); it is there to find out why a provider says no. Set once, at start; unset, nothing is written.
+pub fn log_refusals_to(path: std::path::PathBuf) {
+    let _ = REFUSAL_LOG.set(path);
+}
+
+fn log_refusal(status: u16, model: &str, route: &str, body: &str) {
+    use std::io::Write;
+    let Some(path) = REFUSAL_LOG.get() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    if let Ok(mut file) = options.open(path) {
+        let line = json!({"at_unix_ms": at, "status": status, "model": model, "route": route, "body": body});
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn refusal_cause(body: &str) -> Option<&'static str> {
+    let has = |words: &[&str]| words.iter().all(|w| body.contains(w));
+    Some(if has(&["grammar"]) {
+        "the server could not turn a tool's parameter schema into a grammar"
+    } else if has(&["jinja"]) || has(&["tool", "template"]) {
+        "the model was loaded without its chat template (jinja), which tool calls need"
+    } else if has(&["context"]) && (has(&["exceed"]) || has(&["too long"]) || has(&["too large"])) {
+        "the conversation is longer than the context the model was loaded with"
+    } else if has(&["tool"]) && (has(&["not support"]) || has(&["unsupported"])) {
+        "the model does not accept tools"
+    } else if has(&["model"]) && (has(&["not found"]) || has(&["does not exist"]) || has(&["not loaded"])) {
+        "the model is not available on the server"
+    } else {
+        return None;
+    })
 }
 
 fn http_error(error: reqwest::Error) -> Error {
@@ -781,7 +885,7 @@ pub fn request_body(request: &ModelRequest) -> Result<Value> {
                 .iter()
                 .map(|t| json!({
                     "type": "function", "function": { "name": t.name,
-                        "description": t.description, "parameters": t.parameters }
+                        "description": t.description, "parameters": wire_schema(&t.parameters) }
                 }))
                 .collect::<Vec<_>>()
         );
@@ -850,4 +954,17 @@ pub fn parse_reply(body: Value) -> Result<ModelReply> {
         tool_calls: calls,
         usage,
     })
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    #[test]
+    fn only_a_definite_no_counts_as_a_refusal() {
+        for status in [400, 401, 404, 422, 429] {
+            assert!(super::is_refusal(status), "{status}");
+        }
+        for status in [302, 408, 500, 502, 503, 504] {
+            assert!(!super::is_refusal(status), "{status}");
+        }
+    }
 }

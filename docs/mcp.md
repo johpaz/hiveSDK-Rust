@@ -1,6 +1,6 @@
-# Tools MCP
+# MCP tools
 
-El cliente MCP vive en Rust y comparte implementación entre npm y Python. Admite stdio y Streamable HTTP para las revisiones `2025-11-25` (por defecto) y `2025-06-18`. La revisión se elige explícitamente; no hay fallback ni soporte declarado para la revisión 2026.
+The MCP client lives in Rust and shares its implementation between npm and Python. It supports stdio and Streamable HTTP for the `2025-11-25` (default) and `2025-06-18` revisions. The revision is chosen explicitly; there is no fallback and no declared support for the 2026 revision.
 
 ## npm
 
@@ -8,116 +8,115 @@ El cliente MCP vive en Rust y comparte implementación entre npm y Python. Admit
 import { Agent, McpClient } from '../packages/npm/index.mjs';
 
 const mcp = await McpClient.connect({
-  command: 'mi-servidor-mcp', args: [],
+  command: 'my-mcp-server', args: [],
   env: { SERVICE_TOKEN: process.env.SERVICE_TOKEN },
 });
-// Alternativa: McpClient.connect({ transport: 'http',
-//   url: 'https://servicio.example/mcp', headers: { Authorization: 'Bearer …' } });
-const agent = new Agent({ model: 'mi-modelo', provider,
-  tools: mcp.tools({ prefix: 'servicio_', names: ['buscar'] }) });
-try { console.log(await agent.run('Busca el documento')); }
+// Alternative: McpClient.connect({ transport: 'http',
+//   url: 'https://service.example/mcp', headers: { Authorization: 'Bearer …' } });
+const agent = new Agent({ model: 'my-model', provider,
+  tools: mcp.tools({ prefix: 'service_', names: ['search'] }) });
+try { console.log(await agent.run('Find the document')); }
 finally { agent.close(); await mcp.close(); }
 ```
 
-`provider` es un proveedor configurado por la aplicación. `catalog` devuelve una copia de las definiciones remotas. `info` expone el resultado del handshake, incluidas instrucciones del servidor; estas no se añaden automáticamente al prompt.
+`provider` is a provider configured by the application. `catalog` returns a copy of the remote definitions. `info` exposes the handshake result, including the server's instructions; these are not added to the prompt automatically.
 
 ## Python
 
 ```python
 from hive_sdk import Agent, McpClient
 
-async with await McpClient.connect(command='mi-servidor-mcp') as mcp:
-    agent = Agent(model='mi-modelo', provider=provider,
-                  tools=mcp.tools(prefix='servicio_', names=['buscar']))
+async with await McpClient.connect(command='my-mcp-server') as mcp:
+    agent = Agent(model='my-model', provider=provider,
+                  tools=mcp.tools(prefix='service_', names=['search']))
     try:
-        result = await agent.run('Busca el documento')
+        result = await agent.run('Find the document')
     finally:
         agent.close()
 ```
 
-HTTP usa `await McpClient.connect(transport='http', url=..., headers=...)`. No instala servidores; stdio ejecuta directamente el comando, sin shell. Solo hereda variables básicas de entorno; pasar credenciales explícitamente en `env`. La configuración de proceso, headers y credenciales no se guarda en el checkpoint del agente.
+HTTP uses `await McpClient.connect(transport='http', url=..., headers=...)`. It does not install servers; stdio runs the command directly, without a shell. It only inherits basic environment variables; pass credentials explicitly in `env`. The process configuration, headers and credentials are not stored in the agent's checkpoint.
 
-## Presupuesto y resultados inciertos
+## Budget and uncertain results
 
-Las tools adaptadas pasan por validación y presupuesto de intentos del motor, como cualquier tool local. El descubrimiento paginado sucede una vez al conectar, no en cada inferencia. Los schemas de entrada y salida se compilan en Rust, sin descargar referencias. El catálogo permanece fijo durante la conexión; cambiarlo requiere reconectar y construir otra configuración del agente.
+Adapted tools go through the engine's validation and attempt budget, like any local tool. Paginated discovery happens once on connecting, not on every inference. Input and output schemas are compiled in Rust, without downloading references. The catalog stays fixed for the duration of the connection; changing it requires reconnecting and building another agent configuration.
 
-Un resultado MCP `isError` y una respuesta JSON-RPC de error confirmada son errores conocidos. Un resultado que incumple `outputSchema` se devuelve como error estructurado con el resultado recibido. Estos casos permiten continuar dentro del presupuesto restante.
+An MCP `isError` result and a confirmed JSON-RPC error response are known errors. A result that violates `outputSchema` is returned as a structured error with the received result. These cases allow continuing within the remaining budget.
 
-Timeout, cancelación, respuesta perdida o malformada después del despacho producen `McpOperationUncertain`, derivada de `ToolOperationUncertain`. El agente conserva el claim durable de la tool, cierra la conexión y no vuelve a llamar al modelo. Reconectar no repite la operación. Revisar el efecto externo y usar la [reconciliación explícita](checkpoints.md) antes de reanudar. Cerrar un socket o proceso no demuestra que se deshiciera un efecto remoto.
+A timeout, cancellation, or a lost or malformed response after dispatch produces `McpOperationUncertain`, derived from `ToolOperationUncertain`. The agent keeps the tool's durable claim, closes the connection and does not call the model again. Reconnecting does not repeat the operation. Review the external effect and use [explicit reconciliation](checkpoints.md) before resuming. Closing a socket or process does not prove that a remote effect was undone.
 
-La metadata `_meta["hive/context"]` incluye `run_id`, `execution_id` y `tool_call_id` cuando existen. El servidor puede usarla para implementar idempotencia. El SDK no garantiza exactamente una ejecución externa.
+The metadata `_meta["hive/context"]` includes `run_id`, `execution_id` and `tool_call_id` when they exist. The server can use it to implement idempotency. The SDK does not guarantee exactly one external execution.
 
-## Límites y transporte
+## Limits and transport
 
-Valores por defecto: timeout de 30 segundos por operación, 8 MiB por mensaje/respuesta, 256 tools, 16 páginas y 128 mensajes entrantes por operación. Opciones npm: `timeoutMs`, `maxMessageBytes`, `maxTools`, `maxPages`, `maxMessages`, `protocolVersion`; Python usa sus equivalentes snake_case. Una conexión permite una llamada activa; otra llamada concurrente falla antes de despachar.
+Defaults: a 30-second timeout per operation, 8 MiB per message/response, 256 tools, 16 pages and 128 incoming messages per operation. npm options: `timeoutMs`, `maxMessageBytes`, `maxTools`, `maxPages`, `maxMessages`, `protocolVersion`; Python uses their snake_case equivalents. A connection allows one active call; another concurrent call fails before dispatching.
 
-HTTP admite JSON y SSE, sesiones mediante `Mcp-Session-Id`, header de versión y cierre DELETE de mejor esfuerzo. No sigue redirects, repite solicitudes, renueva autenticación ni reemplaza sesiones perdidas. No abre un stream GET de fondo. Se responde a ping; sampling, elicitation y roots se rechazan. No se recuperan recursos enlazados ni se interpreta contenido multimedia. Anotaciones remotas no conceden permisos.
+HTTP supports JSON and SSE, sessions through `Mcp-Session-Id`, a version header and a best-effort DELETE on close. It does not follow redirects, repeat requests, renew authentication or replace lost sessions. It does not open a background GET stream. Ping is answered; sampling, elicitation and roots are rejected. Linked resources are not retrieved and media content is not interpreted. Remote annotations grant no permissions.
 
-Stdio cierra y recoge el proceso hijo directo. No promete terminar todos sus descendientes. Las notificaciones del servidor no alteran el catálogo registrado.
+Stdio closes and reaps the direct child process. It does not promise to terminate all its descendants. Server notifications do not alter the registered catalog.
 
-El alcance corresponde a [Streamable HTTP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) y al [ciclo de inicialización](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), con las limitaciones anteriores.
+The scope corresponds to [Streamable HTTP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) and to the [initialization lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), with the limitations above.
 
-## Varios servidores y recarga en caliente: `McpManager`
+## Several servers and hot reload: `McpManager`
 
-`McpManager` (Rust, npm y Python) mantiene un conjunto de servidores con nombre y lo **reconcilia** con el conjunto deseado sin reiniciar la aplicación:
+`McpManager` (Rust, npm and Python) keeps a set of named servers and **reconciles** it with the desired set without restarting the application:
 
 ```javascript
 const manager = new McpManager();
 const report = await manager.apply({
-  docs:   { command: 'servidor-docs', args: [] },
-  buscar: { transport: 'http', url: 'https://servicio.example/mcp', headers: { Authorization: 'Bearer …' } },
-  viejo:  { command: 'otro', enabled: false },       // en el conjunto, sin conectar
+  docs:   { command: 'docs-server', args: [] },
+  search: { transport: 'http', url: 'https://service.example/mcp', headers: { Authorization: 'Bearer …' } },
+  old:    { command: 'other', enabled: false },       // in the set, not connected
 });
-// report: { added, removed, restarted, unchanged, disabled, failed: { nombre: motivo } }
-const agent = new Agent({ model, provider, tools: manager.tools() });   // nombres <servidor>__<herramienta>
-await manager.apply(nuevoConjunto, { drainMs: 5000 });                    // recarga
+// report: { added, removed, restarted, unchanged, disabled, failed: { name: reason } }
+const agent = new Agent({ model, provider, tools: manager.tools() });   // names <server>__<tool>
+await manager.apply(newSet, { drainMs: 5000 });                          // reload
 ```
 
-Python: `McpManager()` con `await manager.apply({'docs': {'command': ...}}, drain_ms=5000)`, `manager.tools()`, `manager.status`, `await manager.reconnect(name)` y `async with`.
+Python: `McpManager()` with `await manager.apply({'docs': {'command': ...}}, drain_ms=5000)`, `manager.tools()`, `manager.status`, `await manager.reconnect(name)` and `async with`.
 
-- **`apply` recibe el conjunto completo.** Los servidores con la **misma config y vivos** se dejan como están (mismo proceso); los nuevos o cambiados se conectan **en paralelo**; los que ya no están se cierran. El resultado se publica **de una vez**: quien lea `status`/`catalog` no ve un conjunto a medias.
-- **Un conjunto inválido no cambia nada** (nombre fuera de `1..64` letras, dígitos, `_`, `-` y sin `__`; config que no es un objeto; `enabled` que no es booleano; más de 64 servidores). **Un servidor que no conecta se informa en `failed`** y los demás no se ven afectados; su estado es `failed` con el motivo.
-- **Nada se reconecta ni se reintenta solo.** Una llamada que termina incierta cierra su servidor (la política de solicitud única de siempre): pasa a `closed`, las llamadas siguientes fallan **sin enviar nada** con `MCP_SERVER_UNAVAILABLE … reconnect it`, y solo `reconnect(nombre)` o el siguiente `apply` (que reinicia lo cerrado o fallido aunque su config no cambie) abren una sesión nueva **para llamadas futuras**; la llamada incierta no se repite. Los servidores restantes no se tocan.
-- **`drainMs`**: antes de cerrar un cliente retirado se espera hasta ese plazo a que termine la llamada en curso; sin espera (0), esa llamada queda incierta como en cualquier cierre.
-- **Herramientas:** `tools()` devuelve las de los servidores conectados con nombre `<servidor>__<herramienta>` (sin colisiones entre servidores). Es una instantánea: una herramienta que sigue existiendo funciona tras una recarga (la llamada busca el servidor al ejecutarse y falla con un motivo claro si ya no está), pero **las herramientas nuevas requieren pedir `tools()` de nuevo y un Agent nuevo**; un Agent en curso no se actualiza.
-- `status` lista `{name, state: connected|failed|disabled|closed, tools, error, config_hash, server}`; `catalog` las herramientas conectadas.
+- **`apply` receives the complete set.** Servers with the **same config and alive** are left as they are (same process); new or changed ones are connected **in parallel**; those no longer present are closed. The result is published **all at once**: whoever reads `status`/`catalog` never sees a half-applied set.
+- **An invalid set changes nothing** (a name outside `1..64` letters, digits, `_`, `-` or containing `__`; a config that is not an object; an `enabled` that is not a boolean; more than 64 servers). **A server that fails to connect is reported in `failed`** and the others are unaffected; its state is `failed` with the reason.
+- **Nothing reconnects or retries on its own.** A call that ends uncertain closes its server (the usual single-request policy): it becomes `closed`, later calls fail **without sending anything** with `MCP_SERVER_UNAVAILABLE … reconnect it`, and only `reconnect(name)` or the next `apply` (which restarts whatever is closed or failed even if its config did not change) opens a new session **for future calls**; the uncertain call is not repeated. The remaining servers are not touched.
+- **`drainMs`**: before closing a removed client, it waits up to that deadline for the call in progress to finish; with no wait (0), that call is left uncertain as in any close.
+- **Tools:** `tools()` returns those of the connected servers named `<server>__<tool>` (no collisions between servers). It is a snapshot: a tool that still exists keeps working after a reload (the call looks the server up when it runs and fails with a clear reason if it is gone), but **new tools require calling `tools()` again and a new Agent**; a running Agent is not updated.
+- `status` lists `{name, state: connected|failed|disabled|closed, tools, error, config_hash, server}`; `catalog` lists the connected tools.
 
-Validación: `tests/mcp_manager.rs` (6 pruebas con el servidor stdio de fixtures: conjunto en paralelo y nombres, recarga que conserva el proceso de lo sin cambios y reinicia lo cambiado, conjunto inválido sin efectos, un servidor caído que no afecta a otros y se recupera al corregir la config, llamada incierta sin reenvío más `reconnect`/`apply`, deshabilitados, y `drainMs` con una llamada lenta que termina frente a otra cortada) y 2 pruebas en npm (incluido un Agent usando las herramientas) y 2 en Python. **Solo se probó con el servidor de fixtures por stdio**; con servidores MCP reales y HTTP solo rige lo ya probado de `McpClient`. No hay observación de `tools/list_changed` ni reconexión con retroceso: son decisiones, no pendientes ocultos (ver arriba).
+Validation: `tests/mcp_manager.rs` (6 tests with the stdio fixture server: a parallel set and names, a reload that keeps the process of what is unchanged and restarts what changed, an invalid set with no effects, a downed server that does not affect others and recovers when the config is fixed, an uncertain call with no resend plus `reconnect`/`apply`, disabled servers, and `drainMs` with a slow call that finishes versus one that is cut), and 2 tests in npm (including an Agent using the tools) and 2 in Python. **It was only tested with the fixture server over stdio**; with real MCP servers and HTTP, only what was already tested for `McpClient` applies. There is no observation of `tools/list_changed` and no reconnection with backoff: these are decisions, not hidden pending items (see above).
 
-## Cambios en la lista de herramientas (`tools/list_changed`)
+## Tool list changes (`tools/list_changed`)
 
-Un servidor MCP puede cambiar sus herramientas mientras está conectado y avisarlo con `notifications/tools/list_changed`.
+An MCP server can change its tools while connected and announce it with `notifications/tools/list_changed`.
 
-- **Detectar.** El cliente no tiene un lector en segundo plano (lee dentro de cada intercambio), así que un aviso se **ve con la siguiente respuesta**, no en el instante en que ocurre. `McpClient.toolsChanged` / `tools_changed` lo indica, y el estado del `McpManager` trae `tools_changed` por servidor. Funciona por stdio y por HTTP.
-- **Refrescar.** `client.refreshTools()` / `refresh_tools()` (y `manager.refreshTools(nombre)` / `refresh_tools`) vuelve a listar todas las páginas con los mismos límites y validaciones de la conexión y **adopta la lista nueva**: devuelve `{added, removed, changed}` por nombre (`changed`: otra descripción o esquema de entrada). Se puede llamar sin aviso previo, para listar ahora. Limpia el indicador **antes** de listar, de modo que un cambio anunciado durante el listado no se pierde. No se puede refrescar con una llamada en curso (`client already has an active request`, no se mezcla con ella en la misma conexión), con el cliente cerrado ni con un servidor desconectado; un servidor sin herramientas devuelve un diff vacío. Un fallo de protocolo al listar cierra el cliente como cualquier otro intercambio incierto.
-- **Qué ve un Agent.** El catálogo (`catalog`, `tools()`) usa la lista nueva; **un `Agent` ya creado conserva las herramientas con las que se creó**: el conjunto de herramientas de una ejecución es parte de lo que la política y los presupuestos evaluaron, así que no cambia a mitad. Lo ve el siguiente `Agent` o la siguiente ejecución que se cree. Una llamada en curso sigue con la herramienta con que empezó.
+- **Detect.** The client has no background reader (it reads inside each exchange), so a notice is **seen with the next response**, not the instant it happens. `McpClient.toolsChanged` / `tools_changed` reports it, and the `McpManager` status carries `tools_changed` per server. It works over stdio and HTTP.
+- **Refresh.** `client.refreshTools()` / `refresh_tools()` (and `manager.refreshTools(name)` / `refresh_tools`) lists all pages again with the same limits and validations of the connection and **adopts the new list**: it returns `{added, removed, changed}` by name (`changed`: another description or input schema). It can be called without a prior notice, to list now. It clears the indicator **before** listing, so a change announced during the listing is not lost. It cannot be refreshed with a call in progress (`client already has an active request`; it is not mixed with it on the same connection), with the client closed or with a disconnected server; a server without tools returns an empty diff. A protocol failure while listing closes the client like any other uncertain exchange.
+- **What an Agent sees.** The catalog (`catalog`, `tools()`) uses the new list; **an `Agent` already created keeps the tools it was created with**: a run's tool set is part of what the policy and budgets evaluated, so it does not change midway. The next `Agent` or the next run to be created sees it. A call in progress continues with the tool it started with.
 
-**Validación:** `tests/mcp.rs` (aviso visto con la respuesta que lo trae, catálogo que no cambia solo, diff `added/removed/changed`, herramienta nueva invocable, indicador limpio, no se intercala con una llamada lenta, cliente cerrado, servidor sin herramientas) con un modo `mutating` del servidor stdio de pruebas, y lo mismo por npm y Python, con cliente y con manager. **No probado:** el aviso por HTTP contra un servidor real y varios servidores a la vez cambiando.
+**Validation:** `tests/mcp.rs` (a notice seen with the response that carries it, a catalog that does not change by itself, the `added/removed/changed` diff, a new tool that can be invoked, a cleared indicator, no interleaving with a slow call, a closed client, a server without tools) with a `mutating` mode of the stdio test server, and the same through npm and Python, with client and with manager. **Not tested:** the notice over HTTP against a real server and several servers changing at once.
 
-## Transporte SSE clásico (`transport: 'sse'`)
+## Classic SSE transport (`transport: 'sse'`)
 
-Es el transporte HTTP+SSE anterior a Streamable HTTP; lo habla, por ejemplo, el *MCP Server Trigger* de n8n.
-Se abre un `GET` que devuelve un flujo `text/event-stream` y cuyo primer evento (`endpoint`) indica a qué URL
-hacer `POST`; las respuestas llegan por ese mismo flujo como eventos `message`.
+This is the HTTP+SSE transport that predates Streamable HTTP; n8n's *MCP Server Trigger*, for example, speaks it.
+A `GET` is opened that returns a `text/event-stream` flow whose first event (`endpoint`) tells which URL to
+`POST` to; responses arrive over that same flow as `message` events.
 
-- `McpClient.connect({ transport: 'sse', url, headers })` / `McpClient.connect(transport='sse', url=...)`, y lo mismo en `McpManager.apply`. La revisión por defecto es `2025-03-26`; se aceptan `2024-11-05`, `2025-03-26`, `2025-06-18` y `2025-11-25` y el servidor puede responder con cualquiera de ellas.
-- El endpoint de mensajes debe estar en el **mismo origen** (esquema, host y puerto) que el flujo y sin credenciales en la URL; si no, se rechaza antes de enviar nada (ni cabeceras). Sin redirecciones.
-- La respuesta debe ser 2xx con `text/event-stream`, y el evento `endpoint` debe llegar dentro de `timeout_ms`.
-- Se manejan comentarios de keep-alive, eventos desconocidos, `data:` en varias líneas, LF y CRLF, con los mismos límites de bytes y mensajes que los demás transportes.
-- Un `ping` del servidor se responde por `POST`; otras peticiones del servidor reciben `-32601`; `tools/list_changed` se detecta igual que en los otros transportes.
-- Sin reintentos: un `POST` rechazado o un flujo que termina mientras una llamada está en curso deja el resultado como **incierto** y cierra el cliente.
+- `McpClient.connect({ transport: 'sse', url, headers })` / `McpClient.connect(transport='sse', url=...)`, and the same in `McpManager.apply`. The default revision is `2025-03-26`; `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25` are accepted and the server may answer with any of them.
+- The message endpoint must be at the **same origin** (scheme, host and port) as the flow and carry no credentials in the URL; otherwise it is rejected before anything is sent (not even headers). No redirects.
+- The response must be 2xx with `text/event-stream`, and the `endpoint` event must arrive within `timeout_ms`.
+- Keep-alive comments, unknown events, multi-line `data:`, LF and CRLF are handled, with the same byte and message limits as the other transports.
+- A server `ping` is answered by `POST`; other server requests receive `-32601`; `tools/list_changed` is detected as on the other transports.
+- No retries: a rejected `POST` or a flow that ends while a call is in progress leaves the result **uncertain** and closes the client.
 
-Verificado con servidores falsos (Rust, npm, Python) y, solo en lectura (conexión + `tools/list`), contra dos servidores reales de n8n.
+Verified with fake servers (Rust, npm, Python) and, read-only (connection + `tools/list`), against two real n8n servers.
 
-## Gateway: servidores de HiveDB (`mcpServers`)
+## Gateway: HiveDB servers (`mcpServers`)
 
-`hive-gateway-rust` conecta las filas habilitadas de `mcpServers` (`{id, name, enabled, transport, url, headers?}`)
-con un `McpManager` y las mantiene al día cada pocos segundos: un cambio en las filas se aplica solo, y un servidor
-caído o cerrado se reintenta cada 30 s (el manager por sí solo no reconecta).
+`hive-gateway-rust` connects the enabled rows of `mcpServers` (`{id, name, enabled, transport, url, headers?}`)
+with an `McpManager` and keeps them up to date every few seconds: a change in the rows is applied on its own, and a
+downed or closed server is retried every 30 s (the manager alone does not reconnect).
 
-- `GET /api/mcp/servers` muestra el estado real (`connected`, `connecting`, `disconnected`, `error`) y las herramientas listadas. Las URL salen sin secretos.
-- Solo se conectan `sse` y `http`. Una fila `stdio` se marca como error: conectarla ejecutaría un comando elegido por quien pueda escribir la fila.
-- Las herramientas se ofrecen **solo al coordinador** (profundidad 0) como `mcp_<servidor>__<herramienta>`; los especialistas siguen siendo de texto. Los nombres que no puedan ser un nombre de función seguro (espacios, más de 64 caracteres) se omiten.
-- Cada llamada pasa por la misma política de herramientas y aprobaciones que cualquier otra (`docs/policy.md`). La política por defecto es *allow*; para herramientas con efectos (enviar correo, crear o cancelar eventos) se recomienda una regla `ask`, por ejemplo sobre `mcp_email__enviarEmail`.
-- Una llamada se ejecuta una sola vez. Si la conexión se cae mientras corre, el modelo recibe `MCP_OPERATION_UNCERTAIN` (no la repite sin comprobarlo) aunque el servidor se reconecte después.
-
+- `GET /api/mcp/servers` shows the real state (`connected`, `connecting`, `disconnected`, `error`) and the listed tools. URLs are shown without secrets.
+- Only `sse` and `http` are connected. A `stdio` row is marked as an error: connecting it would run a command chosen by whoever can write the row.
+- Tools are offered **only to the coordinator** (depth 0) as `mcp_<server>__<tool>`; specialists do not receive MCP tools (theirs is the fixed list described in [gateway agents](gateway-agents.md)). Names that cannot be a safe function name (spaces, more than 64 characters) are omitted.
+- Each call goes through the same tool policy and approvals as any other (`docs/policy.md`). The default policy is *allow*; for tools with effects (sending email, creating or cancelling events) an `ask` rule is recommended, for example on `mcp_email__sendEmail`.
+- A call runs only once. If the connection drops while it runs, the model receives `MCP_OPERATION_UNCERTAIN` (it does not repeat it without checking) even if the server reconnects afterwards.

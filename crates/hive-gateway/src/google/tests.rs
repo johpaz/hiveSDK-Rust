@@ -1151,8 +1151,11 @@ async fn the_coordinator_is_offered_the_connected_tools_and_google_agents_need_a
     sync_capabilities(&e.app, "u1", SyncReason::Connect);
     let (names, system) = offered(&e.app);
     assert_eq!(names.iter().filter(|n| tools::is_tool(n)).count(), 21);
+    assert!(system.contains("- Gmail\n") && !system.contains("confirmed=true"));
+    let groups = e.app.selection_for_user("u1").unwrap().groups;
+    let (found, _) = crate::capabilities::search(&e.app, &groups, "correo").unwrap();
     assert!(
-        system.contains("confirmed=true"),
+        found["instructions"].as_str().unwrap().contains("confirmed=true"),
         "the model is told how confirmation works"
     );
     // One the person switched off in the tools list is not offered.
@@ -1521,4 +1524,12 @@ async fn mail_leaves_as_html_with_a_text_alternative_and_attaches_workspace_file
             .unwrap()
             .contains("artifact_id o path")
     );
+}
+
+/// The Google tools a specialist is offered.
+fn worker_specs(app: &App, user: &str, agent: &Value) -> Vec<Value> {
+    specs(&connected_services(app, user))
+        .into_iter()
+        .filter(|tool| agent_allows(agent, tool["name"].as_str().unwrap()))
+        .collect()
 }

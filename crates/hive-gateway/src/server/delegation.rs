@@ -13,7 +13,15 @@ async fn blocking<T: Send + 'static>(
 fn store(app: &App, user: &str) -> Result<hive_agent_core::sessions::SessionStore> {
     app.store_handle(user)
 }
-fn tasks(call: &ToolCall) -> Result<Vec<SpecialistTask>> {
+/// The tasks of a call, each with what the coordinator already did.
+fn tasks(call: &ToolCall, handoff: Option<&str>) -> Result<Vec<SpecialistTask>> {
+    let mut tasks = asked_tasks(call)?;
+    for task in &mut tasks {
+        task.prompt.push_str(handoff.unwrap_or_default());
+    }
+    Ok(tasks)
+}
+fn asked_tasks(call: &ToolCall) -> Result<Vec<SpecialistTask>> {
     if call.name == "task_delegate" {
         return Ok(vec![SpecialistTask {
             id: call.id.clone(),
@@ -49,6 +57,7 @@ pub(super) async fn execute<P: TurnProvider>(
     context: RunContext,
     progress: Progress,
     call: ToolCall,
+    handoff: Option<String>,
     execution_id: String,
     output: mpsc::Sender<Value>,
     cancel: CancellationToken,
@@ -56,7 +65,7 @@ pub(super) async fn execute<P: TurnProvider>(
     let spec = GroupSpec {
         objective_id: context.objective_id.clone(),
         coordinator_agent_id: progress.agent.clone(),
-        tasks: tasks(&call)?,
+        tasks: tasks(&call, handoff.as_deref())?,
         depth: context.depth + 1,
         require_verification: false,
     };
@@ -253,6 +262,7 @@ async fn execute_child<P: TurnProvider>(
             depth: job.input.depth,
             objective_id: context.objective_id.clone(),
             attachments: vec![],
+            groups: selected.groups,
         };
         let answer = run_engine(
             executor.app.clone(),
@@ -281,6 +291,11 @@ async fn execute_child<P: TurnProvider>(
     Ok(match work {
         Ok(content) => JobOutcome::Completed {
             result: json!({"worker_id":worker,"content":content,"checks":{"status":"unchecked"}}),
+        },
+        // It ran out of steps: closed and known, so the coordinator goes on from there.
+        Err(error) if error.is::<StoppedByLimit>() => JobOutcome::Failed {
+            error: bounded_error(format!("El especialista {name} no terminó. {error}")),
+            retryable: false,
         },
         Err(error) => JobOutcome::Uncertain {
             error: bounded_error(format!(

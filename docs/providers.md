@@ -1,113 +1,113 @@
-# Catálogo de proveedores y perfiles de cable
+# Provider catalog and wire profiles
 
-Un **preset** nombra un proveedor alojado y rellena su protocolo, URL base y perfil; un **perfil** (`OpenAiProfile`) agrupa los pocos ajustes de cuerpo que necesita un proveedor compatible con OpenAI. Todo es opcional: la configuración anterior (`openai_compatible`, `anthropic`, `gemini`, `hiveagents` con `base_url`) sigue funcionando igual y sin perfil produce exactamente el mismo cuerpo que antes.
+A **preset** names a hosted provider and fills in its protocol, base URL and profile; a **profile** (`OpenAiProfile`) groups the few body settings an OpenAI-compatible provider needs. Everything is optional: the earlier configuration (`openai_compatible`, `anthropic`, `gemini`, `hiveagents` with `base_url`) keeps working the same and, without a profile, produces exactly the same body as before.
 
 ```js
-new PresetProvider('deepseek', { apiKey })                      // URL y perfil del preset
-new PresetProvider('openrouter', { apiKey, baseUrl: proxyUrl })  // lo que pases gana al preset
+new PresetProvider('deepseek', { apiKey })                      // the preset's URL and profile
+new PresetProvider('openrouter', { apiKey, baseUrl: proxyUrl })  // whatever you pass wins over the preset
 ```
 
 ```python
 PresetProvider('kimi', api_key=key, profile={'parallel_tool_calls': False, 'tool_choice': 'auto'})
 ```
 
-En Rust: `NativeProvider::from_json(r#"{"preset":"groq","api_key":"…"}"#)`; `OpenAiCompatible::with_profile(config, profile)` sin preset. `provider::presets()` lista el catálogo. Una clave de la configuración que ya exista gana al preset (por ejemplo `base_url` hacia un proxy); un `kind` incompatible con el preset falla.
+In Rust: `NativeProvider::from_json(r#"{"preset":"groq","api_key":"…"}"#)`; `OpenAiCompatible::with_profile(config, profile)` without a preset. `provider::presets()` lists the catalog. A configuration key that already exists wins over the preset (for example `base_url` towards a proxy); a `kind` incompatible with the preset fails.
 
 ## Presets
 
-| id | protocolo | URL base | perfil |
+| id | protocol | base URL | profile |
 | --- | --- | --- | --- |
-| `openai` | OpenAI chat | `https://api.openai.com/v1` | común |
+| `openai` | OpenAI chat | `https://api.openai.com/v1` | common |
 | `anthropic` | Anthropic Messages | `https://api.anthropic.com/v1` | — |
 | `gemini` | Gemini | `https://generativelanguage.googleapis.com/v1beta` | — |
-| `groq` | OpenAI chat | `https://api.groq.com/openai/v1` | común |
-| `mistral` | OpenAI chat | `https://api.mistral.ai/v1` | común + quitar `additionalProperties:false` |
-| `openrouter` | OpenAI chat | `https://openrouter.ai/api/v1` | común + sin tools: `deepseek/deepseek-r1:free` y modelos `-r1`/`/r1` |
-| `deepseek` | OpenAI chat | `https://api.deepseek.com/v1` | común + sin tools: `deepseek-reasoner`, `deepseek/deepseek-r1:free` y `-r1`/`/r1` |
-| `kimi` | OpenAI chat | `https://api.moonshot.ai/v1` | común + `parallel_tool_calls:false` |
-| `nvidia` | OpenAI chat | `https://integrate.api.nvidia.com/v1` | común |
-| `qwen` | OpenAI chat | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | común |
-| `minimax` | OpenAI chat | `https://api.minimaxi.com/v1` | común |
-| `opencode-go` | OpenAI chat | `https://opencode.ai/zen/go/v1` | común + cabecera de sesión `x-opencode-session` y `User-Agent` |
-| `hiveagents` | OpenAI chat | `https://llm.hiveagents.io/v1` | `ensure_array_items`, `tool_choice:auto` (sin normalizar nombres) |
-| `z-ai` | OpenAI chat | `https://api.z.ai/api/paas/v4` | común |
-| `modelscope` | OpenAI chat | `https://api-inference.modelscope.ai/v1` | común |
-| `ollama` | OpenAI chat, o `/api/chat` nativo (`kind: ollama`) | `http://localhost:11434/v1` | común |
+| `groq` | OpenAI chat | `https://api.groq.com/openai/v1` | common |
+| `mistral` | OpenAI chat | `https://api.mistral.ai/v1` | common + remove `additionalProperties:false` |
+| `openrouter` | OpenAI chat | `https://openrouter.ai/api/v1` | common + no tools: `deepseek/deepseek-r1:free` and `-r1`/`/r1` models |
+| `deepseek` | OpenAI chat | `https://api.deepseek.com/v1` | common + no tools: `deepseek-reasoner`, `deepseek/deepseek-r1:free` and `-r1`/`/r1` |
+| `kimi` | OpenAI chat | `https://api.moonshot.ai/v1` | common + `parallel_tool_calls:false` |
+| `nvidia` | OpenAI chat | `https://integrate.api.nvidia.com/v1` | common |
+| `qwen` | OpenAI chat | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | common |
+| `minimax` | OpenAI chat | `https://api.minimaxi.com/v1` | common |
+| `opencode-go` | OpenAI chat | `https://opencode.ai/zen/go/v1` | common + session header `x-opencode-session` and `User-Agent` |
+| `hiveagents` | OpenAI chat | `https://llm.hiveagents.io/v1` | `ensure_array_items`, `tool_choice:auto` (no name normalization) |
+| `z-ai` | OpenAI chat | `https://api.z.ai/api/paas/v4` | common |
+| `modelscope` | OpenAI chat | `https://api-inference.modelscope.ai/v1` | common |
+| `ollama` | OpenAI chat, or native `/api/chat` (`kind: ollama`) | `http://localhost:11434/v1` | common |
 
-*Común* = `normalize_tool_names`, `ensure_array_items`, `tool_choice:"auto"`. `modelscope` usa `.ai`, no `.cn`: son plataformas con cuentas y tokens distintos.
+*Common* = `normalize_tool_names`, `ensure_array_items`, `tool_choice:"auto"`. `modelscope` uses `.ai`, not `.cn`: they are platforms with different accounts and tokens.
 
-## Qué hace cada ajuste
+## What each setting does
 
-- **`normalize_tool_names`**: los nombres que no cumplen `[a-zA-Z0-9_-]{1,64}` se reescriben (cada carácter inválido pasa a `__`, las rachas de `__` se colapsan, se antepone `_` si no empieza por letra o `_`, se corta a 64). Las herramientas, las llamadas del historial y la respuesta final usan el mapa inverso, así que el motor siempre ve el nombre original. Dos nombres distintos que colisionen tras normalizar fallan **antes** de enviar. En streaming, los fragmentos `tool_call_delta` conservan el nombre de cable; solo la respuesta completa se devuelve ya con el nombre original.
-- **`ensure_array_items`**: añade `items: {}` a cada schema `{"type":"array"}` sin él (algunos validadores lo exigen).
-- **`strip_additional_properties`**: elimina `additionalProperties:false` en cualquier profundidad (una *propiedad* llamada así se conserva).
-- **`parallel_tool_calls`, `tool_choice`**: se envían solo si la petición lleva herramientas.
-- **`no_tool_models`, `no_tool_r1_models`**: un modelo sin soporte de herramientas **se rechaza** con `INVALID_INPUT` antes de enviar nada si la petición lleva herramientas; sin herramientas no hay restricción.
-- **`session_header`, `user_agent`**: la cabecera lleva un identificador de 32 hex generado por instancia del proveedor (estable entre llamadas, distinto entre instancias, nunca derivado de datos del usuario). Las cabeceras que fija el host con `with_headers` tienen prioridad.
+- **`normalize_tool_names`**: names that do not satisfy `[a-zA-Z0-9_-]{1,64}` are rewritten (each invalid character becomes `__`, runs of `__` are collapsed, `_` is prepended if it does not start with a letter or `_`, and it is cut to 64). The tools, the history's calls and the final response use the inverse map, so the engine always sees the original name. Two distinct names that collide after normalizing fail **before** sending. When streaming, the `tool_call_delta` fragments keep the wire name; only the complete response is returned already with the original name.
+- **`ensure_array_items`**: adds `items: {}` to every `{"type":"array"}` schema lacking it (some validators require it).
+- **`strip_additional_properties`**: removes `additionalProperties:false` at any depth (a *property* named that is kept).
+- **`parallel_tool_calls`, `tool_choice`**: sent only if the request carries tools.
+- **`no_tool_models`, `no_tool_r1_models`**: a model without tool support is **rejected** with `INVALID_INPUT` before anything is sent if the request carries tools; without tools there is no restriction.
+- **`session_header`, `user_agent`**: the header carries a 32-hex identifier generated per provider instance (stable across calls, different between instances, never derived from user data). Headers the host sets with `with_headers` take priority.
 
-## Divergencias deliberadas respecto a la referencia TypeScript
+## Deliberate divergences from the TypeScript reference
 
-- **Sin reintento sin herramientas** (`retryWithoutToolsOnCodes`): reenviar con otra solicitud cambia la semántica y contradice la política del SDK de no reintentar con otra petición. Un 400/422 se devuelve como error.
-- **Modelos sin tools**: la referencia omite las herramientas en silencio; aquí se rechaza la petición.
-- **Ollama** tiene dos vías: su endpoint compatible con OpenAI (`/v1`, el preset de arriba) y el **protocolo nativo** `kind: "ollama"` (ver «Ollama nativo»). El gateway usa el nativo.
-- **`hiveagents`** como preset es la nube HiveAgents compatible con OpenAI; el `kind: "hiveagents"` existente sigue siendo el backend local administrado.
-- El SDK no envía `temperature`, por lo que no hay regla de temperatura fija para Kimi.
+- **No retry without tools** (`retryWithoutToolsOnCodes`): resending with another request changes the semantics and contradicts the SDK's policy of not retrying with another request. A 400/422 is returned as an error.
+- **Models without tools**: the reference silently omits the tools; here the request is rejected.
+- **Ollama** has two paths: its OpenAI-compatible endpoint (`/v1`, the preset above) and the **native protocol** `kind: "ollama"` (see "Native Ollama"). The gateway uses the native one.
+- **`hiveagents`** as a preset is the OpenAI-compatible HiveAgents cloud; the existing `kind: "hiveagents"` remains the managed local backend.
+- The SDK does not send `temperature`, so there is no fixed-temperature rule for Kimi.
 
-## Razonamiento, llamadas en texto e historial huérfano
+## Reasoning, text calls and orphaned history
 
-- **`reasoning_content` de ida y vuelta.** La respuesta de un modelo que razona (`reasoning_content`, también por streaming) se conserva en `provider_state` (`{"provider":"reasoning","content":…}`, persistido con el mensaje). **`round_trip_reasoning`** lo reenvía con el mensaje del asistente y sus llamadas: activo en `deepseek` y `kimi`. En todos los demás perfiles se **elimina** del cuerpo (nunca lo ven). Solo viaja por proveedores compatibles con OpenAI: Anthropic y Gemini siguen rechazando el estado de otro proveedor.
-- **Interruptores de pensamiento (NVIDIA).** `thinking: true` + `thinking_kwargs` (el preset `nvidia` trae la tabla verificada de la referencia: `glm` → `enable_thinking`+`clear_thinking:false`; `minimax` → `thinking_mode:"enabled"`; `kimi`/`deepseek` → `thinking:true`; `qwen`/`qwq` → `enable_thinking`) añaden `chat_template_kwargs` según el modelo (insensible a mayúsculas; gana la primera regla). **Apagado por defecto** y las familias que no están (Nemotron ya razona) **no reciben nada**, porque una clave que su plantilla no acepta rompe la llamada. Basta `{"preset":"nvidia","profile":{"thinking":true}}`: el perfil del llamador ahora **se fusiona** clave a clave con el del preset (antes lo reemplazaba entero; sus claves siguen ganando).
-- **Llamadas a herramientas escritas como texto** (`text_tool_calls`, activo en `ollama`, apagado en el resto). Si la respuesta no trae llamadas reales, se leen los bloques `<tool_call>{…}</tool_call>` o una respuesta que sea solo ese JSON (en cerca de código o como lista). Solo cuenta una llamada a **una herramienta de esa petición** con argumentos en forma de objeto (o de cadena JSON); lo demás, incluido JSON que no es una llamada, queda como texto. Se retira del texto lo que se convirtió. Es opcional porque un modelo que solo *cita* una llamada no debe ejecutarla.
-- **Historial huérfano.** Antes de enviar, el cuerpo OpenAI se limpia: un mensaje `tool` sin su llamada anterior se descarta (una ventana o compactación puede dejarlo suelto), una llamada sin respuesta se quita (y el mensaje, si no queda texto) y una respuesta repetida se envía una vez. **Solo la petición**: el historial guardado no cambia, y uno completo sale idéntico.
+- **Round-trip `reasoning_content`.** The response of a reasoning model (`reasoning_content`, also when streaming) is kept in `provider_state` (`{"provider":"reasoning","content":…}`, persisted with the message). **`round_trip_reasoning`** resends it with the assistant message and its calls: active on `deepseek` and `kimi`. In every other profile it is **removed** from the body (they never see it). It only travels through OpenAI-compatible providers: Anthropic and Gemini still reject another provider's state.
+- **Thinking switches (NVIDIA).** `thinking: true` + `thinking_kwargs` (the `nvidia` preset carries the reference's verified table: `glm` → `enable_thinking`+`clear_thinking:false`; `minimax` → `thinking_mode:"enabled"`; `kimi`/`deepseek` → `thinking:true`; `qwen`/`qwq` → `enable_thinking`) add `chat_template_kwargs` according to the model (case-insensitive; the first rule wins). **Off by default** and families not in the table (Nemotron already reasons) **receive nothing**, because a key its template does not accept breaks the call. `{"preset":"nvidia","profile":{"thinking":true}}` is enough: the caller's profile now **merges** key by key with the preset's (before it replaced it whole; its keys still win).
+- **Tool calls written as text** (`text_tool_calls`, active on `ollama`, off elsewhere). If the response carries no real calls, `<tool_call>{…}</tool_call>` blocks or a response that is just that JSON (in a code fence or as a list) are read. Only a call to **a tool of that request** with arguments shaped as an object (or a JSON string) counts; everything else, including JSON that is not a call, stays as text. What was converted is removed from the text. It is optional because a model that only *quotes* a call must not execute it.
+- **Orphaned history.** Before sending, the OpenAI body is cleaned: a `tool` message without its preceding call is dropped (a window or compaction may leave it loose), a call without a response is removed (and the message, if no text remains) and a repeated response is sent once. **Only the request**: the stored history does not change, and a complete one comes out identical.
 
-## No implementado (sigue pendiente)
+## Not implemented (still pending)
 
-La reintento sin herramientas sigue sin implementarse a propósito.
+Retry without tools remains unimplemented on purpose.
 
-## Evidencia
+## Evidence
 
-`crates/hive-core/tests/provider_profiles.rs` (10 pruebas contra un servidor local: catálogo y validación de configuración, normalización y mapa inverso con reglas de la referencia, colisiones, ajustes de esquema, `tool_choice`/paralelismo, rechazo de modelos sin tools, cabecera de sesión, streaming) y una prueba por binding. **No se ejecutó contra ningún proveedor real**: las URL y quirks proceden de la referencia local y no se han verificado en vivo.
+`crates/hive-core/tests/provider_profiles.rs` (10 tests against a local server: catalog and configuration validation, normalization and inverse map with the reference's rules, collisions, schema adjustments, `tool_choice`/parallelism, rejection of models without tools, session header, streaming) and one test per binding. **It was not run against any real provider**: the URLs and quirks come from the local reference and have not been verified live.
 
-## Ollama nativo (`kind: "ollama"`)
+## Native Ollama (`kind: "ollama"`)
 
-`POST {base_url}/chat` (`base_url` termina en `/api`, por ejemplo `http://localhost:11434/api`), con NDJSON al hacer streaming. Existe porque es la vía que da lo que el endpoint compatible no: **`num_ctx`** (sin él Ollama recorta el prompt a su ventana por defecto, muy pequeña, y no avisa), `keep_alive`, `think` y la salida estructurada como un esquema simple.
+`POST {base_url}/chat` (`base_url` ends in `/api`, for example `http://localhost:11434/api`), with NDJSON when streaming. It exists because it is the path that gives what the compatible endpoint does not: **`num_ctx`** (without it Ollama trims the prompt to its default window, which is very small, and does not warn), `keep_alive`, `think` and structured output as a simple schema.
 
 ```json
 { "kind": "ollama", "base_url": "http://localhost:11434/api", "num_ctx": 16384, "keep_alive": "10m", "think": false }
 ```
 
-- **Imágenes** como base64 en el mensaje del usuario; las URL, el audio y los documentos se **rechazan** en vez de descartarse. El texto de `thinking` del modelo no se conserva ni se reenvía.
-- **Llamadas a herramientas** completas (no en fragmentos); los servidores que no les dan id reciben uno aquí, único en la conversación. El resultado de una herramienta se envía con `tool_name`.
-- **Una respuesta cortada** (`done_reason: length`), un flujo que termina antes de `done`, una línea de error o un JSON roto son un error, nunca una respuesta parcial; el texto de error del servidor no se reproduce.
-- `api_key` es opcional (solo para Ollama alojado); acepta `resilience`; el presupuesto de entrada usa el mismo enmarcado que OpenAI.
-- **Gateway:** un proveedor `ollama` en HiveDB usa el protocolo nativo. `http://host:11434`, `…/v1` y `…/api` nombran el mismo servidor, y la ventana de contexto del modelo (`context_window` o `num_ctx` del proveedor) se pide explícitamente como `num_ctx`.
-- **Verificado** con un servidor falso (6 pruebas), a través del gateway, y contra un **Ollama real (0.40) con un modelo local**: respuesta, streaming y una llamada de herramienta con su resultado (`crates/hive-core/tests/ollama_live.rs`, opt-in con `HIVE_TEST_OLLAMA_MODEL`; úsalo con un modelo local, no uno `:cloud`, que enviaría los prompts a un servicio remoto). No se probó con Ollama alojado ni con imágenes.
+- **Images** as base64 in the user message; URLs, audio and documents are **rejected** rather than dropped. The model's `thinking` text is neither kept nor resent.
+- **Tool calls** complete (not in fragments); servers that give them no id get one here, unique within the conversation. A tool's result is sent with `tool_name`.
+- **A cut-off response** (`done_reason: length`), a stream that ends before `done`, an error line or broken JSON is an error, never a partial response; the server's error text is not reproduced.
+- `api_key` is optional (only for hosted Ollama); it accepts `resilience`; the input budget uses the same framing as OpenAI.
+- **Gateway:** an `ollama` provider in HiveDB uses the native protocol. `http://host:11434`, `…/v1` and `…/api` name the same server, and the model's context window (`context_window` or the provider's `num_ctx`) is explicitly requested as `num_ctx`.
+- **Verified** with a fake server (6 tests), through the gateway, and against a **real Ollama (0.40) with a local model**: a response, streaming and a tool call with its result (`crates/hive-core/tests/ollama_live.rs`, opt-in with `HIVE_TEST_OLLAMA_MODEL`; use it with a local model, not a `:cloud` one, which would send the prompts to a remote service). It was not tested with hosted Ollama or with images.
 
-## Tope de salida derivado de la ventana de contexto
+## Output cap derived from the context window
 
-Si una petición no fija `max_output_tokens`, el proveedor usa: el `default_max_output_tokens` configurado; si no, **el 15 % de `context_window`** (la parte que Hive reserva para la respuesta), entre 1 y 32 768 (`derive_output_cap`); si no hay ventana, el valor de siempre (4096 en Anthropic, Gemini y Ollama; en el compatible con OpenAI no se envía ninguno). Es un campo `context_window` de la configuración del proveedor (en Ollama, la ventana que de verdad se pide, `num_ctx`, tiene prioridad sobre `context_window`, porque una salida no puede pasar de ella); el núcleo no trae un catálogo de ventanas, así que el host la da. Un límite que fija la petición, o el valor configurado, siempre gana, y una ventana o un límite de 0 se rechazan al crear el proveedor. El gateway ya fijaba el tope en cada petición; esto es para quien usa el SDK directamente. Probado con servidores falsos en los cuatro protocolos (`tests/derived_output.rs`).
+If a request does not set `max_output_tokens`, the provider uses: the configured `default_max_output_tokens`; otherwise **15% of `context_window`** (the part Hive reserves for the answer), between 1 and 32,768 (`derive_output_cap`); with no window, the usual value (4096 on Anthropic, Gemini and Ollama; on OpenAI-compatible none is sent). It is a `context_window` field of the provider configuration (on Ollama, the window actually requested, `num_ctx`, takes priority over `context_window`, because an output cannot exceed it); the core ships no window catalog, so the host supplies it. A limit set by the request, or the configured value, always wins, and a window or limit of 0 is rejected when the provider is created. The gateway already set the cap on each request; this is for those who use the SDK directly. Tested with fake servers on the four protocols (`tests/derived_output.rs`).
 
-### De dónde sale la ventana en el gateway
+### Where the window comes from in the gateway
 
-El gateway toma el contexto de la **fila del modelo en HiveDB** (`models.context_window`) y se lo pasa al proveedor, sea del tipo que sea (Anthropic, Gemini, compatible con OpenAI, Ollama o HiveAgents); así el tope de salida derivado y el `num_ctx` de Ollama salen de lo que está guardado, no de un valor fijo. Un `num_ctx` en la fila del *proveedor* es un límite explícito del operador: nunca por encima de lo que el modelo admite. Para **Ollama** se pide la ventana del modelo **hasta 32 768** tokens: un modelo puede admitir 262 144, pero pedirlo entero reserva memoria para una caché de ese tamaño, que un equipo local suele no tener; quien quiera más lo fija en `num_ctx` del proveedor. Una fila de modelo sin `context_window` (muchas del catálogo no lo traen) no pide nada: Ollama usaría su ventana por defecto y el resto de proveedores, el tope de siempre. Probado con servidores falsos para los cuatro tipos y los cuatro casos de Ollama.
+The gateway takes the context from the **model's row in HiveDB** (`models.context_window`) and passes it to the provider, of whatever type (Anthropic, Gemini, OpenAI-compatible, Ollama or HiveAgents); so the derived output cap and Ollama's `num_ctx` come from what is stored, not from a fixed value. A `num_ctx` on the *provider's* row is an explicit operator limit: never above what the model supports. For **Ollama** the model's window is requested **up to 32,768** tokens: a model may support 262,144, but requesting it whole reserves memory for a cache of that size, which a local machine usually lacks; whoever wants more sets it in the provider's `num_ctx`. A model row without `context_window` (many in the catalog lack it) requests nothing: Ollama would use its default window and the other providers, the usual cap. Tested with fake servers for the four types and the four Ollama cases.
 
-### Cómo se rellena `context_window` en HiveDB
+### How `context_window` is filled in HiveDB
 
-1. **Catálogo revisado** (`catalog-2026-11.json`): cada modelo que el SDK conoce trae su ventana, y se mezcla al arrancar **sin pisar** un valor que ya tenga la fila (lo elegido por el operador manda). Los cinco modelos de NVIDIA activos que no la tenían se rellenaron con valores buscados en documentación y fichas: Nemotron 3 Nano Omni 262 144 (NVIDIA), MiniMax M3.1 Flash 1 000 000 (Alibaba Cloud), y Nemotron 3.5 Super VL y GLM-5.3 Flash 1 000 000 (solo agregadores: sin documento oficial a mano). **Nemotron 3.5 Bolt E4B tiene fuentes que discrepan (64 K y 130 K): se guardó 65 536, el valor seguro (nunca se pide más de lo que admite), con una nota; conviene confirmarlo.**
-2. **Sincronización** (`POST /api/providers/{id}/sync-models`): lee la ventana del listado del proveedor cuando la trae (`context_window`, `context_length` o `inputTokenLimit`: OpenRouter, Gemini…). **Ollama** no la da en `/api/tags`, así que ahora se pide `/api/show` por cada modelo (hasta 200) y se toma el primer `*.context_length` de `model_info`; un modelo que no se pueda mostrar se deja como está y la sincronización no falla.
-3. Lo que ningún listado ni catálogo trae (NVIDIA, por ejemplo) hay que escribirlo a mano en la fila del modelo.
+1. **Reviewed catalog** (`catalog-2026-11.json`): each model the SDK knows carries its window, and it is merged at start-up **without overwriting** a value the row already has (what the operator chose rules). The five active NVIDIA models that lacked it were filled with values found in documentation and model cards: Nemotron 3 Nano Omni 262,144 (NVIDIA), MiniMax M3.1 Flash 1,000,000 (Alibaba Cloud), and Nemotron 3.5 Super VL and GLM-5.3 Flash 1,000,000 (aggregators only: no official document at hand). **Nemotron 3.5 Bolt E4B has sources that disagree (64K and 130K): 65,536 was stored, the safe value (it never requests more than it supports), with a note; it should be confirmed.**
+2. **Synchronization** (`POST /api/providers/{id}/sync-models`): reads the window from the provider's listing when it carries it (`context_window`, `context_length` or `inputTokenLimit`: OpenRouter, Gemini…). **Ollama** does not give it in `/api/tags`, so `/api/show` is now requested for each model (up to 200) and the first `*.context_length` of `model_info` is taken; a model that cannot be shown is left as is and the synchronization does not fail.
+3. What no listing or catalog carries (NVIDIA, for example) must be written by hand in the model's row.
 
-Estado en la base real tras aplicarlo (con copia de seguridad previa): **los 94 modelos de chat habilitados o activos tienen ventana** (antes faltaba en Ollama, Gemini y cinco de NVIDIA).
+State in the real database after applying it (with a prior backup): **all 94 enabled or active chat models have a window** (before it was missing on Ollama, Gemini and five NVIDIA ones).
 
-## Actualizar los modelos desde el propio proveedor
+## Update the models from the provider itself
 
-`POST /api/providers/{id}/sync-models` consulta el listado del proveedor activo y guarda lo que **declara** de cada modelo, sin inventar nada:
+`POST /api/providers/{id}/sync-models` queries the active provider's listing and stores what it **declares** for each model, inventing nothing:
 
-- **Ventana de contexto:** `context_window`, `context_length`, `inputTokenLimit`, `max_input_tokens`, `max_context_length`, `max_model_len` o `top_provider.context_length`. Un `0` guardado antes (el TypeScript Hive lo escribe para lo que no conoce) se trata como desconocido y se completa; una ventana ya fijada no se pisa.
-- **Capacidades:** las que declare el proveedor (Anthropic, Mistral, los parámetros soportados de OpenRouter) **se suman** a las que ya había; nunca se quita una.
-- **Tipo:** en Gemini sale de los métodos de generación (`bidiGenerateContent` = tiempo real, `embedContent` = embedding, `predict` = imagen, nombre con `tts` = voz).
-- **Precio:** solo si el proveedor lo publica (OpenRouter); nunca sustituye el del propietario.
-- **Retirados:** un modelo que el proveedor ya no lista se marca `unlisted: true`; no se borra ni se apaga (puede haber agentes apuntándole) y se desmarca si vuelve. Una lista vacía, o la de un proveedor que monta modelos bajo demanda (`hiveagents`, `kitten`), no marca nada.
-- Los modelos nuevos de una sincronización quedan como `source: "discovered"`: el Hive TypeScript no los borra al arrancar (sí borra los `catalog`).
+- **Context window:** `context_window`, `context_length`, `inputTokenLimit`, `max_input_tokens`, `max_context_length`, `max_model_len` or `top_provider.context_length`. A `0` stored earlier (the TypeScript Hive writes it for what it does not know) is treated as unknown and filled in; an already-set window is not overwritten.
+- **Capabilities:** those the provider declares (Anthropic, Mistral, OpenRouter's supported parameters) are **added** to those already there; none is ever removed.
+- **Type:** on Gemini it comes from the generation methods (`bidiGenerateContent` = realtime, `embedContent` = embedding, `predict` = image, a name with `tts` = voice).
+- **Price:** only if the provider publishes it (OpenRouter); it never replaces the owner's.
+- **Retired:** a model the provider no longer lists is marked `unlisted: true`; it is not deleted or turned off (agents may point at it) and it is unmarked if it returns. An empty list, or that of a provider that mounts models on demand (`hiveagents`, `kitten`), marks nothing.
+- New models from a synchronization stay as `source: "discovered"`: the TypeScript Hive does not delete them at start-up (it does delete the `catalog` ones).
 
-Comprobado contra los proveedores reales activos (solo listas, sin llamar a ningún modelo): en NVIDIA marcó `unlisted` exactamente los modelos retirados que ya sabíamos (`kimi-k3`, `deepseek-v4-flash-0731`, `nemotron-3-super-120b-a12b`, `glm-5.3`). **Que un proveedor liste un modelo no garantiza que funcione**: de 23 LLMs listados por NVIDIA, 11 respondieron a una llamada real y varios devolvieron 404 «Function not found for account», 500 o agotaron el tiempo.
+Checked against the real active providers (listings only, without calling any model): on NVIDIA it marked `unlisted` exactly the retired models we already knew (`kimi-k3`, `deepseek-v4-flash-0731`, `nemotron-3-super-120b-a12b`, `glm-5.3`). **A provider listing a model does not guarantee it works**: of 23 LLMs listed by NVIDIA, 11 answered a real call and several returned 404 "Function not found for account", 500 or timed out.

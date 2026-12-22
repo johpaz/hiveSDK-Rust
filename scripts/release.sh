@@ -101,7 +101,7 @@ sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$PY"
 grep -q "^version = \"$v\"" "$PY" || { echo "pyproject.toml no quedó en $v" >&2; exit 1; }
 
 # 3. README: la línea de versiones entre marcadores (se crea tras el título si aún no está).
-line="**Publicado:** npm \`@johpaz/hive-sdk-rust\` $v · PyPI \`johpaz-hive-sdk-rust\` $v · crates \`hive-agent-core\` $crates_core y \`hive-gateway-rust\` $crates_gw · [Releases](https://github.com/johpaz/hiveSDK-Rust/releases/tag/$tag)"
+line="**Published:** npm \`@johpaz/hive-sdk-rust\` $v · PyPI \`johpaz-hive-sdk-rust\` $v · crates \`hive-agent-core\` $crates_core and \`hive-gateway-rust\` $crates_gw · [Releases](https://github.com/johpaz/hiveSDK-Rust/releases/tag/$tag)"
 python3 - "$line" <<'PY'
 import re, sys
 line = sys.argv[1]
@@ -120,10 +120,10 @@ python3 - "$v" "$today" <<'PY'
 import re, sys
 v, today = sys.argv[1:3]
 text = open('CHANGELOG.md', encoding='utf-8').read()
-m = re.search(r'^## Sin publicar[ \t]*\n(.*?)(?=^## |\Z)', text, flags=re.S | re.M)
+m = re.search(r'^## (?:Unreleased|Sin publicar)[ \t]*\n(.*?)(?=^## |\Z)', text, flags=re.S | re.M)
 if not m or not m.group(1).strip():
-    sys.exit('CHANGELOG.md: no hay nada bajo «## Sin publicar». Escribe qué cambia en estos paquetes antes de lanzarlos.')
-new = f"## Sin publicar\n\n## npm y Python {v} ({today})\n{m.group(1).rstrip()}\n\n"
+    sys.exit('CHANGELOG.md: no hay nada bajo «## Unreleased». Escribe qué cambia en estos paquetes antes de lanzarlos.')
+new = f"## Unreleased\n\n## npm and Python {v} ({today})\n{m.group(1).rstrip()}\n\n"
 open('CHANGELOG.md', 'w', encoding='utf-8').write(text[:m.start()] + new + text[m.end():])
 PY
 

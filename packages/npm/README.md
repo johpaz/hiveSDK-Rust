@@ -1,7 +1,13 @@
-# Hive SDK Rust — npm (preview)
+# Hive SDK Rust — npm
 
-Binding nativo Rust con tools/proveedores JavaScript y TypeScript. Node >=24; no requiere Bun.
+A Rust agent engine with JavaScript and TypeScript tools and providers. Node >=24; Bun is not required.
 
-Desde esta carpeta: `npm run build:native` y `npm test`. Para compilar ambos bindings de desarrollo, ejecutar `python3 scripts/build-dev.py` desde la raíz del proyecto.
+```bash
+npm install @johpaz/hive-sdk-rust
+```
 
-El build local usa Rust. Antes de publicar se distribuirán binarios por plataforma; actualmente el paquete tiene `private: true`. Ver el README raíz para ejemplos, limitaciones y plan de distribución.
+The package ships a prebuilt native binding for each supported platform (six, installed as optional dependencies), so installing it needs no Rust toolchain.
+
+Working from a checkout of the repository: from this folder run `npm run build:native` and `npm test`. To build both development bindings, run `python3 scripts/build-dev.py` from the project root.
+
+See the root README for examples, limits and the distribution plan.

@@ -1,6 +1,6 @@
 # Delegación durable del gateway
 
-El gateway Rust local usa el objetivo durable y el pool del SDK para las consultas de texto a especialistas. Conserva selección, proveedores, historial y narración desde HiveDB. No instala herramientas externas en un especialista por asignarle un nombre de catálogo.
+El gateway Rust local usa el objetivo durable y el pool del SDK para los encargos a especialistas. Conserva selección, proveedores, historial y narración desde HiveDB. Un especialista solo tiene las herramientas de su lista que existen en el gateway; un nombre de catálogo no instala otras. Cuándo se delega y con qué herramientas trabaja cada uno está en [Cómo trabaja Bee](gateway-agents.md); esta página explica la parte durable.
 
 ## Flujo
 

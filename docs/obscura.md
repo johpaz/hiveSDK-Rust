@@ -1,5 +1,7 @@
 # Navegador Obscura
 
+> Para que el coordinador use el Brave o Chrome de la persona en una ventana visible (con sus sesiones), ver [user-browser.md](user-browser.md); es otro camino y no cambia nada de lo que sigue.
+
 El navegador del SDK es **Obscura**, un navegador headless ligero con su propio motor JavaScript, en un único binario pequeño. **No hay Chromium, Chrome, Playwright ni Puppeteer** en este camino: ni descarga, ni perfil temporal, ni controlador Node/Bun. Rust lanza `obscura mcp` y habla con él por stdio (JSON-RPC de MCP), igual que Hive; las herramientas del servidor (`browser_*`) se exponen como `obscura_*`.
 
 ## Instalación y localización

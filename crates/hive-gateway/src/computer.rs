@@ -17,12 +17,14 @@ pub(crate) const PREFIX: &str = "computer_";
 const COLLECTION: &str = "computerUse";
 const ID: &str = "settings";
 
-/// The settings document: `{enabled, allow_input, backend, max_dimension, max_actions, session_minutes}`.
+/// The settings document: `{enabled, allow_input, backend, screen, max_dimension, max_actions, session_minutes}`.
+/// `screen` is the id of the monitor the person chose (empty: the primary monitor).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub enabled: bool,
     pub allow_input: bool,
     pub backend: String,
+    pub screen: String,
     pub max_dimension: u64,
     pub max_actions: u64,
     pub session_minutes: u64,
@@ -34,6 +36,7 @@ impl Default for Settings {
             enabled: false,
             allow_input: false,
             backend: "auto".into(),
+            screen: String::new(),
             max_dimension: 1280,
             max_actions: 200,
             session_minutes: 10,
@@ -44,11 +47,12 @@ impl Default for Settings {
 impl Settings {
     pub(crate) fn parse(doc: &Value) -> Result<Self, String> {
         let object = doc.as_object().ok_or("los ajustes deben ser un objeto")?;
-        const KNOWN: [&str; 7] = [
+        const KNOWN: [&str; 8] = [
             "id",
             "enabled",
             "allow_input",
             "backend",
+            "screen",
             "max_dimension",
             "max_actions",
             "session_minutes",
@@ -97,11 +101,17 @@ impl Settings {
                 _ => return Err("backend debe ser auto, x11 o portal".into()),
             }
         }
+        if let Some(screen) = object.get("screen") {
+            match screen.as_str() {
+                Some(id) if id.len() <= 256 && !id.contains('\0') => settings.screen = id.into(),
+                _ => return Err("screen debe ser el id de un monitor".into()),
+            }
+        }
         Ok(settings)
     }
 
     fn to_json(&self) -> Value {
-        json!({"enabled":self.enabled,"allow_input":self.allow_input,"backend":self.backend,
+        json!({"enabled":self.enabled,"allow_input":self.allow_input,"backend":self.backend,"screen":self.screen,
             "max_dimension":self.max_dimension,"max_actions":self.max_actions,"session_minutes":self.session_minutes})
     }
 }
@@ -139,18 +149,48 @@ impl App {
         {
             return Ok(Some(tools.clone()));
         }
-        let root = self.home.join("computer");
-        std::fs::create_dir_all(&root)?;
-        let tools = NativeTools::from_json(json!({"root":root,"computer":{
-            "backend":settings.backend,"allow_screenshot":true,"allow_input":settings.allow_input,
-            "max_dimension":settings.max_dimension,"max_actions":settings.max_actions,
-            // The consent the desktop asked for is remembered, so a restart does not ask again.
-            "restore_token_path":self.home.join("computer-portal-token")}}))
-        .map_err(|e| format!("Ajustes de escritorio inválidos: {e}"))?;
+        let tools = self.build_computer_tools(&settings)?;
         if let Some((_, old)) = slot.replace((signature, tools.clone())) {
             close_later(old);
         }
         Ok(Some(tools))
+    }
+
+    fn build_computer_tools(&self, settings: &Settings) -> crate::Result<NativeTools> {
+        let root = self.home.join("computer");
+        std::fs::create_dir_all(&root)?;
+        let screen = (!settings.screen.is_empty()).then(|| settings.screen.clone());
+        Ok(NativeTools::from_json(json!({"root":root,"computer":{
+            "backend":settings.backend,"allow_screenshot":true,"allow_input":settings.allow_input,
+            "max_dimension":settings.max_dimension,"max_actions":settings.max_actions,"screen":screen,
+            // The consent the desktop asked for is remembered, so a restart does not ask again.
+            "restore_token_path":self.home.join("computer-portal-token")}}))
+        .map_err(|e| format!("Ajustes de escritorio inválidos: {e}"))?)
+    }
+
+    /// The desktop's monitors, for the settings page, even while control is off (so the person
+    /// can pick one before turning it on). On Wayland the list stays empty until a monitor is
+    /// shared, because listing must not open the desktop's dialog. The routes are synchronous, so
+    /// the listing runs on its own thread and runtime: safe from `spawn_blocking` and from inside
+    /// an async context alike (reading the monitors needs no I/O driver of the caller's runtime).
+    pub(crate) fn computer_screens(&self) -> Value {
+        let listed = (|| -> crate::Result<Value> {
+            let settings = self.computer_settings()?;
+            let (tools, probe) = match self.computer_tools()? {
+                Some(tools) => (tools, false),
+                None => (self.build_computer_tools(&settings)?, true),
+            };
+            let listed = on_own_runtime(async {
+                let listed = tools.computer_screens().await;
+                if probe {
+                    tools.close().await;
+                }
+                listed.map_err(|e| e.to_string())
+            })
+            .and_then(|r| r);
+            Ok(listed?)
+        })();
+        listed.unwrap_or_else(|error| json!({"screens":[],"error":error.to_string()}))
     }
 
     /// Tool calls a turn may need on top of its usual budget: one per allowed action.
@@ -179,6 +219,33 @@ impl App {
             );
         }
     }
+}
+
+/// Run `future` to completion on a thread and runtime of its own. The routes are synchronous and
+/// may be called from inside an async context, where blocking on the caller's runtime would panic;
+/// the SDK calls used here need no I/O driver of that runtime.
+fn on_own_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> Result<T, String> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map(|runtime| runtime.block_on(future))
+                    .map_err(|e| e.to_string())
+            })
+            .join()
+            .unwrap_or_else(|_| Err("la tarea del escritorio falló".into()))
+    })
+}
+
+/// Who holds the pointer and keyboard (`{holder: agent|person|none, …}`), after looking for the
+/// person's own input; the desktop app polls it to show «Hive tiene el control de tu PC».
+fn control(app: &App) -> crate::Result<Value> {
+    Ok(match app.computer_tools()? {
+        Some(tools) => on_own_runtime(tools.computer_control())?,
+        None => json!({"holder":"none"}),
+    })
 }
 
 fn close_later(tools: NativeTools) {
@@ -212,7 +279,7 @@ pub(crate) fn offer(app: &App, model_row: &Value) -> crate::Result<Option<Offer>
     }
     Ok(Some(Offer {
         tools: definitions,
-        guidance: "\nPuedes ver y manejar el escritorio de la persona con las herramientas computer_*. Empieza con computer_screenshot: las coordenadas de todas las demás herramientas son píxeles de esa imagen, y tras cada acción vuelve a capturar para comprobar que hizo lo esperado. Antes de algo difícil de deshacer (enviar, pagar, borrar, publicar) confirma con la persona. Cada acción de puntero o teclado necesita su aprobación; si te la niegan, no insistas. Si una acción devuelve COMPUTER_ACTION_UNCERTAIN, pudo haberse hecho a medias: mira la pantalla antes de continuar y no la repitas a ciegas.".into(),
+        guidance: "\nPuedes ver y manejar el escritorio de la persona con las herramientas computer_*. Empieza con computer_screenshot: las coordenadas de todas las demás herramientas son píxeles de esa imagen, y tras cada acción vuelve a capturar para comprobar que hizo lo esperado. Antes de algo difícil de deshacer (enviar, pagar, borrar, publicar) confirma con la persona. Cada acción de puntero o teclado necesita su aprobación; si te la niegan, no insistas. Si una acción devuelve COMPUTER_ACTION_UNCERTAIN, pudo haberse hecho a medias: mira la pantalla antes de continuar y no la repitas a ciegas. Si devuelve CONTROL_TAKEN, la persona está usando su equipo o tomó el control: no actúes y llama a computer_wait, que vuelve en cuanto te devuelve el control (hasta 2 minutos); entonces captura la pantalla y sigue. Si sigue teniéndolo, dile que esperas a que pulse «Devolver el control».".into(),
     }))
 }
 
@@ -249,7 +316,13 @@ pub(crate) fn route(
 ) -> crate::Result<Option<(u16, Value)>> {
     if !matches!(
         path,
-        "/api/computer" | "/api/computer/stop" | "/api/computer/resume" | "/api/computer/reset"
+        "/api/computer"
+            | "/api/computer/stop"
+            | "/api/computer/resume"
+            | "/api/computer/reset"
+            | "/api/computer/control"
+            | "/api/computer/take"
+            | "/api/computer/give"
     ) {
         return Ok(None);
     }
@@ -270,7 +343,8 @@ pub(crate) fn route(
             })
             .is_some_and(|row| crate::model_catalog::supports(&row, "vision"));
         Ok(
-            json!({"settings":settings.to_json(),"stopped":live["stopped"],"actions":live["actions"],"model_has_vision":vision}),
+            json!({"settings":settings.to_json(),"stopped":live["stopped"],"actions":live["actions"],"model_has_vision":vision,
+                "monitors":app.computer_screens()}),
         )
     };
     Ok(Some(match (method, path) {
@@ -314,6 +388,21 @@ pub(crate) fn route(
                 tools.computer_resume();
             }
             (200, status(app)?)
+        }
+        ("GET", "/api/computer/control") => (200, control(app)?),
+        // The person takes the pointer and keyboard back (or hands them over again). Unlike stop,
+        // the conversation's approval stays: the agent only waits.
+        ("POST", "/api/computer/take") => {
+            if let Some(tools) = app.computer_tools()? {
+                tools.computer_take_control();
+            }
+            (200, control(app)?)
+        }
+        ("POST", "/api/computer/give") => {
+            if let Some(tools) = app.computer_tools()? {
+                tools.computer_give_control();
+            }
+            (200, control(app)?)
         }
         ("POST", "/api/computer/reset") => {
             if let Some(tools) = app.computer_tools()? {

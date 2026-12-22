@@ -713,6 +713,123 @@ impl SessionStore {
         self.write_record(agent_id, session_id, revision, record)
     }
 
+    /// [`Self::reconfigure`] from the JSON configuration of an engine.
+    pub fn reconfigure_to(&self, agent: &str, session: &str, config: &str) -> Result<()> {
+        self.reconfigure(agent, session, &crate::handles::create_engine(config)?)
+            .map(|_| ())
+    }
+
+    /// Move a conversation to another configuration (model, tools, limits, system prompt), keeping its messages.
+    /// Explicit, unlike [`Self::load`], which refuses a session that does not match. Never with a run open.
+    /// `None` when it already had that configuration.
+    pub fn reconfigure(
+        &self,
+        agent: &str,
+        session: &str,
+        to: &Engine,
+    ) -> Result<Option<(u64, Engine)>> {
+        let Some((revision, mut record)) = self.read(agent, session)? else {
+            return Err(Error::Input("session does not exist".into()));
+        };
+        if matches!(record.status, SessionStatus::Running) {
+            return Err(Error::SessionInterrupted);
+        }
+        if same_json(&config(&record.state), &config(to)) {
+            return Ok(None);
+        }
+        record.state.adopt(to);
+        // The last run stays as a record of what was done; it must describe the same session.
+        if let Some(run) = &mut record.run {
+            run.state.adopt(to);
+        }
+        let state = record.state.clone();
+        Ok(Some((
+            self.write_record(agent, session, revision, record)?,
+            state,
+        )))
+    }
+
+    /// Take new messages again in a conversation whose last committed turn was stopped by a limit.
+    /// See [`Engine::reopen_stopped`].
+    pub fn reopen_stopped(
+        &self,
+        agent: &str,
+        session: &str,
+        revision: u64,
+    ) -> Result<(u64, Engine)> {
+        let Some((current, mut record)) = self.read(agent, session)? else {
+            return Err(Error::Input("session does not exist".into()));
+        };
+        if current != revision {
+            return Err(Error::SessionConflict);
+        }
+        if matches!(record.status, SessionStatus::Running) {
+            return Err(Error::SessionInterrupted);
+        }
+        record.state.reopen_stopped()?;
+        let state = record.state.clone();
+        Ok((
+            self.write_record(agent, session, revision, record)?,
+            state,
+        ))
+    }
+
+    /// Close a run that failed or was cancelled, keeping what it did, so the conversation can go on when the
+    /// person writes again. A model call left in flight changes nothing outside (at most it was charged); a
+    /// tool in flight may have acted, so that run is refused here and still needs [`Self::recover`].
+    /// The caller must ensure the original executor has stopped.
+    pub fn settle_run(&self, agent: &str, session: &str) -> Result<(u64, Engine)> {
+        let Some((revision, mut record)) = self.read(agent, session)? else {
+            return Err(Error::Input("session does not exist".into()));
+        };
+        if !matches!(record.status, SessionStatus::Running) {
+            return Err(Error::State("session has no unfinished run".into()));
+        }
+        let run = record.run.as_mut().ok_or(Error::SessionInterrupted)?;
+        if run.in_flight.as_ref().is_some_and(|op| op.kind != "model") {
+            return Err(Error::SessionOperationUncertain);
+        }
+        run.abandoned = true;
+        let mut state = run.state.clone();
+        state.settle();
+        record.state = state.clone();
+        record.status = SessionStatus::Ready;
+        Ok((
+            self.write_record(agent, session, revision, record)?,
+            state,
+        ))
+    }
+
+    /// Drop a run whose model call the provider refused outright, so the conversation goes on from what was
+    /// committed. Only that call may be in flight, and no tool may have been claimed: anything else could
+    /// have had effects and still needs [`Self::recover`] after a review.
+    pub fn abandon_refused(
+        &self,
+        agent: &str,
+        session: &str,
+        revision: u64,
+        execution_id: &str,
+    ) -> Result<u64> {
+        let record = self.active(agent, session, revision)?;
+        let run = record
+            .run
+            .as_ref()
+            .ok_or_else(|| Error::State("no durable checkpoint".into()))?;
+        let op = run
+            .in_flight
+            .as_ref()
+            .ok_or_else(|| Error::State("no operation is in flight".into()))?;
+        if op.execution_id != execution_id {
+            return Err(Error::SessionConflict);
+        }
+        if op.kind != "model" || !run.tools.is_empty() {
+            return Err(Error::State(
+                "the run may have had effects; it needs explicit recovery".into(),
+            ));
+        }
+        self.recover(agent, session)
+    }
+
     fn write_record(
         &self,
         agent: &str,

@@ -64,6 +64,9 @@ pub enum Error {
     State(String),
     #[error("PROVIDER_ERROR: {0}")]
     Provider(String),
+    /// The provider answered with an HTTP refusal (4xx): it ran nothing, so the call is not uncertain.
+    #[error("PROVIDER_ERROR: {0}")]
+    ProviderRefused(String),
     #[error("INVALID_JSON: {0}")]
     Json(#[from] serde_json::Error),
     #[error("STORAGE_ERROR: {0}")]
@@ -311,7 +314,9 @@ impl Default for LoopPolicy {
 }
 
 /// What the model is told next to a picture a tool returned.
-const TOOL_IMAGE_NOTE: &str = "Image returned by the tool `";
+pub const TOOL_IMAGE_NOTE: &str = "Image returned by the tool `";
+/// What stays in place of a tool's picture once it is dropped. Not something the person wrote either.
+pub const TOOL_IMAGE_GONE: &str = "An earlier image from a tool was removed from the context.";
 const MAX_IMAGE_TOOLS: usize = 32;
 
 /// Splits a picture out of a tool result: the result keeps its other fields and says the picture
@@ -502,6 +507,26 @@ impl Engine {
         })
     }
 
+    /// Go on with the model, tools, limits and system prompt of `other`, keeping what was said. The messages
+    /// may name tools that no longer exist: they are history, and only new calls are checked.
+    pub(crate) fn adopt(&mut self, other: &Engine) {
+        self.model = other.model.clone();
+        self.tools = other.tools.clone();
+        self.max_turns = other.max_turns;
+        self.policy = other.policy.clone();
+        self.context_plan = None;
+        let said = std::mem::take(&mut self.messages)
+            .into_iter()
+            .filter(|m| m.role != "system");
+        self.messages = other
+            .messages
+            .iter()
+            .filter(|m| m.role == "system")
+            .cloned()
+            .chain(said)
+            .collect();
+    }
+
     pub fn action(&self) -> &Action {
         &self.action
     }
@@ -603,6 +628,53 @@ impl Engine {
         message.attachments = attachments;
         self.messages.push(message);
         self.request_model()
+    }
+
+    /// Lets a conversation whose last turn was stopped by a limit take a new message. Never automatic: the
+    /// host calls it because a person wants to go on. A stopped turn has nothing in flight; the tool calls it
+    /// asked for and never ran are answered as such, since providers refuse a call without its result.
+    pub fn reopen_stopped(&mut self) -> Result<()> {
+        if !matches!(self.action, Action::Stopped { .. }) {
+            return Err(Error::State("the last run was not stopped".into()));
+        }
+        self.settle();
+        Ok(())
+    }
+
+    /// Ends whatever was going on, keeping what was done, so that a new message can follow. Only for a run
+    /// with no tool in flight: a call left here without a result is reported to the model as never run.
+    pub(crate) fn settle(&mut self) {
+        if matches!(self.action, Action::Idle | Action::Complete { .. }) {
+            return;
+        }
+        if let Some(index) = self.messages.iter().rposition(|m| m.role == "assistant") {
+            let missing: Vec<String> = self.messages[index]
+                .tool_calls
+                .iter()
+                .map(|call| call.id.clone())
+                .filter(|id| {
+                    !self.messages[index + 1..]
+                        .iter()
+                        .any(|m| m.tool_call_id.as_ref() == Some(id))
+                })
+                .collect();
+            for id in missing {
+                self.messages.push(Message {
+                    provider_state: None,
+                    role: "tool".into(),
+                    content: Some(
+                        json!({"ok":false,"error":"NOT_EXECUTED: the turn was stopped before this call"})
+                            .to_string(),
+                    ),
+                    attachments: vec![],
+                    tool_calls: vec![],
+                    tool_call_id: Some(id),
+                });
+            }
+        }
+        self.pending.clear();
+        self.held_images.clear();
+        self.action = Action::Idle;
     }
 
     fn request_model(&mut self) -> Result<()> {
@@ -876,8 +948,19 @@ impl Engine {
             let message = &mut self.messages[*index];
             message.attachments.clear();
             message.content =
-                Some("An earlier image from a tool was removed from the context.".into());
+                Some(TOOL_IMAGE_GONE.into());
         }
+    }
+
+    /// How many times this observation was seen since the last thing seen for the first time in this turn.
+    /// Something new in between is progress: the same click on a page that has changed is not a loop.
+    fn repeats_since_news(&self, observation: &Value) -> usize {
+        let seen = &self.observations;
+        let news = (0..seen.len())
+            .rev()
+            .find(|index| !seen[..*index].contains(&seen[*index]))
+            .unwrap_or(0);
+        seen[news..].iter().filter(|o| *o == observation).count()
     }
 
     fn finish_tool(&mut self, id: &str, result: Value, rejected: bool) -> Result<()> {
@@ -930,13 +1013,10 @@ impl Engine {
             self.stop(StopReason::DeadlineExceeded);
             Ok(())
         } else if repeated
-            && self.policy.max_identical_tool_results.is_some_and(|limit| {
-                self.observations
-                    .iter()
-                    .filter(|o| **o == observation)
-                    .count()
-                    >= limit as usize
-            })
+            && self
+                .policy
+                .max_identical_tool_results
+                .is_some_and(|limit| self.repeats_since_news(&observation) >= limit as usize)
         {
             self.stop(StopReason::RepeatedToolResult);
             Ok(())

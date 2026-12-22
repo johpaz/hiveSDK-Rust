@@ -184,7 +184,7 @@ pub(super) fn request_body(request: &ModelRequest, options: &Options) -> Result<
         body["tools"] = request
             .tools
             .iter()
-            .map(|tool| json!({"type":"function","function":{"name":tool.name,"description":tool.description,"parameters":tool.parameters}}))
+            .map(|tool| json!({"type":"function","function":{"name":tool.name,"description":tool.description,"parameters":super::wire_schema(&tool.parameters)}}))
             .collect();
     }
     if let Some(output) = &request.structured_output {

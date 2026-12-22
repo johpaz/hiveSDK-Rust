@@ -3,13 +3,18 @@ mod activity;
 mod analyzer;
 mod artifacts;
 mod channels;
+mod browser;
+mod capabilities;
 mod computer;
 mod config;
 mod connectors;
+mod coordinator;
+mod context_fit;
 mod conversations;
 mod dashboard;
 mod discord;
 mod documents;
+mod exact;
 mod google;
 mod images;
 mod integrations;
@@ -32,9 +37,13 @@ mod server;
 mod slack;
 mod speech;
 mod telegram;
+mod turn_context;
 mod video;
 mod whatsapp;
 mod whatsapp_qr;
+mod work;
+mod notes;
+mod stuck;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -80,6 +89,8 @@ async fn run() -> Result<()> {
         return Err("Argumentos desconocidos; usa --help".into());
     }
     let home = config::home()?;
+    // Why a provider refuses a request (its own text) stays on this machine, never in a reply.
+    hive_agent_core::provider::log_refusals_to(home.join("logs").join("provider-refusals.log"));
     let state = Arc::new(config::App::open(home)?);
     // The rows this gateway needs when it runs alone, and Piper's move to Kitten (only what is absent).
     seed::ensure(&state)?;

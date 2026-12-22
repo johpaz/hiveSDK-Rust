@@ -1,419 +1,418 @@
-# Validación inicial — 7 de noviembre de 2026
+# Initial validation — November 7, 2026
 
-Entorno probado: Linux x64, Rust 1.99.1, Node 26.13.0, Python 3.10 y Python 3.15. No se han probado macOS, Windows, ARM64 ni instalación desde registros públicos.
+Environment tested: Linux x64, Rust 1.99.1, Node 26.13.0, Python 3.10 and Python 3.15. macOS, Windows, ARM64 and installation from public registries have not been tested.
 
-| Verificación | Resultado |
+| Check | Result |
 |---|---|
-| `cargo check --workspace` | Correcto; dependencias faltantes descargadas durante preparación. |
-| `cargo test --offline` | 13 pruebas del motor correctas. |
-| `python3 scripts/build-dev.py` | Ambos bindings nativos compilados y copiados a sus paquetes locales. |
-| `node --test packages/npm/test/*.test.mjs` | 7 pruebas correctas. |
-| `PYTHONPATH=packages/python/python python3 -m unittest discover -s packages/python/tests -v` | 7 pruebas correctas en Python 3.15. |
-| Mismo comando con `python3.10` | 7 pruebas correctas, usando el mismo binario abi3. |
-| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | Correcto, sin advertencias. |
-| `cargo fmt --all -- --check` | Correcto. |
+| `cargo check --workspace` | Passed; missing dependencies downloaded during preparation. |
+| `cargo test --offline` | 13 engine tests passed. |
+| `python3 scripts/build-dev.py` | Both native bindings compiled and copied into their local packages. |
+| `node --test packages/npm/test/*.test.mjs` | 7 tests passed. |
+| `PYTHONPATH=packages/python/python python3 -m unittest discover -s packages/python/tests -v` | 7 tests passed on Python 3.15. |
+| The same command with `python3.10` | 7 tests passed, using the same abi3 binary. |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | Passed, no warnings. |
+| `cargo fmt --all -- --check` | Passed. |
 
-Las pruebas HTTP de npm y Python requieren permiso para abrir un puerto efímero en localhost. La primera corrida restringida falló por bloqueo del sandbox; las corridas autorizadas pasaron. No se saltaron esas pruebas ni se sustituyó el transporte nativo por un mock.
+The npm and Python HTTP tests need permission to open an ephemeral port on localhost. The first restricted run failed because of the sandbox block; the authorized runs passed. Those tests were not skipped and the native transport was not replaced with a mock.
 
-Se verificaron respuesta directa, ciclo con tool, historial, errores de tool, fallo del modelo, ejecución concurrente, HTTP nativo, uso ausente, límites de llamadas/tokens y repetición. Los presupuestos y repetición se prueban también directamente en Rust, incluida la excepción para polling y la parada dentro de un lote.
+Verified: a direct response, a loop with a tool, history, tool errors, model failure, concurrent execution, native HTTP, missing usage, call/token limits and repetition. The budgets and repetition are also tested directly in Rust, including the exception for polling and the stop within a batch.
 
-Sin llamadas a modelos de pago. Estas pruebas verifican comportamiento y paridad básica; no prueban calidad de respuestas, reducción real de costos, tolerancia a crashes ni compatibilidad de los paquetes finales. La evaluación de consumo y calidad descrita en `agent-loop.md` sigue pendiente.
+No calls to paid models. These tests verify behaviour and basic parity; they do not prove response quality, real cost reduction, crash tolerance or compatibility of the final packages. The consumption and quality evaluation described in `agent-loop.md` remains pending.
 
-## Integración HiveDB
+## HiveDB integration
 
-- `cargo check --workspace --locked --offline`: correcto con el crate remoto fijado de HiveDB.
-- `cargo test --locked --offline`: 21 pruebas, incluidas 8 de persistencia y 13 del loop.
-- `python3 scripts/build-dev.py`: ambos bindings recompilados con HiveDB enlazado directamente.
-- Suite npm: 12 pruebas correctas.
-- Suite Python: 12 pruebas correctas tanto en Python 3.15 como en Python 3.10, con el mismo binario abi3.
-- `PYTHONPATH=packages/python/python python3 tests/session-parity.py`: sesión creada en Node, continuada en Python y reabierta en Node correctamente.
-- Clippy sin advertencias y formato Rust comprobado.
+- `cargo check --workspace --locked --offline`: passed with the pinned remote HiveDB crate.
+- `cargo test --locked --offline`: 21 tests, including 8 persistence and 13 loop tests.
+- `python3 scripts/build-dev.py`: both bindings rebuilt with HiveDB linked directly.
+- npm suite: 12 tests passed.
+- Python suite: 12 tests passed on both Python 3.15 and Python 3.10, with the same abi3 binary.
+- `PYTHONPATH=packages/python/python python3 tests/session-parity.py`: a session created in Node, continued in Python and reopened in Node correctly.
+- Clippy with no warnings and Rust formatting checked.
 
-Las pruebas nuevas verifican reapertura, separación de identificadores, conflictos anteriores a cualquier llamada del proveedor, configuración incompatible, recuperación explícita y persistencia de paradas de política. Simulan una interrupción cerrando/reabriendo el handle sin confirmar; no incluyen inyección de fallos de disco ni garantía de tolerancia a cortes de energía.
+The new tests verify reopening, separation of identifiers, conflicts before any provider call, incompatible configuration, explicit recovery and persistence of policy stops. They simulate an interruption by closing/reopening the handle without committing; they do not include disk-fault injection or any power-loss tolerance guarantee.
 
-## Checkpoints dentro del turno
+## Checkpoints within the turn
 
-- Rust: 29 pruebas correctas (13 del motor, 8 de sesiones y 8 de checkpoints).
-- npm: 15 pruebas correctas.
-- Python: 15 pruebas correctas, ejecutadas en Python 3.10 y 3.15.
-- La prueba cruzada comprueba historial Node → Python → Node y un checkpoint después de una tool creado en Node y reanudado en Python sin repetirla.
-- Compilación de ambos bindings, Clippy y formato Rust verificados.
+- Rust: 29 tests passed (13 engine, 8 session and 8 checkpoint).
+- npm: 15 tests passed.
+- Python: 15 tests passed, run on Python 3.10 and 3.15.
+- The cross test checks Node → Python → Node history and a checkpoint after a tool created in Node and resumed in Python without repeating it.
+- Compilation of both bindings, Clippy and Rust formatting verified.
 
-Las suites de npm y Python incluyen terminación real del proceso hijo dentro de una tool, después de escribir un recibo externo de prueba. Al reabrir, la operación queda incierta y la reanudación se bloquea. Tras aportar el resultado verificado, el contador del callback confirma cero repeticiones.
+The npm and Python suites include a real termination of the child process inside a tool, after writing an external test receipt. On reopening, the operation is left uncertain and resuming is blocked. After supplying the verified result, the callback counter confirms zero repetitions.
 
-También se verifica resolución de una respuesta de modelo sin otra consulta, conservación de uso y detector de repetición al reanudar, fencing por revisión, lectura de registros del formato anterior y conservación del ledger de turnos abandonados. Estos escenarios no prueban exactamente una ejecución en sistemas externos, cortes de energía ni recuperación ante corrupción.
+Also verified: resolving a model response without another query, keeping usage and the repetition detector on resume, fencing by revision, reading records of the earlier format and keeping the ledger of abandoned turns. These scenarios do not prove exactly-once execution in external systems, power cuts or recovery from corruption.
 
-## JSON Schema y feedback de argumentos
+## JSON Schema and argument feedback
 
-- Rust: 40 pruebas correctas, incluyendo 10 de validación y una de actualización de checkpoint antiguo con argumentos inválidos.
-- npm: 20 pruebas correctas.
-- Python: 20 pruebas correctas en Python 3.10 y 3.15.
-- Paridad de historial y checkpoints entre npm/Python: correcta.
-- Ambos bindings recompilados, Clippy sin advertencias y formato Rust correcto.
+- Rust: 40 tests passed, including 10 validation tests and one on updating an old checkpoint with invalid arguments.
+- npm: 20 tests passed.
+- Python: 20 tests passed on Python 3.10 and 3.15.
+- History and checkpoint parity between npm/Python: passed.
+- Both bindings rebuilt, Clippy with no warnings and Rust formatting correct.
 
-Los casos nuevos verifican schemas inválidos al registrar; tipos, required, límites, arrays, formatos, referencias incluidas, combinadores y condicionales; rechazo de referencias HTTP/file sin recuperación externa; ausencia de coerción/defaults; feedback acotado; corrección por el modelo sin ejecutar la llamada inválida; y persistencia del rechazo en el ledger.
+The new cases verify invalid schemas at registration; types, required, limits, arrays, formats, included references, combinators and conditionals; rejection of HTTP/file references with no external retrieval; no coercion/defaults; bounded feedback; correction by the model without executing the invalid call; and persistence of the rejection in the ledger.
 
-También se prueban parada por rechazos repetidos, consumo del presupuesto de intentos dentro de un lote y revalidación de una tool pendiente guardada por una versión anterior. Las pruebas no certifican todos los casos de la especificación ni miden rendimiento/aislamiento frente a schemas maliciosos. No usan llamadas a modelos de pago.
+Also tested: a stop on repeated rejections, consumption of the attempt budget within a batch and revalidation of a pending tool saved by an earlier version. The tests do not certify all the cases of the specification nor measure performance/isolation against malicious schemas. They use no paid-model calls.
 
-## Transporte asíncrono, streaming y cancelación
+## Async transport, streaming and cancellation
 
-- Rust: 56 pruebas correctas; incluye 9 de parser/ensamblado SSE y 7 de transporte/configuración.
-- npm: 30 pruebas correctas.
-- Python: 30 pruebas correctas en Python 3.10 y 3.15.
-- Historial y checkpoints Node/Python: paridad correcta.
-- Ambos bindings recompilados; Clippy y formato Rust correctos.
-- Declaraciones npm comprobadas con TypeScript estricto y sin emisión, usando el compilador ya instalado del SDK original.
+- Rust: 56 tests passed; includes 9 SSE parser/assembly tests and 7 transport/configuration tests.
+- npm: 30 tests passed.
+- Python: 30 tests passed on Python 3.10 and 3.15.
+- Node/Python history and checkpoints: parity passed.
+- Both bindings rebuilt; Clippy and Rust formatting correct.
+- npm declarations checked with strict TypeScript and no emit, using the compiler already installed with the original SDK.
 
-Los servidores locales verifican que llegan deltas antes de liberar la respuesta final, que las tools fragmentadas se ensamblan y ejecutan solo tras terminar, y que cada respuesta suma su uso una vez. Se verifica reutilización de conexión para respuestas JSON, cierre del socket antes de headers, timeout durante SSE y cancelación con backpressure/iterador pausado.
+The local servers verify that deltas arrive before the final response is released, that fragmented tools are assembled and executed only after finishing, and that each response adds its usage once. They verify connection reuse for JSON responses, socket closing before headers, a timeout during SSE and cancellation with backpressure/a paused iterator.
 
-También se comprueba cierre al devolver/cerrar el iterador, ausencia de despacho ante una señal ya cancelada, rechazo de EOF prematuro sin ejecutar tools, reanudación streaming con uso acumulado sin repetir una tool y guardado de un resultado conocido antes de detener la continuación. Una tool síncrona Python mantiene el agente ocupado hasta terminar; no se prueba ni ofrece terminación forzosa de threads.
+Also checked: closing on returning/closing the iterator, no dispatch on an already-cancelled signal, rejection of premature EOF without executing tools, streaming resume with accumulated usage without repeating a tool and saving a known result before stopping the continuation. A synchronous Python tool keeps the agent busy until it finishes; forced thread termination is neither tested nor offered.
 
-Todo usa HTTP/SSE local y proveedores deterministas, sin solicitudes a modelos de pago. La prueba de cierre de socket acredita cancelación del transporte local; no demuestra que un servicio remoto deje de generar/facturar ni garantiza un máximo monetario por turno.
+Everything uses local HTTP/SSE and deterministic providers, with no requests to paid models. The socket-closing test proves cancellation of the local transport; it does not prove that a remote service stops generating/billing nor guarantee a monetary maximum per turn.
 
-## Reservas de salida y deadline global
+## Output reservations and global deadline
 
-- Rust: 68 pruebas correctas, incluidas 9 de presupuestos y 10 de transporte.
-- npm: 36 pruebas correctas.
-- Python: 36 pruebas correctas en Python 3.10 y 3.15, usando el mismo binding abi3.
-- Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos.
+- Rust: 68 tests passed, including 9 budget tests and 10 transport tests.
+- npm: 36 tests passed.
+- Python: 36 tests passed on Python 3.10 and 3.15, using the same abi3 binding.
+- Clippy with no warnings, Rust formatting and strict TypeScript declarations correct.
 
-Se comprueban reserva antes del despacho, reducción del cap siguiente según uso real, retención de reservas ante uso desconocido y reconciliación una sola vez tras una interrupción. HTTP JSON y SSE reciben el parámetro moderno o legacy elegido explícitamente, sin una segunda solicitud de fallback.
+Verified: reservation before dispatch, reduction of the next cap according to real usage, retention of reservations on unknown usage and reconciliation exactly once after an interruption. HTTP JSON and SSE receive the explicitly chosen modern or legacy parameter, with no second fallback request.
 
-Los casos de tiempo verifican cierre del socket por deadline global, ausencia de conexión si ya venció, comprobación después de hooks y antes de reclamar una operación, conservación del timestamp al reanudar y guardado de una tool tardía sin otra inferencia. Las pruebas usan HTTP local y callbacks deterministas, sin modelos de pago. El límite controla salida reportada; el conteo previo de entrada y un techo monetario no están implementados. Ver [contrato de presupuestos](budgets.md).
+The timing cases verify socket closing by global deadline, no connection if it already expired, a check after hooks and before claiming an operation, preservation of the timestamp on resume and saving a late tool without another inference. The tests use local HTTP and deterministic callbacks, with no paid models. The limit controls reported output; counting input beforehand and a monetary ceiling are not implemented. See the [budget contract](budgets.md).
 
-## Contexto acotado en bytes JSON
+## Context bounded in JSON bytes
 
-- Rust: 76 pruebas correctas, incluidas 8 de contexto.
-- npm: 40 pruebas correctas.
-- Python: 40 pruebas correctas en Python 3.10 y 3.15 con el mismo binding abi3.
-- Paridad cruzada: historial Node → Python → Node, checkpoint tras tool y checkpoint con contexto acotado Node → Python correctos.
-- Ambos bindings recompilados; Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos.
+- Rust: 76 tests passed, including 8 context tests.
+- npm: 40 tests passed.
+- Python: 40 tests passed on Python 3.10 and 3.15 with the same abi3 binding.
+- Cross parity: Node → Python → Node history, a checkpoint after a tool and a bounded-context checkpoint Node → Python correct.
+- Both bindings rebuilt; Clippy with no warnings, Rust formatting and strict TypeScript declarations correct.
 
-Se comprueban frontera exacta de bytes UTF-8 y escapes JSON, inclusión de schemas, sistema y turno activo inamovibles, selección de los turnos más recientes y retiro de lotes de tools completos. También resultado grande guardado antes de detener, reserva cero cuando no se despacha, comprobaciones repetidas sin mutación, lectura de campos ausentes en registros anteriores y reconstrucción al reabrir HiveDB manteniendo todo el historial.
+Verified: the exact boundary of UTF-8 bytes and JSON escapes, inclusion of schemas, a fixed system prompt and active turn, selection of the most recent turns and removal of whole tool batches. Also a large result saved before stopping, zero reservation when nothing is dispatched, repeated checks without mutation, reading of absent fields in earlier records and reconstruction on reopening HiveDB keeping all the history.
 
-Los casos de integración prueban respuestas completas y streaming con proveedores propios. El límite mide el contrato JSON neutral, no tokens ni tamaño HTTP. No se hicieron llamadas a modelos de pago ni se midieron ahorro o calidad de respuestas. Ver [alcance del contexto](context.md).
+The integration cases test complete responses and streaming with custom providers. The limit measures the neutral JSON contract, not tokens or HTTP size. No paid-model calls were made and neither savings nor response quality was measured. See [context scope](context.md).
 
-## Presupuesto BPE local de entrada
+## Local BPE input budget
 
-- Rust: 84 pruebas correctas, incluidas 8 de tokenización y presupuesto de entrada.
-- npm: 44 pruebas correctas.
-- Python: 44 pruebas correctas en Python 3.10 y 3.15 con el mismo binding abi3.
-- Paridad Node/Python: historial, checkpoints de tools y reporte/selección de contexto con perfil BPE persistido correctos.
-- Ambos bindings recompilados; Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos. Tipos públicos de tokenización importados también en Python 3.10.
+- Rust: 84 tests passed, including 8 on tokenization and input budget.
+- npm: 44 tests passed.
+- Python: 44 tests passed on Python 3.10 and 3.15 with the same abi3 binding.
+- Node/Python parity: history, tool checkpoints and context report/selection with a persisted BPE profile correct.
+- Both bindings rebuilt; Clippy with no warnings, Rust formatting and strict TypeScript declarations correct. Public tokenization types also imported on Python 3.10.
 
-Las pruebas comparan los conteos de ambas codificaciones con encode_ordinary del tokenizer sobre el mismo sobre neutral. Incluyen Unicode, escapes, literales que parecen tokens especiales, frontera exacta, margen, perfiles inválidos y ausencia de adivinación por alias. Comprueban el límite BPE solo y combinado con bytes, preflight idempotente, reanudación durable, configuración incompatible y lectura de campos ausentes en registros anteriores.
+The tests compare the counts of both encodings with the tokenizer's encode_ordinary over the same neutral envelope. They include Unicode, escapes, literals that look like special tokens, the exact boundary, margin, invalid profiles and no guessing by alias. They check the BPE limit alone and combined with bytes, idempotent preflight, durable resume, incompatible configuration and reading of absent fields in earlier records.
 
-Los bindings verifican respuestas completas y streaming, cero despacho y reserva ante entrada excesiva, historial íntegro al reabrir y guardado de resultados grandes de tools antes de detener. Uso real reportado y llamadas sin medición permanecen independientes de la estimación. Los vocabularios se compilan con el crate; las pruebas se ejecutan sin recuperación de tokenizers ni llamadas a modelos de pago.
+The bindings verify complete responses and streaming, zero dispatch and reservation on excessive input, intact history on reopening and saving large tool results before stopping. Real reported usage and unmetered calls remain independent of the estimate. The vocabularies are compiled with the crate; the tests run without tokenizer retrieval or paid-model calls.
 
-Esta validación no certifica equivalencia con plantillas o conteos facturados por servicios remotos, ventanas combinadas, ahorro de producción ni rendimiento con historiales grandes. Ver [contrato del conteo](tokens.md).
+This validation does not certify equivalence with the templates or billed counts of remote services, combined windows, production savings or performance with large histories. See the [count contract](tokens.md).
 
-## Anthropic Messages y transporte compartido
+## Anthropic Messages and shared transport
 
-- Rust: 99 pruebas correctas, incluidas 12 de protocolo Anthropic y 3 de transporte HTTP nativo Anthropic.
-- npm: 50 pruebas correctas, incluidas 6 de integración Anthropic.
-- Python: 50 pruebas correctas en Python 3.10 y 3.15, incluidas las mismas 6 de integración.
-- Ambos bindings recompilados. Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos.
-- Paridad de historial, checkpoints de tools y contexto/BPE entre Node/Python correcta.
+- Rust: 99 tests passed, including 12 Anthropic protocol tests and 3 native Anthropic HTTP transport tests.
+- npm: 50 tests passed, including 6 Anthropic integration tests.
+- Python: 50 tests passed on Python 3.10 and 3.15, including the same 6 integration tests.
+- Both bindings rebuilt. Clippy with no warnings, Rust formatting and strict TypeScript declarations correct.
+- History, tool checkpoint and context/BPE parity between Node/Python correct.
 
-Se verifican ruta Messages, headers de autenticación/versión, default de max_tokens y prioridad del cap neutral; system, schemas, agrupación de resultados de tools e indicador de error; texto/bloques JSON y SSE, fragmentación UTF-8, argumentos parciales y sus índices neutrales; input ordinario más caché y snapshots de uso acumulado sin duplicar consumo confirmado.
+Verified: the Messages route, authentication/version headers, the max_tokens default and the priority of the neutral cap; system, schemas, grouping of tool results and the error flag; text/JSON blocks and SSE, UTF-8 fragmentation, partial arguments and their neutral indices; ordinary input plus cache and accumulated usage snapshots without duplicating confirmed consumption.
 
-Los servidores locales comprueban llegada de deltas antes de liberar el resto de la respuesta, reutilización de conexión entre JSON/SSE, cierre por cancelación y deadline global antes de headers, y fallo por EOF sin message_stop. Las integraciones prueban ausencia de ejecución de tools ante ese EOF, reserva/claim inciertos conservados, reanudación tras una tool sin repetirla ni reiniciar consumo/cap y cero reintentos ante truncación, pausa, refusal y HTTP 429.
+The local servers check that deltas arrive before the rest of the response is released, connection reuse between JSON/SSE, closing on cancellation and global deadline before headers, and failure on EOF without message_stop. The integrations test that tools are not executed on that EOF, that an uncertain reservation/claim is kept, resuming after a tool without repeating it or resetting consumption/cap, and zero retries on truncation, pause, refusal and HTTP 429.
 
-La regresión detectó un cambio accidental en el texto del diagnóstico OpenAI por EOF. Se restauró su referencia a [DONE], se dejó message_stop para Anthropic y se repitieron las suites completas correctamente. No se cambiaron las expectativas de las pruebas antiguas para aceptar la regresión.
+The regression detected an accidental change in the OpenAI EOF diagnostic text. Its reference to [DONE] was restored, message_stop was kept for Anthropic and the complete suites were repeated successfully. The expectations of the old tests were not changed to accept the regression.
 
-Todo se validó con proveedores deterministas y HTTP/SSE local, sin claves reales ni llamadas de pago. No se certifican modelos remotos, compatibilidad cloud ni las capacidades excluidas del [contrato Anthropic](anthropic.md).
+Everything was validated with deterministic providers and local HTTP/SSE, with no real keys or paid calls. Remote models, cloud compatibility and the capabilities excluded from the [Anthropic contract](anthropic.md) are not certified.
 
-## Gemini y estado firmado entre lenguajes
+## Gemini and signed state across languages
 
-- Rust: 115 pruebas correctas, incluidas 12 de Gemini y 4 de su transporte.
-- npm: 56 pruebas correctas, incluidas 6 de Gemini.
-- Python: 56 pruebas correctas en Python 3.10 y 3.15, usando el mismo binding abi3.
-- Ambos bindings recompilados; Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos.
-- Paridad: checkpoints firmados Node → Python → Node conservan partes originales, consumo y cap restante sin repetir la tool. También pasan los casos anteriores de historial, tools y contexto/BPE.
+- Rust: 115 tests passed, including 12 Gemini tests and 4 on its transport.
+- npm: 56 tests passed, including 6 Gemini tests.
+- Python: 56 tests passed on Python 3.10 and 3.15, using the same abi3 binding.
+- Both bindings rebuilt; Clippy with no warnings, Rust formatting and strict TypeScript declarations correct.
+- Parity: signed checkpoints Node → Python → Node keep the original parts, consumption and remaining cap without repeating the tool. The earlier history, tool and context/BPE cases also pass.
 
-Se comprueban rutas GenerateContent/SSE, key en header, IDs de modelo sin inyección de ruta, schemas JSON y caps. Las pruebas conservan firmas en texto, functionCall, texto vacío y partes de solo firma, ocultan texto thought del contenido visible y rechazan incoherencias de estado antes de cambiar el motor. IDs remotos y locales mantienen su asociación; resultados sin ID remoto no inventan uno.
+Verified: GenerateContent/SSE routes, key in a header, model IDs without path injection, JSON schemas and caps. The tests keep signatures on text, functionCall, empty text and signature-only parts, hide thought text from visible content and reject state inconsistencies before changing the engine. Remote and local IDs keep their association; results without a remote ID do not invent one.
 
-Se verifican uso acumulado, caché sin doble suma, candidatos+thoughts, tool-use prompt y uso ausente/inválido. Streaming exige STOP y fin HTTP/SSE limpio; EOF sin STOP o dentro de un evento final no produce reply. Se comprueban UTF-8 fragmentado, conexión reutilizada, cierre por cancelación/deadline, rechazo de firmas por otro protocolo antes de conectar, almacenamiento/reapertura y recorte de turnos completos conservando el estado activo.
+Verified: accumulated usage, cache without double counting, candidates+thoughts, tool-use prompt and missing/invalid usage. Streaming requires STOP and a clean HTTP/SSE end; EOF without STOP or inside a final event does not produce a reply. Also checked: fragmented UTF-8, reused connection, closing on cancellation/deadline, rejection of another protocol's signatures before connecting, storage/reopening and trimming of whole turns while keeping the active state.
 
-Las integraciones incluyen JSON y SSE, reanudación JSON→SSE, cero tools ante respuesta incompleta, reservas inciertas y cero reintentos ante truncación, seguridad, llamadas malformadas o HTTP 429. La regresión completa conserva las pruebas anteriores de OpenAI y Anthropic.
+The integrations include JSON and SSE, JSON→SSE resume, zero tools on an incomplete response, uncertain reservations and zero retries on truncation, safety, malformed calls or HTTP 429. The complete regression keeps the earlier OpenAI and Anthropic tests.
 
-Todo usa HTTP/SSE local y payloads deterministas, sin claves reales ni modelos de pago. No certifica modelos remotos, Interactions, Vertex o capacidades excluidas del [contrato Gemini](gemini.md).
+Everything uses local HTTP/SSE and deterministic payloads, with no real keys or paid models. It does not certify remote models, Interactions, Vertex or the capabilities excluded from the [Gemini contract](gemini.md).
 
-## MCP stdio y Streamable HTTP
+## MCP stdio and Streamable HTTP
 
-- Rust: 129 pruebas correctas, incluidas 9 de stdio y 5 de HTTP MCP.
-- npm: 65 pruebas correctas, incluidas 6 de stdio y 3 de HTTP MCP.
-- Python: 65 pruebas correctas en Python 3.10 y 3.15, con el mismo binding abi3.
-- Ambos bindings recompilados; Clippy y declaraciones TypeScript estrictas correctos.
+- Rust: 129 tests passed, including 9 stdio and 5 MCP HTTP tests.
+- npm: 65 tests passed, including 6 stdio and 3 MCP HTTP tests.
+- Python: 65 tests passed on Python 3.10 and 3.15, with the same abi3 binding.
+- Both bindings rebuilt; Clippy and strict TypeScript declarations correct.
 
-Se verifican handshake, revisión explícita, descubrimiento paginado y acotado, schemas inválidos y referencias externas, catálogo duplicado y ciclos de paginación. Stdio prueba entorno filtrado, stderr, ping, solicitudes no soportadas, framing, salida malformada, concurrencia, cancelación, timeout y recogida del hijo directo. HTTP comprueba headers, sesiones, JSON/SSE, ping durante SSE, cancelación, pérdida de respuesta, cambios de sesión, redirects y ausencia de reintentos.
+Verified: handshake, explicit revision, paginated and bounded discovery, invalid schemas and external references, a duplicate catalog and pagination cycles. Stdio tests a filtered environment, stderr, ping, unsupported requests, framing, malformed output, concurrency, cancellation, timeout and reaping of the direct child. HTTP checks headers, sessions, JSON/SSE, ping during SSE, cancellation, lost response, session changes, redirects and absence of retries.
 
-Las integraciones prueban corrección de argumentos antes del despacho, metadata con identidad durable, errores conocidos, claim retenido al perder respuesta y reconciliación manual sin repetir la tool. `ToolOperationUncertain` también evita que callbacks propios conviertan un resultado incierto en feedback seguido por otra inferencia.
+The integrations test correction of arguments before dispatch, metadata with durable identity, known errors, a claim retained when a response is lost and manual reconciliation without repeating the tool. `ToolOperationUncertain` also prevents custom callbacks from turning an uncertain result into feedback followed by another inference.
 
-Se usan procesos y servidores locales deterministas, sin solicitudes de pago. No se certifica interoperabilidad con todos los servidores MCP, OAuth, protocolo 2026 ni rollback de efectos externos. Ver [alcance MCP](mcp.md).
+Deterministic local processes and servers are used, with no paid requests. Interoperability with every MCP server, OAuth, the 2026 protocol or rollback of external effects is not certified. See the [MCP scope](mcp.md).
 
-## Objetivos compartidos y delegación dentro del proceso
+## Shared objectives and in-process delegation
 
-- Rust: 136 pruebas correctas, incluidas 7 de objetivo compartido.
-- npm: 76 pruebas correctas, incluidas 11 de objetivo/delegación.
-- Python: 77 pruebas correctas en Python 3.10 y 3.15; incluye 12 de objetivo/delegación.
-- Ambos bindings recompilados; Clippy sin advertencias.
+- Rust: 136 tests passed, including 7 on the shared objective.
+- npm: 76 tests passed, including 11 on objective/delegation.
+- Python: 77 tests passed on Python 3.10 and 3.15; it includes 12 on objective/delegation.
+- Both bindings rebuilt; Clippy with no warnings.
 
-El motor prueba 20 threads compitiendo por un saldo de cinco permisos, reconciliación una sola vez, límites de profundidad/llamadas/tools, saldo sin reset, uso ausente/excesivo, cancelación terminal y deadline absoluto. Las integraciones verifican saldo padre/hijo, reducción de cap entre llamadas, rechazos sin efectos, rechazo de otro objetivo, cancelación de hijos activos, espera de hijos no esperados por el callback, cierre del contexto, streaming y ausencia de continuación después de un fallo.
+The engine tests 20 threads competing for a balance of five permits, reconciliation exactly once, limits of depth/calls/tools, a balance with no reset, missing/excessive usage, terminal cancellation and an absolute deadline. The integrations verify the parent/child balance, reduction of the cap between calls, rejections without effects, rejection of another objective, cancellation of active children, waiting for children not awaited by the callback, closing of the context, streaming and no continuation after a failure.
 
-Python añade cancelación del hijo antes de que empiece su callback de proveedor. La planificación puede conceder su reserva antes de propagar el fallo del padre; se conserva ese permiso y no se interpreta como capacidad libre. Se prueba en ambas versiones Python.
+Python adds cancellation of the child before its provider callback starts. Scheduling may grant its reservation before propagating the parent's failure; that permit is kept and is not interpreted as free capacity. It is tested on both Python versions.
 
-Se rechaza explícitamente mezclar objetivos dentro del proceso con sesiones persistentes. Estas pruebas no certifican recuperación durable del presupuesto raíz, aislamiento de callbacks propios ni ahorro de modelos reales. No se hicieron llamadas de pago. Ver [alcance del objetivo](objectives.md).
+Mixing in-process objectives with persistent sessions is explicitly rejected. These tests do not certify durable recovery of the root budget, isolation of custom callbacks or savings with real models. No paid calls were made. See the [objective scope](objectives.md).
 
-## Paquetes instalados y mínimo Node 24 — 8 de noviembre de 2026
+## Installed packages and Node 24 minimum — November 8, 2026
 
-- npm: 78 pruebas correctas en Node 24.15.0 y 26.13.0, incluyendo dos casos de resolución/manifiestos de plataformas.
-- Declaraciones TypeScript estrictas correctas; historial, tools, contexto/BPE y checkpoints firmados Node/Python conservan paridad.
-- Workflows de regresión y seis plataformas validados con actionlint 1.7.12. No se ejecutaron todavía en GitHub.
-- Build optimizado local de ambos bindings correcto. Primer wheel local `cp310-abi3-linux_x86_64` instalado en entornos Python 3.10 y 3.15 con PATH limitado, sin Rust/Bun.
-- El primer tarball GNU construido en el host falló al cargar en Debian: requería GLIBC_2.38. Se reconstruyó desde fuentes en `manylinux_2_28_x86_64`, con Rust 1.99.1 y Maturin 1.16.0; símbolos GLIBC hasta 2.28 y wheel auditado `cp310-abi3-manylinux_2_28_x86_64`.
-- Tarballs corregidos instalados offline, sin scripts y sin binding de desarrollo, en consumidores locales Node 24.15.0/26.13.0 y contenedor Debian con Node 24.22.2. Tools, HiveDB y objetivo compartido correctos.
-- El mismo wheel manylinux pasó instalación y smoke en Python 3.10/3.15 locales aislados y contenedor Debian con Python 3.10, sin compiladores Rust ni Bun en PATH.
+- npm: 78 tests passed on Node 24.15.0 and 26.13.0, including two platform resolution/manifest cases.
+- Strict TypeScript declarations correct; history, tools, context/BPE and signed Gemini checkpoints keep Node/Python parity.
+- Regression workflows and six platforms validated with actionlint 1.7.12. They have not yet been run on GitHub.
+- Local optimized build of both bindings correct. First local wheel `cp310-abi3-linux_x86_64` installed in Python 3.10 and 3.15 environments with a limited PATH, without Rust/Bun.
+- The first GNU tarball built on the host failed to load on Debian: it required GLIBC_2.38. It was rebuilt from sources in `manylinux_2_28_x86_64`, with Rust 1.99.1 and Maturin 1.16.0; GLIBC symbols up to 2.28 and an audited wheel `cp310-abi3-manylinux_2_28_x86_64`.
+- The corrected tarballs were installed offline, without scripts and without the development binding, in local Node 24.15.0/26.13.0 consumers and a Debian container with Node 24.22.2. Tools, HiveDB and shared objective correct.
+- The same manylinux wheel passed installation and smoke test on isolated local Python 3.10/3.15 and a Debian container with Python 3.10, with no Rust compilers or Bun on PATH.
 
-El paquete principal npm exige Node >=24 y mantiene `private: true`, al igual que los manifiestos nativos generados. Las pruebas locales suministran el tarball nativo explícitamente; no verifican resolución desde registros públicos. Todavía faltan las otras cinco plataformas, inventario completo de licencias y publicación.
+The main npm package requires Node >=24 and keeps `private: true`, like the generated native manifests. The local tests supply the native tarball explicitly; they do not verify resolution from public registries. The other five platforms, the complete licence inventory and publication are still missing. (These items were completed later; the 0.1.1 release is published.)
 
-`cargo package -p hive-agent-core --locked --offline --no-verify` confirmó otro pendiente: la dependencia Git de `hivedb-core` carece de requisito de versión publicable. Cargo elimina el origen Git al empaquetar y exige una versión resoluble en crates.io. No se cambió silenciosamente la dependencia ni se publicó otro proyecto para sortearlo.
+`cargo package -p hive-agent-core --locked --offline --no-verify` confirmed another pending item: the Git dependency on `hivedb-core` lacks a publishable version requirement. Cargo removes the Git source when packaging and requires a version resolvable on crates.io. The dependency was not silently changed nor was another project published to work around it. (Resolved later: HiveDB is now consumed from crates.io.)
 
-## Presupuesto raíz durable y coordinación de checkpoints
+## Durable root budget and checkpoint coordination
 
-- Rust: 146 pruebas correctas; se añaden 9 de objetivos durables y una de rollback de transacción.
-- npm: 85 pruebas correctas en Node 24 y 26; 7 casos nuevos de objetivo durable.
-- Python: 84 pruebas correctas en Python 3.10 y 3.15; los mismos 7 casos de integración durable.
-- Ambos bindings recompilados; Clippy sin advertencias, formato Rust y contrato TypeScript estrictos correctos.
-- Paridad nueva: objetivo/checkpoint creado en Node, reanudado en Python y leído de nuevo en Node conserva ID, saldo, cap reducido y uso confirmado sin repetir la tool.
-- La paridad anterior de historial, tools, contexto/BPE y firmas Gemini sigue pasando. CI incluye ambas verificaciones.
+- Rust: 146 tests passed; 9 on durable objectives and one on transaction rollback are added.
+- npm: 85 tests passed on Node 24 and 26; 7 new durable-objective cases.
+- Python: 84 tests passed on Python 3.10 and 3.15; the same 7 durable integration cases.
+- Both bindings rebuilt; Clippy with no warnings, Rust formatting and the strict TypeScript contract correct.
+- New parity: an objective/checkpoint created in Node, resumed in Python and read again in Node keeps the ID, balance, reduced cap and confirmed usage without repeating the tool.
+- The earlier parity of history, tools, context/BPE and Gemini signatures still passes. CI includes both checks.
 
-Se prueban reapertura sin otra asignación ni deadline nuevo, separación por tenant, política incompatible, intentos compartidos entre ejecuciones y rechazos, consumo de hermanos, reservas concurrentes sin exceder el saldo y liquidación simultánea de ocho respuestas sin perder uso. Un test directo fuerza un CAS de sesión inválido en el mismo batch de la reserva raíz y verifica rollback completo.
+Tested: reopening with no further allocation or new deadline, separation by tenant, an incompatible policy, attempts shared between runs and rejections, sibling consumption, concurrent reservations that do not exceed the balance and simultaneous settlement of eight responses without losing usage. A direct test forces an invalid session CAS in the same batch as the root reservation and verifies a complete rollback.
 
-Los bindings prueban padres e hijos persistentes, alias del mismo objetivo, reducción de cap, checkpoint limpio, profundidad conservada al reanudar directamente un hijo, rechazo al quitar el objetivo de una sesión vinculada, cancelación durable y bloqueo de cierre durante ejecuciones activas. Una respuesta sin uso deja reserva retenida y parada durable.
+The bindings test persistent parents and children, aliases of the same objective, cap reduction, a clean checkpoint, depth kept when directly resuming a child, rejection when removing the objective from a linked session, durable cancellation and a close block during active runs. A response without usage leaves a retained reservation and a durable stop.
 
-Ambos lenguajes incluyen terminación real del proceso dentro del callback del proveedor. Al reabrir, la reserva y el claim siguen presentes; no hay una segunda consulta. Aportar una respuesta verificada confirma checkpoint y liquidación una sola vez; una resolución repetida falla.
+Both languages include a real process termination inside the provider callback. On reopening, the reservation and the claim are still present; there is no second query. Supplying a verified response confirms the checkpoint and settlement exactly once; a repeated resolution fails.
 
-Todo usa callbacks y almacenamiento de prueba, sin modelos de pago. No acredita recuperación ante corrupción, cortes físicos de energía, idempotencia de servicios externos ni ahorro de producción. Los artefactos de distribución construidos en el apartado anterior pertenecen al snapshot previo: deben reconstruirse y volver a probarse con estos cambios antes de una publicación.
+Everything uses test callbacks and storage, with no paid models. It does not prove recovery from corruption, physical power cuts, idempotency of external services or production savings. The distribution artifacts built in the previous section belong to the earlier snapshot: they must be rebuilt and retested with these changes before a publication.
 
-## Verificadores explícitos — 9 de noviembre de 2026
+## Explicit verifiers — November 9, 2026
 
-- Rust: 155 pruebas correctas; 7 de verificación y 2 adicionales de formatos/versionado.
-- npm: 95 pruebas correctas en Node 24 y 26, incluidas 10 de verificación.
-- Python: 96 pruebas correctas en Python 3.10 y 3.15, incluidas 12 de verificación.
-- Clippy sin advertencias, formato Rust y declaraciones TypeScript estrictas correctos. Workflows comprobados con actionlint.
-- Paridad nueva: veredicto confirmado en Node leído desde Python sin callback, entrada Unicode y orden de propiedades conservados; verificación interrumpida/resuelta en Python leída desde Node sin repetir trabajo.
+- Rust: 155 tests passed; 7 on verification and 2 additional ones on formats/versioning.
+- npm: 95 tests passed on Node 24 and 26, including 10 on verification.
+- Python: 96 tests passed on Python 3.10 and 3.15, including 12 on verification.
+- Clippy with no warnings, Rust formatting and strict TypeScript declarations correct. Workflows checked with actionlint.
+- New parity: a verdict confirmed in Node read from Python without a callback, Unicode input and property order preserved; a verification interrupted/resolved in Python read from Node without repeating work.
 
-Se comprueban ausencia de verificación automática, caché de éxitos y fallos, claves/entradas incompatibles, límites antes del claim, veredictos estrictos, resolución con ID vigente y rechazo de resoluciones repetidas. Los revisores requieren metadatos de evaluación, heredan cuota y profundidad, y no pueden añadir una llamada cuando se agota el saldo. Se espera a revisores no esperados por el callback, también al cancelarlos.
+Verified: no automatic verification, caching of successes and failures, incompatible keys/inputs, limits before the claim, strict verdicts, resolution with a current ID and rejection of repeated resolutions. Reviewers require evaluation metadata, inherit quota and depth, and cannot add a call when the balance is exhausted. Reviewers not awaited by the callback are waited for, also when cancelling them.
 
-Ambos bindings prueban terminación real del proceso después de escribir un recibo de prueba dentro del verificador. El claim pendiente se conserva; al reabrir no se ejecuta el callback. Aportar un veredicto comprobado y leerlo de nuevo no añade intentos ni llamadas al modelo.
+Both bindings test a real process termination after writing a test receipt inside the verifier. The pending claim is kept; on reopening the callback is not executed. Supplying a checked verdict and reading it again adds no attempts or model calls.
 
-Python prueba cancelación repetida de un callback síncrono y cancelación durante el cierre del watcher. Esta última detectó un handle que podía quedar BUSY; el cierre ahora espera la liquidación y libera el registro del store incluso si se cancela durante la limpieza. La prueba falla con la implementación anterior y pasa con la corrección en ambas versiones Python.
+Python tests repeated cancellation of a synchronous callback and cancellation during the watcher's closing. The latter detected a handle that could stay BUSY; closing now waits for settlement and releases the store's entry even if cancelled during cleanup. The test fails with the earlier implementation and passes with the fix on both Python versions.
 
-La evaluación `scripts/evaluate-verifiers.mjs` genera `evals/verifier-contract.json` sin claves ni modelos reales: programático coincide con 3/3 fixtures usando 3 llamadas totales del worker; el revisor simulado coincide con 1/3 usando 6 llamadas totales. Los tokens son sintéticos y no acreditan calidad, facturación o ahorro de un modelo remoto. No se justifica habilitar revisión de producción a partir de este reporte.
+The evaluation `scripts/evaluate-verifiers.mjs` generates `evals/verifier-contract.json` with no keys or real models: the programmatic one matches 3/3 fixtures using 3 total worker calls; the simulated reviewer matches 1/3 using 6 total calls. The tokens are synthetic and do not prove quality, billing or savings of a remote model. Enabling production review is not justified by this report.
 
-La entrega de verificadores incorporó el formato de objetivos 2; el formato 1 se lee sin devolver una reserva pendiente. El kernel de triggers descrito a continuación lo amplía a formato 3. Las sesiones vinculadas al objetivo usan formato 3 para que lectores que desconocen el presupuesto raíz fallen antes de ejecutar. Las sesiones no vinculadas mantienen la compatibilidad anterior. Ver `docs/verification.md`.
+The verifiers delivery introduced objectives format 2; format 1 is read without returning a pending reservation. The triggers kernel described below extends it to format 3. Sessions linked to the objective use format 3 so that readers unaware of the root budget fail before executing. Unlinked sessions keep the earlier compatibility. See `docs/verification.md`.
 
-## Kernel Rust de triggers — validación inicial
+## Rust triggers kernel — initial validation
 
-- Rust: 163 pruebas correctas, incluidas 8 nuevas de triggers.
-- Bindings recompilados con el ledger de objetivos formato 3; Clippy sin advertencias.
-- Regresión existente después de recompilar: 95 npm y 96 Python 3.15 correctas. La paridad de objetivos/checkpoints/verificadores Node → Python → Node sigue pasando.
-- El contrato TypeScript sigue comprobándose con el compilador estricto.
+- Rust: 163 tests passed, including 8 new ones on triggers.
+- Bindings rebuilt with the objectives ledger format 3; Clippy with no warnings.
+- Existing regression after rebuilding: 95 npm and 96 Python 3.15 passed. Objective/checkpoint/verifier parity Node → Python → Node still passes.
+- The TypeScript contract is still checked with the strict compiler.
 
-Los casos del kernel verifican fuentes inactivas por defecto, intervalo atrasado coalescido en un solo claim sin ráfaga, ancla conservada al registrar de nuevo, reloj de observación que retrocede, fecha única, deduplicación de eventos, claves con otra entrada rechazadas, límites compartidos y cero asignación nueva por ocurrencia. También desactivación sin borrar incertidumbre, IDs de ejecución antiguos, cancelación con resultado conocido tardío y reapertura durable sin repetir el evento pendiente. JSON null confirmado se distingue de una respuesta desconocida.
+The kernel cases verify sources inactive by default, an overdue interval coalesced into a single claim with no burst, an anchor kept when registering again, an observation clock that goes backwards, a single date, event deduplication, keys with another input rejected, shared limits and zero new allocation per occurrence. Also deactivation without erasing uncertainty, old execution IDs, cancellation with a late known result and durable reopening without repeating the pending event. A confirmed JSON null is distinguished from an unknown response.
 
-Esta validación inicial cubrió el kernel y su almacenamiento sin iniciar timers ni consultas LLM. La integración de host se validó posteriormente como se describe a continuación.
+This initial validation covered the kernel and its storage without starting timers or LLM queries. The host integration was validated later, as described below.
 
-## Callbacks y watchers de triggers
+## Trigger callbacks and watchers
 
-Regresión completa: 104 pruebas npm en Node 24.15.0 y 26.13.0; 105 pruebas Python en 3.10.22 y 3.15. Los nuevos casos de triggers (9 por lenguaje) cubren fuentes deshabilitadas sin consumo, entrada aislada del callback, caché de JSON null, intervalos atrasados sin ráfagas, fecha única sin ejecución hasta consumir el iterador, espera hasta la fecha, deadline durante espera, cancelación/desactivación del watcher y liberación del store. También prueban delegación bajo el saldo raíz, rechazo de otro evento mientras hay incertidumbre, resolución con ID vigente, resultado conocido tardío y conservación del calendario al reabrir.
+Complete regression: 104 npm tests on Node 24.15.0 and 26.13.0; 105 Python tests on 3.10.22 and 3.15. The new trigger cases (9 per language) cover disabled sources with no consumption, isolated callback input, caching of JSON null, overdue intervals without bursts, a single date with no execution until the iterator is consumed, waiting until the date, a deadline during the wait, cancellation/deactivation of the watcher and release of the store. They also test delegation under the root balance, rejection of another event while there is uncertainty, resolution with a current ID, a late known result and preservation of the calendar on reopening.
 
-`tests/objective-parity.py` añade Node → Python → Node para triggers: Node confirma un evento y un calendario y termina realmente el proceso dentro de otro callback, tras escribir su efecto de prueba. Python lee el recibo confirmado y el calendario sin reiniciarlos, detecta la ocurrencia pendiente sin ejecutarla y aporta su resultado comprobado. Node lee esa reconciliación sin un nuevo intento. Contadores de modelos y tools se conservan. La prueba ya forma parte del workflow existente.
+`tests/objective-parity.py` adds Node → Python → Node for triggers: Node confirms an event and a calendar and really terminates the process inside another callback, after writing its test effect. Python reads the confirmed receipt and the calendar without restarting them, detects the pending occurrence without executing it and supplies its checked result. Node reads that reconciliation without a new attempt. Model and tool counters are kept. The test is already part of the existing workflow.
 
-Se usaron fixtures locales, sin proveedores de pago. Los timers solo se activan al consumir `watch`; no existe un scheduler de fondo al abrir el SDK. Ver `docs/triggers.md`.
+Local fixtures were used, with no paid providers. Timers are only activated when consuming `watch`; there is no background scheduler when opening the SDK. See `docs/triggers.md`.
 
-## Framing, entrada acumulada y ventana combinada
+## Framing, accumulated input and combined window
 
-El motor y sus bindings se recompilaron. Pasan 107 pruebas npm en Node 24.15.0 y 26.13.0, y 108 Python en 3.10.22 y 3.15. Clippy, formato y TypeScript estricto pasan. La suite Rust previa de 167 pruebas y los tres casos adicionales de ventana/reapertura/transporte pasan: 170 casos distintos en total.
+The engine and its bindings were rebuilt. 107 npm tests pass on Node 24.15.0 and 26.13.0, and 108 Python on 3.10.22 and 3.15. Clippy, formatting and strict TypeScript pass. The previous Rust suite of 167 tests and the three additional window/reopening/transport cases pass: 170 distinct cases in total.
 
-Los perfiles se contrastan con BPE sobre el JSON producido por los mismos adaptadores, antes y después de una tool; no con cifras inventadas de uso. Se prueban ventanas en el límite exacto y un token menos, sin reducir el cap de salida. También selección de turnos completos bajo bytes/ventana, conservación de pares tool/resultado activos y detención sin reservar otra llamada.
+The profiles are checked with BPE over the JSON produced by the same adapters, before and after a tool; not with invented usage figures. Windows are tested at the exact limit and one token less, without reducing the output cap. Also the selection of whole turns under bytes/window, preservation of active tool/result pairs and stopping without reserving another call.
 
-La carga acumulada se reconcilia con el máximo entre estimación y uso reportado, conserva ambos valores separados y no aumenta por preflight. Uso ausente o exceso real impiden efectos posteriores. Una llamada durable incierta conserva su reserva al reabrir hasta aportar su respuesta conocida. Un perfil incompatible con el adaptador nativo se rechaza sin abrir una conexión, comprobado con un listener local sin solicitudes.
+The accumulated load is reconciled with the maximum of estimate and reported usage, keeps both values separate and does not increase through preflight. Missing usage or a real excess prevents later effects. An uncertain durable call keeps its reservation on reopening until its known response is supplied. A profile incompatible with the native adapter is rejected without opening a connection, checked with a local listener that receives no requests.
 
-`tests/session-parity.py` ahora crea en Node un presupuesto acumulado con framing y ventana, pausa después de una respuesta conocida, reanuda la tool en Python y comprueba en Node que la parada es `input_limit`: un modelo, una tool y ningún nuevo cobro por la reapertura. Se mantiene el contrato de historial y las firmas Gemini de las pruebas anteriores. Son fixtures de contrato; no prueban ahorro monetario ni calidad de un modelo remoto.
+`tests/session-parity.py` now creates in Node an accumulated budget with framing and window, pauses after a known response, resumes the tool in Python and checks in Node that the stop is `input_limit`: one model, one tool and no new charge from reopening. The history contract and the Gemini signatures of the earlier tests are kept. These are contract fixtures; they do not prove monetary savings or the quality of a remote model.
 
-## Recuperación local y planes de contexto con resumen proporcionado
+## Local retrieval and context plans with a supplied summary
 
-Regresión completa después de recompilar: 181 pruebas Rust, 112 npm en Node 24.15.0/26.13.0 y 113 Python en 3.10.22/3.15. Clippy con advertencias denegadas, formato, TypeScript estricto y actionlint correctos. Continúan pasando las paridades de sesiones y objetivos/checkpoints/verificadores/triggers.
+Complete regression after rebuilding: 181 Rust tests, 112 npm on Node 24.15.0/26.13.0 and 113 Python on 3.10.22/3.15. Clippy with warnings denied, formatting, strict TypeScript and actionlint correct. The parities of sessions and objectives/checkpoints/verifiers/triggers keep passing.
 
-Las 11 pruebas Rust nuevas verifican fuentes de turnos cerrados, hashes obsoletos, consulta léxica acotada por bytes exactos y desempate reciente, proyección sin modificar historial, fuentes recuperadas completas con llamadas/resultados, límites de datos protegidos, planes inválidos, CAS/reapertura y fencing de sesiones formato 4. Se contrasta BPE y bytes contra la solicitud real que contiene resumen y recuperación, incluidos sus IDs y fuentes. Los 5 casos por binding cubren la API pública, copia defensiva del plan, rechazo mientras está ocupado, conflicto de escritor obsoleto y ausencia de inferencia auxiliar.
+The 11 new Rust tests verify sources of closed turns, stale hashes, a lexical query bounded by exact bytes with recency tie-breaking, projection without modifying history, complete retrieved sources with calls/results, protected-data limits, invalid plans, CAS/reopening and fencing of format 4 sessions. BPE and bytes are checked against the real request containing the summary and retrieval, including their IDs and sources. The 5 cases per binding cover the public API, a defensive copy of the plan, rejection while busy, a stale-writer conflict and no auxiliary inference.
 
-Los hashes se contrastaron con SHA-256 de los datos en Node y Python. Esto detectó una diferencia de orden de claves entre structs Rust y el puente JSON; el hash usa ahora claves ordenadas por mensaje y normalización de integrales portables. La prueba `tests/memory-parity.py` detectó después un falso SESSION_CONFLICT al reabrir en Node argumentos float `1.0`/`-0.0` escritos por Python. La comparación de snapshots admite esa equivalencia exacta y mantiene el conflicto por valores distintos o pérdida de precisión en enteros grandes. Hay regresión Rust específica para esos límites.
+The hashes were checked against SHA-256 of the data in Node and Python. This detected a key-order difference between Rust structs and the JSON bridge; the hash now uses keys ordered per message and normalization of portable integers. The test `tests/memory-parity.py` later detected a false SESSION_CONFLICT when reopening in Node float arguments `1.0`/`-0.0` written by Python. The snapshot comparison admits that exact equivalence and keeps the conflict for different values or loss of precision in large integers. There is a specific Rust regression for those limits.
 
-La nueva paridad crea un resumen y recuperación en Node, ejecuta un turno con tool en Python, instala un resumen actualizado y recupera ese turno original desde Node, sin repetir la tool. Fuentes y plan se conservan al abrir de nuevo; el historial sigue completo. Está incorporada al workflow de regresión. No se generan resúmenes con modelos ni se evalúa su calidad en esta entrega: callbacks auxiliares presupuestados y evaluación por tarea siguen en PLAN.md.
+The new parity creates a summary and retrieval in Node, runs a turn with a tool in Python, installs an updated summary and retrieves that original turn from Node, without repeating the tool. Sources and plan are kept on reopening; the history remains complete. It is part of the regression workflow. No summaries are generated with models and their quality is not evaluated in this delivery: budgeted auxiliary callbacks and per-task evaluation remain in PLAN.md.
 
-## Kernel de generación explícita de resúmenes
+## Explicit summary generation kernel
 
-188 pruebas Rust correctas, incluidas 7 nuevas del ledger de resúmenes. Ambos bindings recompilados con formato raíz 4: regresión existente correcta, 112 npm en Node 24/26 y 113 Python en 3.10/3.15. Pasan las paridades de memoria y objetivos/verificadores/triggers, además de Clippy con advertencias denegadas y TypeScript estricto.
+188 Rust tests passed, including 7 new ones on the summaries ledger. Both bindings rebuilt with root format 4: existing regression correct, 112 npm on Node 24/26 and 113 Python on 3.10/3.15. The memory and objectives/verifiers/triggers parities pass, plus Clippy with warnings denied and strict TypeScript.
 
-Se prueban claims sin modelos, caché, fuente incompatible y entrada alterada, claves pendientes sin replay, ID obsoleto y segunda resolución rechazada. Dos resúmenes y una llamada raíz intercaladas conservan costos separados por ID de permiso. Cuota y profundidad son globales, sin saldo nuevo por resumen. También se verifica salida pendiente, medición ausente sin reembolso de reserva, cancelación con resultado conocido tardío y recibo actualizado al liquidar uso conocido posteriormente.
+Tested: claims without models, cache, incompatible source and altered input, pending keys without replay, a stale ID and a second resolution rejected. Two summaries and a root call interleaved keep costs separate by permit ID. Quota and depth are global, with no new balance per summary. Also verified: pending output, missing measurement with no reservation refund, cancellation with a late known result and a receipt updated when known usage is settled later.
 
-La reapertura durable conserva fuente, ejecución y permisos. El documento raíz formato 4 lee versiones previas sin devolver la reserva existente; el test de migración del formato 1 comprueba el saldo pendiente tras actualizar. La validación rechaza atribuciones de permisos o contadores incompatibles. `summary_costs` muestra costo conocido, no medido y pendiente incluso antes de tener texto final. El kernel no llama modelos: la generación con callbacks y propagación del ámbito por agentes/checkpoints npm/Python siguen pendientes. Ver `docs/summary-kernel.md`.
+Durable reopening keeps source, execution and permits. The root document format 4 reads earlier versions without returning the existing reservation; the format 1 migration test checks the pending balance after upgrading. Validation rejects incompatible permit attributions or counters. `summary_costs` shows known, unmeasured and pending cost even before there is final text. The kernel calls no models: generation with callbacks and propagation of the scope through agents/npm/Python checkpoints remain pending. See `docs/summary-kernel.md`.
 
-## Callbacks de resumen y atribución durable
+## Summary callbacks and durable attribution
 
-Pasaron 190 pruebas de la suite Rust completa y una nueva prueba de rechazos de schema bajo cuota atribuida: 191 casos distintos. La suite de resúmenes contiene 10 casos. Pasan 122 pruebas npm en Node 24.15.0/26.13.0 y 123 Python en 3.10.22/3.15. Clippy con advertencias denegadas, formato, TypeScript estricto y workflows con actionlint correctos. Ambos bindings están recompilados.
+190 tests of the complete Rust suite passed and one new test of schema rejections under attributed quota: 191 distinct cases. The summaries suite holds 10 cases. 122 npm tests pass on Node 24.15.0/26.13.0 and 123 Python on 3.10.22/3.15. Clippy with warnings denied, formatting, strict TypeScript and workflows with actionlint correct. Both bindings are rebuilt.
 
-Los callbacks reciben fuente/mensajes inmutables para el ledger, devuelven texto y se consultan por clave sin replay. Se comprueban resolución con ID vigente, costo separado de dos resúmenes concurrentes y un worker ajeno, delegación anidada bajo profundidad global, cancelación/join de hijos no esperados, texto conocido tardío y cierre real del proceso antes de confirmar. Python además prueba cancelación repetida de un callback síncrono, conservando texto y ocupación del store hasta su terminación.
+The callbacks receive an immutable source/messages for the ledger, return text and are queried by key without replay. Verified: resolution with a current ID, separate cost for two concurrent summaries and a foreign worker, nested delegation under global depth, cancellation/join of children not awaited, late known text and a real process close before confirming. Python also tests repeated cancellation of a synchronous callback, keeping text and the store's occupancy until it terminates.
 
-La concurrencia detectó que el cleanup npm podía cancelar otro trabajo que reutilizaba un hijo ya terminado. Una prueba falló con esa implementación y pasa después de usar una señal exclusiva por delegación. Se rechaza adoptar un agente ya ocupado; los callbacks Python también comprueban esa condición y conservan los hijos terminados al cancelar. Hay regresiones en ambos lenguajes para reutilización y trabajo ocupado.
+Concurrency detected that npm cleanup could cancel other work that reused an already-finished child. A test failed with that implementation and passes after using an exclusive signal per delegation. Adopting an already busy agent is rejected; the Python callbacks also check that condition and keep finished children when cancelling. There are regressions in both languages for reuse and busy work.
 
-Los checkpoints atribuidos usan formato 5, con clave del resumen y profundidad. Reserva raíz, permiso atribuido y claim se escriben en la misma transacción; el uso conocido se confirma junto a la respuesta. La reapertura conserva el ámbito y las tools conocidas no se repiten. Rechazos de schema consumen la misma cuota; un máximo agotado bloquea la continuación antes de otro modelo. Lectores sin atribución quedan cercados por la versión del documento.
+Attributed checkpoints use format 5, with the summary's key and depth. Root reservation, attributed permit and claim are written in the same transaction; known usage is confirmed together with the response. Reopening keeps the scope and known tools are not repeated. Schema rejections consume the same quota; an exhausted maximum blocks continuation before another model. Readers without attribution are fenced off by the document's version.
 
-`tests/summary-parity.py` inicia un resumen en Node, pausa su hijo durable después de una tool, reabre y reanuda en Python con cap restante 7, resuelve el resumen y lo consulta desde Node sin otro callback. El resultado conserva dos modelos, dos intentos de tools, entrada reportada 6 y salida 5. El plan se instala explícitamente después de obtener el recibo. Esta paridad y la evaluación siguiente están incorporadas a CI.
+`tests/summary-parity.py` starts a summary in Node, pauses its durable child after a tool, reopens and resumes in Python with a remaining cap of 7, resolves the summary and queries it from Node without another callback. The result keeps two models, two tool attempts, reported input 6 and output 5. The plan is installed explicitly after obtaining the receipt. This parity and the following evaluation are part of CI.
 
-## Evaluación de contexto por tarea con fixtures
+## Per-task context evaluation with fixtures
 
-`node scripts/evaluate-context.mjs` genera `evals/context-contract.json` sin proveedores remotos. Tres tareas comprueban un hecho antiguo, uno reciente y una actualización que sustituye un dato previo. El historial completo permanece intacto en todas las estrategias. Cada tarea incluye cinco llamadas de ingestión histórica, una respuesta y las llamadas auxiliares explícitas.
+`node scripts/evaluate-context.mjs` generates `evals/context-contract.json` with no remote providers. Three tasks check an old fact, a recent one and an update that replaces a previous datum. The complete history stays intact in every strategy. Each task includes five historical ingestion calls, one response and the explicit auxiliary calls.
 
-| Estrategia | Hechos correctos | Modelos | Auxiliares | Entrada sintética | Salida sintética |
+| Strategy | Correct facts | Models | Auxiliary | Synthetic input | Synthetic output |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Contexto completo | 3/3 | 18 | 0 | 2736 | 36 |
-| Descarte de turnos | 2/3 | 18 | 0 | 1350 | 36 |
-| Resumen explícito | 3/3 | 21 | 3 | 2312 | 42 |
-| Recuperación local | 3/3 | 18 | 0 | 1306 | 36 |
+| Full context | 3/3 | 18 | 0 | 2736 | 36 |
+| Turn dropping | 2/3 | 18 | 0 | 1350 | 36 |
+| Explicit summary | 3/3 | 21 | 3 | 2312 | 42 |
+| Local retrieval | 3/3 | 18 | 0 | 1306 | 36 |
 
-Los proveedores de fixture extraen hechos de forma determinista; reportan como entrada el BPE local y fijan salida a 2 por respuesta. No son tokens facturados ni calidad de un modelo remoto. El resumen añade una llamada por tarea, registrada separadamente, y no se activa de forma automática. El reporte no acredita ahorro monetario; la evaluación con modelos remotos sigue abierta en PLAN.md.
+The fixture providers extract facts deterministically; they report the local BPE as input and fix output at 2 per response. They are not billed tokens nor the quality of a remote model. The summary adds one call per task, recorded separately, and is not activated automatically. The report does not prove monetary savings; evaluation with remote models remains open in PLAN.md.
 
-## Salida estructurada sin reparación
+## Structured output without repair
 
-199 pruebas Rust correctas en la suite completa, incluidas 8 nuevas de salida estructurada. Ambos bindings recompilados; 131 pruebas npm pasan en Node 24.15.0 y 128 Python en 3.10.22. Las 9 nuevas pruebas npm y 5 Python también pasan en Node 26.13.0 y Python 3.15 respectivamente. Clippy con advertencias denegadas, formato Rust, tipos TypeScript estrictos y workflows validados con actionlint 1.7.12.
+199 Rust tests passed in the complete suite, including 8 new ones on structured output. Both bindings rebuilt; 131 npm tests pass on Node 24.15.0 and 128 Python on 3.10.22. The 9 new npm tests and 5 Python tests also pass on Node 26.13.0 and Python 3.15 respectively. Clippy with warnings denied, Rust formatting, strict TypeScript types and workflows validated with actionlint 1.7.12.
 
-Los servidores locales de los tres proveedores comprueban los campos nativos y el schema íntegro, JSON y SSE, fragmentos de texto todavía incompletos, una respuesta válida Unicode con espacios preservados y una respuesta incompatible. Una respuesta final inválida consume exactamente una llamada y su uso reportado, conserva el texto en historial y deja reserva cero; no hay reparación. Un HTTP 400 tampoco genera fallback. Mutar la copia del request desde un proveedor personalizado no cambia la política que valida el motor. Las configuraciones malformadas fallan antes de callbacks.
+The local servers of the three providers check the native fields and the whole schema, JSON and SSE, still-incomplete text fragments, a valid Unicode response with preserved spaces and an incompatible response. An invalid final response consumes exactly one call and its reported usage, keeps the text in history and leaves zero reservation; there is no repair. An HTTP 400 also produces no fallback. Mutating the request copy from a custom provider does not change the policy the engine validates. Malformed configurations fail before callbacks.
 
-Rust además comprueba restricciones conservadas sin reescritura, referencias externas rechazadas, tools intermedias, límite exacto de bytes y BPE con los cuatro framings, schema protegido dentro de generationConfig y liquidación durable bajo presupuesto raíz. Reabrir una respuesta inválida conserva estado terminal y uso conocido. Los registros previos sin configuración siguen legibles.
+Rust additionally checks constraints preserved without rewriting, external references rejected, intermediate tools, the exact byte limit and BPE with the four framings, the schema protected inside generationConfig and durable settlement under the root budget. Reopening an invalid response keeps the terminal state and known usage. Earlier records without the configuration remain readable.
 
-`tests/structured-output-parity.py` inicia el turno en Node, confirma una tool y pausa antes de la segunda llamada. Python rechaza una política cambiada y reanuda con el schema original; Node recupera el JSON final íntegro y los contadores de dos modelos, una tool, entrada 7 y salida 5, sin replay. Pasa tanto con Node 24/Python 3.10 como con Node 26/Python 3.15 y está en CI. Toda esta validación usa fixtures locales, sin llamadas ni API keys de modelos reales.
+`tests/structured-output-parity.py` starts the turn in Node, confirms a tool and pauses before the second call. Python rejects a changed policy and resumes with the original schema; Node recovers the whole final JSON and the counters of two models, one tool, input 7 and output 5, with no replay. It passes with Node 24/Python 3.10 as well as with Node 26/Python 3.15 and is in CI. All this validation uses local fixtures, with no calls or API keys of real models.
 
-## Handles de agentes en memoria
+## In-memory agent handles
 
-203 pruebas Rust pasan en la suite completa; las 4 nuevas de handles se vuelven a comprobar tras endurecer la configuración para rechazar snapshots y campos desconocidos. Ambos bindings recompilados. Pasan 135 pruebas npm en Node 24.15.0 y 132 Python en 3.10.22, incluidas cuatro nuevas por lenguaje. Clippy con advertencias denegadas, formato Rust, TypeScript estricto y actionlint correctos. Las paridades de contexto, resumen atribuido y salida estructurada pasan con Node 24/Python 3.10.
+203 Rust tests pass in the complete suite; the 4 new handle tests are checked again after hardening the configuration to reject snapshots and unknown fields. Both bindings rebuilt. 135 npm tests pass on Node 24.15.0 and 132 Python on 3.10.22, including four new per language. Clippy with warnings denied, Rust formatting, strict TypeScript and actionlint correct. The parities of context, attributed summary and structured output pass with Node 24/Python 3.10.
 
-El handle conserva acciones equivalentes al puente anterior sin transportar estado en los comandos. Rust comprueba doble start, commit parcial, consultas del confirmado mientras hay trabajo, contexto, parada terminal por schema inválido y rechazo de estado aportado por el anfitrión. Los bindings verifican fallo después de una tool conocida, fallo del observador terminal, cancelación y cierre de streaming. El historial se descarta correctamente, los getters son defensivos y se admite una nueva ejecución explícita sin repetir automáticamente la tool previa. El descarte del historial no deshace efectos externos.
+The handle keeps actions equivalent to the earlier bridge without carrying state in the commands. Rust checks a double start, a partial commit, queries of the committed state while there is work in progress, context, a terminal stop on an invalid schema and rejection of host-supplied state. The bindings verify failure after a known tool, failure of the terminal observer, cancellation and closing of streaming. History is discarded correctly, the getters are defensive and a new explicit run is admitted without automatically repeating the previous tool. Discarding history does not undo external effects.
 
-`scripts/measure-engine-bridge.mjs` compara acciones tras cada transición y mide bytes UTF-8 de comandos/respuestas para cuatro fixtures sin proveedores remotos. Incluye commit/abort del handle; separa preparación histórica y getter explícito. Node 24 y 26 producen el mismo reporte `evals/engine-bridge.json`. Con 100 turnos de 1 KiB por mensaje y 12 tools, el intercambio baja de 19599613 a 2796947 bytes. Con historial de 8 KiB por mensaje y contexto de 64 KiB, baja de 87758436 a 664856 bytes. Las acciones de modelo conservan y cuentan su contexto seleccionado; el ahorro no corresponde a tokens ni facturación. Los tiempos son informativos y no se publican como garantía.
+`scripts/measure-engine-bridge.mjs` compares actions after each transition and measures UTF-8 bytes of commands/responses for four fixtures without remote providers. It includes commit/abort of the handle; it separates historical preparation from the explicit getter. Node 24 and 26 produce the same report `evals/engine-bridge.json`. With 100 turns of 1 KiB per message and 12 tools, the exchange drops from 19,599,613 to 2,796,947 bytes. With a history of 8 KiB per message and a 64 KiB context, it drops from 87,758,436 to 664,856 bytes. The model actions keep and count their selected context; the savings do not correspond to tokens or billing. The timings are informative and are not published as a guarantee.
 
-La medición está en CI. El camino durable conserva snapshots y operaciones síncronas del store; handles durables, I/O asíncrono y medición de bloqueo del event loop siguen pendientes en PLAN.md. No se declara terminado el requisito de producción por haber optimizado el camino en memoria.
+The measurement is in CI. The durable path keeps snapshots and synchronous store operations; durable handles, async I/O and measurement of event-loop blocking remain pending in PLAN.md. The production requirement is not declared finished for having optimized the in-memory path.
 
-## Handles durables y workers del ciclo
+## Durable handles and loop workers
 
-209 pruebas Rust correctas en la suite completa, incluidas 6 nuevas de handles durables. Ambos bindings recompilados. Pasan 139 pruebas npm en Node 24.15.0 y 136 Python en 3.10.22, con cuatro nuevas por binding. Clippy con advertencias denegadas, formato, TypeScript estricto y workflows validados con actionlint correctos. Las cinco paridades de sesión, objetivo, contexto, resumen y salida estructurada pasan con Node 24/Python 3.10.
+209 Rust tests passed in the complete suite, including 6 new ones on durable handles. Both bindings rebuilt. 139 npm tests pass on Node 24.15.0 and 136 Python on 3.10.22, with four new per binding. Clippy with warnings denied, formatting, strict TypeScript and workflows validated with actionlint correct. The five parities of session, objective, context, summary and structured output pass with Node 24/Python 3.10.
 
-Rust comprueba frames reducidos sin historial, comandos sin estado/revisión aportados, IDs de ejecución obsoletos, CAS entre handles, operación incierta y resolución sin replay, actualización de planes y cierre del store. Una prueba sostiene el lock del almacenamiento mientras otro thread comienza una transición; una consulta del historial visible termina sin esperar ese lock.
+Rust checks reduced frames without history, commands without supplied state/revision, stale execution IDs, CAS between handles, an uncertain operation and resolution without replay, plan updates and closing of the store. One test holds the storage lock while another thread begins a transition; a query of the visible history finishes without waiting for that lock.
 
-Los bindings controlan las fronteras de begin, claim y advance para cancelar con el worker pendiente. El store y el agente permanecen ocupados hasta terminar. Después de un claim cancelado no se invoca el modelo y el checkpoint mantiene la operación incierta. Después de una respuesta conocida, la cancelación conserva texto, uso liquidado y reserva cero bajo el mismo objetivo raíz; el terminal se reanuda sin otro modelo. Python recibe cancelaciones repetidas del Task y espera el worker antes de liberar guards. También se comprueba historial/contexto cacheado tras cerrar el store y rechazo de nuevas escrituras.
+The bindings control the boundaries of begin, claim and advance to cancel with the worker pending. The store and the agent stay busy until they finish. After a cancelled claim the model is not invoked and the checkpoint keeps the operation uncertain. After a known response, cancellation keeps the text, settled usage and zero reservation under the same root objective; the terminal one is resumed without another model. Python receives repeated cancellations of the Task and waits for the worker before releasing guards. Cached history/context after closing the store and rejection of new writes are also checked.
 
-`scripts/measure-durable-bridge.mjs` realiza escrituras CAS reales en dos bases temporales y compara acciones, revisiones e historial con el puente anterior. `evals/durable-bridge.json` registra bytes deterministas con Node 24: 1443146 → 350461 para 20 turnos y 3 tools; 7733209 → 419262 para 60 turnos y 12 tools con contexto de 16 KiB. Incluye begin/claims/advances/commit y contexto de acciones de modelo; excluye preparación histórica y getter explícito. Los timers avanzaron durante el trabajo combinado; sus conteos y tiempos son informativos y quedan fuera del reporte. No acredita una cota de bloqueo, rendimiento de toda la aplicación ni ahorro facturado.
+`scripts/measure-durable-bridge.mjs` performs real CAS writes on two temporary databases and compares actions, revisions and history with the earlier bridge. `evals/durable-bridge.json` records deterministic bytes on Node 24: 1,443,146 → 350,461 for 20 turns and 3 tools; 7,733,209 → 419,262 for 60 turns and 12 tools with a 16 KiB context. It includes begin/claims/advances/commit and the model actions' context; it excludes historical preparation and the explicit getter. The timers advanced during the combined work; their counts and timings are informative and are left out of the report. It does not prove a blocking bound, the performance of the whole application or billed savings.
 
-La medición durable está en CI. Los checkpoints del ciclo ya no cruzan el puente como snapshots completos; HiveDB sigue serializándolos dentro de Rust. Apertura, inspect/recover/resolve, Objective y cambios de plan siguen siendo APIs síncronas. Migrarlas y medir latencia bajo carga/concurrencia siguen pendientes en PLAN.md; no se marca terminado el requisito de producción.
+The durable measurement is in CI. The loop's checkpoints no longer cross the bridge as complete snapshots; HiveDB still serializes them inside Rust. Opening, inspect/recover/resolve, Objective and plan changes remain synchronous APIs. Migrating them and measuring latency under load/concurrency remain pending in PLAN.md; the production requirement is not marked finished.
 
-## Alternativas públicas asíncronas
+## Public async alternatives
 
-209 pruebas Rust correctas, bindings recompilados y Clippy sin advertencias. Pasan 150 pruebas npm en Node 24.15.0 y 148 Python en 3.10.22, incluidas 11 y 12 nuevas respectivamente. TypeScript estricto, formato y workflows con actionlint correctos. Las APIs síncronas existentes conservan su regresión.
+209 Rust tests passed, bindings rebuilt and Clippy with no warnings. 150 npm tests pass on Node 24.15.0 and 148 Python on 3.10.22, including 11 and 12 new ones respectively. Strict TypeScript, formatting and workflows with actionlint correct. The existing synchronous APIs keep their regression.
 
-Las pruebas cubren factories listas al devolver, ámbitos por tenant, inspección, resolución de modelos/tools con execution ID y CAS, recuperación sin replay, cambios de plan y reconciliación/cancelación de Objective durable o local. Tripwires npm sustituyen las entradas nativas síncronas y comprueban que las alternativas asíncronas no las invocan. Python verifica que la apertura y las llamadas nativas se ejecutan fuera del hilo del event loop.
+The tests cover factories ready on return, tenant scopes, inspection, resolution of models/tools with execution ID and CAS, recovery without replay, plan changes and reconciliation/cancellation of a durable or local Objective. npm tripwires replace the synchronous native entry points and check that the async alternatives do not invoke them. Python verifies that opening and the native calls run off the event loop's thread.
 
-Gates de workers comprueban exclusión durante mantenimiento/cierre, retención de lecturas y cargas, ocupación del agente durante cambio de plan y liberación solo después de terminar. La prueba de rechazar un turno durante mantenimiento detectó un contador negativo: el cleanup liberaba el store cuando retain había fallado. Ambos wrappers ahora marcan la adquisición solo después de retain exitoso, y la regresión comprueba cierre posterior. El setter síncrono de planes respeta también el guard de mantenimiento.
+Worker gates check exclusion during maintenance/closing, retention of reads and loads, the agent's occupancy during a plan change and release only after finishing. The test of rejecting a turn during maintenance detected a negative counter: cleanup released the store when retain had failed. Both wrappers now mark the acquisition only after a successful retain, and the regression checks a later close. The synchronous plan setter also respects the maintenance guard.
 
-Python añade cancelaciones repetidas durante inspección, carga de agente, cambio de plan, cierre y cancelación de objetivo. Espera el worker; un plan conocido se refleja antes de liberar y una cancelación conocida señala los callbacks aunque su waiter haya cancelado. Un store creado tarde tras cancelar se cierra en otro worker antes de informar cancelación; se comprueba reapertura del mismo directorio.
+Python adds repeated cancellations during inspection, agent load, plan change, closing and objective cancellation. It waits for the worker; a known plan is reflected before releasing and a known cancellation signals the callbacks even if its waiter was cancelled. A store created late after cancelling is closed in another worker before reporting the cancellation; reopening the same directory is checked.
 
-`tests/async-storage-parity.py` abre store/objetivo/agente en Node, instala un plan asíncrono y deja una verificación pendiente. Python resuelve con el execution ID, usa el plan y ejecuta un turno. Node vuelve a consultar texto, plan, veredicto y uso: dos modelos, entrada 7 y salida 5, sin otra llamada. Pasa con Node 24/Python 3.10 y está en CI.
+`tests/async-storage-parity.py` opens store/objective/agent in Node, installs an async plan and leaves a verification pending. Python resolves with the execution ID, uses the plan and runs a turn. Node queries text, plan, verdict and usage again: two models, input 7 and output 5, with no other call. It passes with Node 24/Python 3.10 and is in CI.
 
-La entrega incorpora alternativas públicas. Los checks/inspecciones y claims/finalizaciones internos de Objective/Trigger todavía usan rutas síncronas; migrarlas y medir latencia de la aplicación bajo carga siguen pendientes. Estas pruebas usan fixtures locales y no acreditan ahorro de tokens/facturación ni una cota de bloqueo del event loop.
+The delivery incorporates public alternatives. Objective/Trigger's internal checks/inspections and claims/finalizations still use synchronous paths; migrating them and measuring the application's latency under load remain pending. These tests use local fixtures and do not prove token/billing savings or a bound on event-loop blocking.
 
-## Control interno asíncrono de objetivos y triggers
+## Internal async control of objectives and triggers
 
-Pasaron las 209 pruebas Rust, 155 npm en Node 24.15.0 y 153 Python en 3.10.22. Cinco nuevas pruebas por binding incluyen escenarios parametrizados de claims y finalizaciones de verificación, resumen y trigger. Los 16 casos de almacenamiento/control asíncronos pasan también en Node 26.13.0 y los 17 equivalentes en Python 3.15. Clippy, formato, TypeScript estricto y actionlint correctos. Las seis paridades entre Node 24 y Python 3.10 pasan.
+The 209 Rust tests, 155 npm on Node 24.15.0 and 153 Python on 3.10.22 passed. Five new tests per binding include parameterized scenarios of claims and finalizations of verification, summary and trigger. The 16 async storage/control cases also pass on Node 26.13.0 and the 17 equivalents on Python 3.15. Clippy, formatting, strict TypeScript and actionlint correct. The six parities between Node 24 and Python 3.10 pass.
 
-Un flujo completo de delegación, verificación, resumen, eventos y watcher falla si intenta usar el despachador síncrono de Objective o del store. Python contrasta además el thread de I/O con el del event loop. Ese flujo requiere exactamente seis modelos bajo el objetivo compartido; no aparecen inferencias de revisión/reparación adicionales. La delegación comprueba cuota/profundidad en el hijo antes de efectos y conserva su validación inmediata de tipo/ocupación/scope.
+A complete flow of delegation, verification, summary, events and watcher fails if it tries to use the synchronous dispatcher of Objective or the store. Python also contrasts the I/O thread with the event loop's. That flow requires exactly six models under the shared objective; no additional review/repair inferences appear. Delegation checks quota/depth in the child before effects and keeps its immediate validation of type/occupancy/scope.
 
-Los claims pendientes retienen ámbito/store antes del primer await; cerrar o resolver mientras tanto falla. Cancelarlos no invoca el callback, conserva una entrada incierta y no permite replay. Se comprueba ID obsoleto y resolución correcta seguida de consulta cacheada sin efectos. Las finalizaciones conocidas se guardan incluso si se cancela la espera; un resultado confirmado sigue consultable con la raíz detenida, sin gastar otra tool. Python recibe cancelaciones repetidas y espera el worker/cleanup antes de soltar guards.
+Pending claims retain scope/store before the first await; closing or resolving meanwhile fails. Cancelling them does not invoke the callback, keeps an uncertain entry and does not allow replay. A stale ID and a correct resolution followed by a cached query without effects are checked. Known finalizations are saved even if the wait is cancelled; a confirmed result stays queryable with the root stopped, without spending another tool. Python receives repeated cancellations and waits for the worker/cleanup before releasing guards.
 
-Una prueba conserva una inspección antigua enabled=true mientras disable termina, antes de registrar la espera del watcher. El watcher vuelve a comprobar tras registrarla y termina; no pierde el wake. Python cancela además el waiter de disable después de escribir: el estado conocido despierta el watcher y los scopes quedan liberados. No se usan thresholds de rendimiento para afirmar esta propiedad; el timeout del test solo detecta una espera perdida.
+A test keeps an old inspection enabled=true while disable finishes, before registering the watcher's wait. The watcher checks again after registering it and finishes; it does not lose the wake. Python also cancels disable's waiter after writing: the known state wakes the watcher and the scopes are released. No performance thresholds are used to assert this property; the test's timeout only detects a lost wait.
 
-`tests/async-storage-parity.py` ahora registra además un trigger incierto desde Node, lo abre y resuelve asíncronamente en Python y consulta su recibo desde Node sin repetir el callback. Conserva verificación/plan/uso previos, con dos intentos de tools raíz, dos modelos, entrada 7 y salida 5. Registro y controles de Trigger tienen factory/variantes asíncronas; no cambian formatos.
+`tests/async-storage-parity.py` now also registers an uncertain trigger from Node, opens and resolves it asynchronously in Python and queries its receipt from Node without repeating the callback. It keeps the earlier verification/plan/usage, with two root tool attempts, two models, input 7 and output 5. Trigger registration and controls have an async factory/variants; they do not change formats.
 
-`scripts/measure-objective-runtime.mjs` y `.py` registran latencia observada con HiveDB temporal, cuatro ramas concurrentes por agente y contexto de 16 KiB. Con un agente requieren warmup 4 modelos y trabajo 8 modelos/9 tools; con cuatro, warmup 16 y trabajo 32 modelos/36 tools. Incluyen verificaciones, eventos y resúmenes programáticos sin inferencias auxiliares y exigen reservas vacías. Los tokens son sintéticos de fixture.
+`scripts/measure-objective-runtime.mjs` and `.py` record observed latency with a temporary HiveDB, four concurrent branches per agent and a 16 KiB context. With one agent they require warmup 4 models and work 8 models/9 tools; with four, warmup 16 and work 32 models/36 tools. They include verifications, events and programmatic summaries without auxiliary inferences and require empty reservations. The tokens are fixture-synthetic.
 
-En la ejecución local con cuatro agentes, el exceso del timer de 10 ms tuvo p95/máximo ≈0,59/1,05 ms en Node 24 y ≈1,25/2,15 ms en Python 3.10. Los reportes `evals/objective-runtime-node.json` y `evals/objective-runtime-python.json` incluyen muestras, duración, warmup y costos. Son observaciones variables de scripts ejecutados en paralelo, sin baseline anterior ni comparación justa entre runtimes; no son cotas de producción ni ahorro facturado. CI ejecuta el workload y sus aserciones de presupuesto, sin umbral de latencia.
+In the local run with four agents, the 10 ms timer's excess had p95/maximum ≈0.59/1.05 ms on Node 24 and ≈1.25/2.15 ms on Python 3.10. The reports `evals/objective-runtime-node.json` and `evals/objective-runtime-python.json` include samples, duration, warmup and costs. They are variable observations of scripts run in parallel, with no earlier baseline or fair comparison between runtimes; they are neither production bounds nor billed savings. CI runs the workload and its budget assertions, with no latency threshold.
 
-El primer fixture intentó emitir eventos concurrentes en un mismo trigger y recibió el rechazo esperado por una ocurrencia pendiente. El fixture final usa triggers independientes y espera todas sus tareas antes de cerrar, también en error. Se conserva la regla que evita repetir trabajo ambiguo. El requisito de handles/rutas durables asíncronas y medición local queda cubierto en PLAN.md; distribución multiplataforma y evaluación con modelos remotos siguen abiertas.
+The first fixture tried to emit concurrent events on the same trigger and received the expected rejection because of a pending occurrence. The final fixture uses independent triggers and waits for all its tasks before closing, also on error. The rule that avoids repeating ambiguous work is kept. The requirement of async durable handles/paths and local measurement is covered in PLAN.md; multi-platform distribution and evaluation with remote models remain open.
 
-## MSRV y evidencia de avisos para distribución
+## MSRV and notice evidence for distribution
 
-Instalado y seleccionado explícitamente para la comprobación Rust 1.95.0 (59807616e, 2026-04-14), sin cambiar el toolchain predeterminado. Check del workspace con all-targets, lock y offline correcto en Linux x64. Con el mismo compilador pasan las 6 pruebas de handles durables y las 8 de salida estructurada: 14 casos existentes, no un incremento del total Rust. CI tiene un job MSRV preparado con esos comandos. Otras plataformas siguen sin certificarse.
+Installed and explicitly selected for the Rust 1.95.0 check (59807616e, 2026-04-14), without changing the default toolchain. A workspace check with all-targets, lock and offline passes on Linux x64. With the same compiler the 6 durable-handle tests and the 8 structured-output tests pass: 14 existing cases, not an increase in the Rust total. CI has an MSRV job prepared with those commands. Other platforms remain uncertified. (The minimum is now Rust 1.100.)
 
-El inventario recoge 332 dependencias de todos los targets/build/dev, conserva expresiones declaradas y deduplica 224 documentos. Los archivos .crate se contrastan con los checksums de Cargo.lock antes de leer avisos; los suplementos se ligan a versión, checksum, commit y SHA-256 del texto. Incluye avisos anidados y AUTHORS. No se eligen ramas SPDX ni se infiere qué código está enlazado en un binario concreto.
+The inventory collects 332 dependencies across all targets/build/dev, keeps declared expressions and deduplicates 224 documents. The .crate files are checked against Cargo.lock's checksums before reading notices; the supplements are bound to version, checksum, commit and SHA-256 of the text. It includes nested notices and AUTHORS. No SPDX branches are chosen and it is not inferred which code is linked into a specific binary.
 
-Pasan 7 pruebas Python 3.10 del generador: deduplicación, ausencia de rutas locales, gaps explícitos, rechazo de archivo .crate modificado/lock obsoleto, VCS/texto incorrecto, evidencia de AUTHORS ligada al archivo, path traversal y drift de salidas. El check real pasa offline en Python 3.10. `--require-complete` devuelve el código 2 esperado por cinco revisiones pendientes, detalladas en third_party/README.md; no se declara completa la revisión.
+7 Python 3.10 tests of the generator pass: deduplication, absence of local paths, explicit gaps, rejection of a modified .crate file/stale lock, wrong VCS/text, AUTHORS evidence bound to the file, path traversal and output drift. The real check passes offline on Python 3.10. `--require-complete` returns the expected code 2 because of five pending reviews, detailed in third_party/README.md; the review is not declared complete.
 
-Pasan 3 pruebas nuevas del empaquetador nativo en Node 24 y las 2 existentes del selector/plataformas. Se comprueban avisos/procedencia en previews, rechazo de paquetes públicos con gaps y rechazo de Cargo.lock/avisos modificados. Los tarballs reales del facade y nativo debug incluyen agregado y catálogo; el facade no incluye el binding de desarrollo. Un consumidor npm temporal pasa en Node 24.15.0 con PATH sin Rust/Bun.
+3 new tests of the native packager pass on Node 24 and the 2 existing ones of the selector/platforms. They check notices/provenance in previews, rejection of public packages with gaps and rejection of modified Cargo.lock/notices. The real tarballs of the facade and the debug native include aggregate and catalog; the facade does not include the development binding. A temporary npm consumer passes on Node 24.15.0 with a PATH without Rust/Bun.
 
-Maturin 1.16.0 construye el wheel local cp310-abi3-linux_x86_64. Se verifica LICENSE, THIRD_PARTY_NOTICES.txt e inventario bajo dist-info/licenses, los bytes del agregado y el módulo async `_storage.py`. La instalación aislada y smoke test en Python 3.10 pasan con PATH sin Rust/Bun. Es un build debug local, sin certificación manylinux y sin reemplazar los artefactos portables anteriores. No se publicaron paquetes ni se ejecutó la matriz remota. Actionlint correcto para workflows de regresión y nativos.
+Maturin 1.16.0 builds the local wheel cp310-abi3-linux_x86_64. Verified: LICENSE, THIRD_PARTY_NOTICES.txt and inventory under dist-info/licenses, the bytes of the aggregate and the async module `_storage.py`. Isolated installation and smoke test on Python 3.10 pass with a PATH without Rust/Bun. It is a local debug build, with no manylinux certification and without replacing the earlier portable artifacts. No packages were published and the remote matrix was not run. Actionlint correct for the regression and native workflows.
 
-## Procedencia de código vendorizado de tiktoken
+## Provenance of vendored tiktoken code
 
-El catálogo pasa a 225 documentos únicos y conserva 332 dependencias/cinco paquetes pendientes. Incorpora el MIT de OpenAI del commit 4e71bbe0c078468e00fefbf94b39849389f346e5. La cadena offline comprueba árbol no truncado ligado al commit VCS del wrapper, gitlink, blob de .gitmodules/URL del hijo y blob del código vendorizado leído del .crate verificado. Los suplementos normales mantienen su regla de commit exacto. El pendiente de tiktoken-rs se acota a atribución de assets; no se cerró la revisión ni se cambió el gate público.
+The catalog moves to 225 unique documents and keeps 332 dependencies/five pending packages. It incorporates OpenAI's MIT from commit 4e71bbe0c078468e00fefbf94b39849389f346e5. The offline chain checks an untruncated tree bound to the wrapper's VCS commit, the gitlink, the .gitmodules blob/the child's URL and the blob of the vendored code read from the verified .crate. Normal supplements keep their exact-commit rule. The tiktoken-rs pending item is narrowed to attribution of assets; the review was not closed and the public gate was not changed.
 
-Pasan 11 pruebas Python 3.10 del generador, incluidas cuatro nuevas para procedencia de submódulos: conservación de ambos commits, rechazo de padre/hijo/repositorio/fuente incorrectos, evidencia alterada o truncada y aviso hijo que no sustituye aviso del wrapper. Pasan las tres pruebas del empaquetador con Node 24.15. Check offline real correcto; require-complete devuelve el código 2 esperado y enumera cinco revisiones.
+11 Python 3.10 tests of the generator pass, including four new ones for submodule provenance: preservation of both commits, rejection of a wrong parent/child/repository/source, altered or truncated evidence and a child notice that does not replace the wrapper's notice. The three packager tests pass with Node 24.15. The real offline check is correct; require-complete returns the expected code 2 and lists five reviews.
 
-Se generaron tarball npm del facade y wheel del proyecto Python bajo /tmp/hive-sdk-submodule-packages y /tmp/hive-sdk-submodule-wheels. Se contrastaron los bytes de avisos/catálogo empaquetados contra los del workspace y se comprobó inclusión del documento OpenAI y estado incomplete. El wheel es debug local cp310-abi3-manylinux_2_39_x86_64; no sustituye la validación portable manylinux 2.28 ni la matriz. No se repitió la regresión completa del motor: no cambió el runtime. No se publicaron paquetes.
+An npm tarball of the facade and a wheel of the Python project were generated under /tmp/hive-sdk-submodule-packages and /tmp/hive-sdk-submodule-wheels. The packaged notice/catalog bytes were compared with those of the workspace and the inclusion of the OpenAI document and the incomplete status were checked. The wheel is a local debug cp310-abi3-manylinux_2_39_x86_64; it does not replace the portable manylinux 2.28 validation or the matrix. The complete engine regression was not repeated: the runtime did not change. No packages were published.
 
-## SDK independiente desde cero — 2026-11-10
+## Independent SDK from scratch — 2026-11-10
 
-El alcance usa APIs propias y bases nuevas, sin importación o compatibilidad con datos del SDK anterior. Se retiraron extractor/preparador, importación de historial y recibos, sus comandos del motor, métodos npm/Python, tipos, pruebas, reportes y pasos de CI específicos. Se actualizaron README, plan, especificación y pendientes de publicación. El motor, persistencia propia y control de presupuestos permanecen disponibles.
+The scope uses its own APIs and new databases, with no import or compatibility with data of the earlier SDK. The extractor/preparer, import of history and receipts, their engine commands, npm/Python methods, types, tests, reports and specific CI steps were removed. The README, plan, specification and publication-pending items were updated. The engine, its own persistence and budget control remain available.
 
-Bindings debug reconstruidos desde el código actual. La regresión completa pasa: 209 pruebas Rust, 158 npm en Node 24.15 y 153 Python en 3.10.22. Formato, Clippy workspace/all-targets con -D warnings, TypeScript estricto, actionlint y check offline de avisos correctos. El catálogo conserva 332 dependencias/225 documentos/cinco revisiones pendientes; este cambio de alcance no habilita publicación ni certifica la matriz de plataformas.
+Debug bindings rebuilt from the current code. The complete regression passes: 209 Rust tests, 158 npm on Node 24.15 and 153 Python on 3.10.22. Formatting, Clippy workspace/all-targets with -D warnings, strict TypeScript, actionlint and the offline notice check correct. The catalog keeps 332 dependencies/225 documents/five pending reviews; this change of scope neither enables publication nor certifies the platform matrix.
 
 
-## Previews GNU x64 actuales — 2026-11-10
+## Current GNU x64 previews — 2026-11-10
 
-Reconstruidos ambos bindings release en la imagen manylinux_2_28_x86_64 con digest 9555ba6c479fa69a2aa80ad1dc57154a60d562b19df159361d9379a02beb1e36, Rust 1.99.1 y Maturin 1.16.0. Se reutilizó el builder/caché anterior, introduciendo una instantánea de las fuentes actuales; se comprobaron SHA-256 de sus 387 archivos dentro del contenedor y ausencia de fuentes Rust adicionales. El build terminó correctamente. No se cambiaron las bibliotecas debug de desarrollo.
+Both release bindings were rebuilt in the manylinux_2_28_x86_64 image with digest 9555ba6c479fa69a2aa80ad1dc57154a60d562b19df159361d9379a02beb1e36, Rust 1.99.1 and Maturin 1.16.0. The earlier builder/cache was reused, introducing a snapshot of the current sources; the SHA-256 of its 387 files was checked inside the container, as was the absence of additional Rust sources. The build finished correctly. The debug development libraries were not changed.
 
-Los tres artefactos de dist/npm y dist/wheels reemplazan sus previews anteriores. dist/build-info.json y evals/distribution-linux-x64-gnu.json fijan hashes/tamaños, manifiesto de fuentes e identidad del builder. Los tarballs conservan private:true, versión coordinada, avisos/inventario exactos y hash del binding release; el facade excluye el binding de desarrollo. El wheel cp310-abi3-manylinux_2_28_x86_64 conserva los tres archivos de licencia bajo dist-info/licenses, módulos Python actuales sin sobrantes y un único binding del paquete. Ambos bindings requieren símbolos GLIBC como máximo 2.28.
+The three artifacts in dist/npm and dist/wheels replace their earlier previews. dist/build-info.json and evals/distribution-linux-x64-gnu.json pin hashes/sizes, the source manifest and the builder identity. The tarballs keep private:true, the coordinated version, exact notices/inventory and the release binding's hash; the facade excludes the development binding. The wheel cp310-abi3-manylinux_2_28_x86_64 keeps the three licence files under dist-info/licenses, current Python modules with no leftovers and a single binding of the package. Both bindings require GLIBC symbols of at most 2.28.
 
-Pasan siete instalaciones: npm Node 24.15.0 y 26.13.0 locales; wheel Python 3.10.22 y 3.15.0 locales; npm Node 24.22.2 en un contenedor Debian bookworm nuevo; wheel Python 3.10.22 y 3.15.2 en un contenedor manylinux nuevo. npm instala offline sin scripts y el wheel sin índices/dependencias. Los PATH de consumidor solo contienen la instalación Node o el bin del venv; Python usa -I y elimina PYTHONPATH.
+Seven installations pass: npm Node 24.15.0 and 26.13.0 locally; wheel Python 3.10.22 and 3.15.0 locally; npm Node 24.22.2 in a fresh Debian bookworm container; wheel Python 3.10.22 and 3.15.2 in a fresh manylinux container. npm installs offline without scripts and the wheel without indexes/dependencies. The consumer PATHs only contain the Node installation or the venv's bin; Python uses -I and removes PYTHONPATH.
 
-Los smoke tests ahora ejercitan factories asíncronas de SessionStore/Agent/Objective, tool de suma, reapertura del historial y contabilidad durable (2 modelos, 1 tool, entrada 2, salida 2), además de objetivo local. Son callbacks/uso sintéticos, sin modelos de pago. Los helpers y fixtures están ligados por hash en el reporte. Estas son pruebas funcionales de paquetes instalados, no una repetición de la regresión completa contra los binarios portables.
+The smoke tests now exercise the async factories of SessionStore/Agent/Objective, a sum tool, reopening of history and durable accounting (2 models, 1 tool, input 2, output 2), plus a local objective. They are synthetic callbacks/usage, with no paid models. The helpers and fixtures are bound by hash in the report. These are functional tests of installed packages, not a repetition of the complete regression against the portable binaries.
 
-GNU x64 queda actualizado con evidencia local. Las otras cinco plataformas, matriz remota, publicación/instalación desde registros y cinco revisiones de avisos siguen pendientes. No se publicaron paquetes; la revisión incompleta de avisos sigue visible y no se retiró private:true.
+GNU x64 is updated with local evidence. The other five platforms, the remote matrix, publication/installation from registries and the five notice reviews remain pending. No packages were published; the incomplete notice review remains visible and private:true was not removed.
 
-## Previews musl x64 — 2026-11-10
+## musl x64 previews — 2026-11-10
 
-Construidos desde la misma instantánea de 387 fuentes que GNU, verificadas dentro de un contenedor musllinux_1_2_x86_64 con digest cf82db9d8dc8c5c2cb27f422208baf266ebc8ad70be4ab1bc79bcc8807a6432d. Builder Alpine 3.22.8, Rust 1.99.1 nativo x86_64-unknown-linux-musl, Maturin 1.16.0, RUSTFLAGS=-C target-feature=-crt-static y dos trabajos Cargo. Se usó almacenamiento temporal aislado, sin modificar los contenedores existentes del usuario ni sus fuentes anteriores. La compilación fría de ambos bindings terminó correctamente.
+Built from the same snapshot of 387 sources as GNU, verified inside a musllinux_1_2_x86_64 container with digest cf82db9d8dc8c5c2cb27f422208baf266ebc8ad70be4ab1bc79bcc8807a6432d. Alpine 3.22.8 builder, native Rust 1.99.1 x86_64-unknown-linux-musl, Maturin 1.16.0, RUSTFLAGS=-C target-feature=-crt-static and two Cargo jobs. Isolated temporary storage was used, without modifying the user's existing containers or their earlier sources. The cold compilation of both bindings finished correctly.
 
-El tarball linux-x64-musl conserva private:true, arquitectura/libc correctos, avisos Cargo e inventario exactos y hash release; el facade compartido coincide con el de GNU. El wheel cp310-abi3-musllinux_1_2_x86_64 contiene los módulos Python actuales y los tres archivos de licencia/inventario esperados. Se verificaron ELF x64, libc.musl-x86_64.so.1 y ausencia de versiones de símbolos GLIBC en los bindings y la biblioteca incluida.
+The linux-x64-musl tarball keeps private:true, correct architecture/libc, exact Cargo notices and inventory and the release hash; the shared facade matches GNU's. The wheel cp310-abi3-musllinux_1_2_x86_64 contains the current Python modules and the three expected licence/inventory files. Verified: ELF x64, libc.musl-x86_64.so.1 and no GLIBC symbol versions in the bindings and the included library.
 
-Pasan cuatro instalaciones limpias: npm Node 24.22.2 y 26.13.0 sobre Alpine 3.24.4; wheel Python 3.10.22 y 3.15.2 sobre un contenedor musllinux nuevo. npm instala offline sin scripts; Python sin índices/dependencias, -I y sin PYTHONPATH. Los PATH de consumidores ocultan Rust/Bun. Los fixtures ejercitan factories asíncronas, tools, reapertura HiveDB, objetivo durable con 2 modelos/1 tool/entrada 2/salida 2 y objetivo local. No hay modelos remotos ni ahorro facturado; son pruebas de instalación/flujo funcional y no la regresión completa portable.
+Four clean installations pass: npm Node 24.22.2 and 26.13.0 on Alpine 3.24.4; wheel Python 3.10.22 and 3.15.2 on a fresh musllinux container. npm installs offline without scripts; Python without indexes/dependencies, -I and without PYTHONPATH. The consumers' PATHs hide Rust/Bun. The fixtures exercise async factories, tools, HiveDB reopening, a durable objective with 2 models/1 tool/input 2/output 2 and a local objective. There are no remote models or billed savings; they are installation/functional-flow tests and not the complete portable regression.
 
-Maturin agregó libgcc_s.so.1 al wheel. Se identificó el origen libgcc-14.2.0-r6 y su hash 0cd532bd6739a5419c5a14e8897ad4e9de0df77c9f4e8e6ba202e369a8c8b4e5; el ELF reparado del wheel tiene hash 42b5f2c8ca13e5e173d837f5117a04b6c042437548112bde7879251ae8dcff8f. La revisión pendiente por archivo/avisos está en third_party/runtime-review.json y se suma a las cinco revisiones Cargo. No se interpretó la expresión del paquete Alpine como autorización suficiente ni se habilitó publicación.
+Maturin added libgcc_s.so.1 to the wheel. Its origin libgcc-14.2.0-r6 and its hash 0cd532bd6739a5419c5a14e8897ad4e9de0df77c9f4e8e6ba202e369a8c8b4e5 were identified; the repaired ELF in the wheel has hash 42b5f2c8ca13e5e173d837f5117a04b6c042437548112bde7879251ae8dcff8f. The pending review by file/notices is in third_party/runtime-review.json and adds to the five Cargo reviews. The Alpine package's expression was not interpreted as sufficient authorization and publication was not enabled.
 
-Artefactos en dist/npm y dist/wheels, separados de GNU; evidencia con hashes en dist/build-info-musl.json y evals/distribution-linux-x64-musl.json. Restan cuatro plataformas, matriz remota, atribuciones y publicación/instalación desde registros. No se publicaron paquetes.
+Artifacts in dist/npm and dist/wheels, separate from GNU; evidence with hashes in dist/build-info-musl.json and evals/distribution-linux-x64-musl.json. Four platforms, the remote matrix, attributions and publication/installation from registries remain. No packages were published.
 
-## Runbook del proyecto local — 2026-11-10
+## Local project runbook — 2026-11-10
 
-Documentados avance, límites de la evidencia y etapas del piloto en docs/progress-2026-11-10.md y docs/local-project-validation.md, con ejemplo examples/local-project-validation.mjs. Se ejecutaron literalmente los dos primeros bloques bash del runbook bajo Node 24.15.0: crean consumidor npm fuera de Hive, instalan offline facade/binding GNU y ejecutan modo offline. La prueba pasa contra @johpaz/hive-agents 1.1.4 leyendo solo name/version del manifiesto: completed, dos callbacks de modelo, una tool y reapertura de Agent sin otra inferencia. El hash del binding instalado coincide con el manifest del artefacto release.
+Progress, limits of the evidence and the pilot's stages were documented in docs/progress-2026-11-10.md and docs/local-project-validation.md, with the example examples/local-project-validation.mjs. The first two bash blocks of the runbook were executed literally under Node 24.15.0: they create an npm consumer outside Hive, install the GNU facade/binding offline and run offline mode. The test passes against @johpaz/hive-agents 1.1.4 reading only name/version from the manifest: completed, two model callbacks, one tool and reopening of the Agent without another inference. The hash of the installed binding matches the release artifact's manifest.
 
-La evidencia evals/local-project-validation.json fija versión/binario, hash del ejemplo y tarballs, políticas y resultado. Los tokens 2/2 son sintéticos; no hubo llamadas pagadas, apertura de bases anteriores, cambios de UI ni adaptación efectiva del backend. La reapertura es en el mismo proceso/store. El modo live y el puente del backend permanecen pendientes de ejecución/implementación. Se comprobaron sintaxis del ejemplo y enlaces locales. No cambió el runtime ni se repitió su regresión completa por esta actualización de documentación/ejemplo.
+The evidence evals/local-project-validation.json pins version/binary, the hash of the example and tarballs, policies and result. The 2/2 tokens are synthetic; there were no paid calls, no opening of earlier databases, no UI changes and no actual adaptation of the backend. Reopening is in the same process/store. Live mode and the backend bridge remain pending execution/implementation. The example's syntax and local links were checked. The runtime did not change and its complete regression was not repeated for this documentation/example update.
 
-## Regresión real en Linux x64 — 2026-11-15
+## Real regression on Linux x64 — 2026-11-15
 
-La regresión completa se ejecutó en una máquina que permite sockets locales y red (el sandbox anterior no): **Rust 437 pruebas, npm 191 y Python 3.10 186, todas aprobadas**; `cargo clippy --workspace --all-features --all-targets -- -D warnings` y `tsc --strict` limpios. El navegador (Obscura 0.2.4 real, `OBSCURA_TEST_EXECUTABLE`) se validó después en una ejecución aparte (ver [obscura.md](obscura.md)). Sí incluyó los validadores externos de Office (`HIVE_OFFICE_PYTHON` con python-docx, openpyxl y python-pptx; poppler para PDF). Sin esas variables las pruebas correspondientes se omiten y no cuentan como aprobadas. Alcance: solo Linux x64 (Rust 1.100, Node 26.13, Python 3.10); no cubre Node 24, Python 3.15 ni macOS/Windows/ARM64, ni modelos o cuentas reales. El inventario de avisos (431 dependencias, 286 documentos) conserva sus cinco revisiones pendientes.
+The complete regression was run on a machine that allows local sockets and network (the earlier sandbox did not): **Rust 437 tests, npm 191 and Python 3.10 186, all passed**; `cargo clippy --workspace --all-features --all-targets -- -D warnings` and `tsc --strict` clean. The browser (real Obscura 0.2.4, `OBSCURA_TEST_EXECUTABLE`) was validated afterwards in a separate run (see [obscura.md](obscura.md)). It did include the external Office validators (`HIVE_OFFICE_PYTHON` with python-docx, openpyxl and python-pptx; poppler for PDF). Without those variables the corresponding tests are skipped and do not count as passed. Scope: Linux x64 only (Rust 1.100, Node 26.13, Python 3.10); it does not cover Node 24, Python 3.15 or macOS/Windows/ARM64, nor real models or accounts. The notice inventory (431 dependencies, 286 documents) keeps its five pending reviews.
 
-## Cierre de la implementación local — 2026-11-15
+## Close of the local implementation — 2026-11-15
 
-Linux x64 (Rust 1.100, Node 26.13, Python 3.10), sin red hacia proveedores ni cuentas reales. **Rust 525 pruebas, npm 205, Python 200**, todas aprobadas; `cargo clippy --workspace --all-features --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `tsc --strict` y `cargo +1.95.0 check --workspace --all-targets --locked` limpios. Con `OBSCURA_TEST_EXECUTABLE` apuntando a Obscura **0.2.4 y 0.2.7** reales pasan las tres pruebas `real_*`, y con `HIVE_TEST_NETWORK=1` se descargó y verificó de verdad la última release (v0.2.7, SHA-256 publicado) ([obscura.md](obscura.md)). Los validadores externos de Office/PDF (poppler, python-docx/openpyxl/python-pptx) se ejecutan solo si están instalados; sin ellos esas pruebas se omiten y **no cuentan como aprobadas**.
+Linux x64 (Rust 1.100, Node 26.13, Python 3.10), with no network towards providers or real accounts. **Rust 525 tests, npm 205, Python 200**, all passed; `cargo clippy --workspace --all-features --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `tsc --strict` and `cargo +1.95.0 check --workspace --all-targets --locked` clean. With `OBSCURA_TEST_EXECUTABLE` pointing to real Obscura **0.2.4 and 0.2.7**, the three `real_*` tests pass, and with `HIVE_TEST_NETWORK=1` the latest release (v0.2.7, published SHA-256) was really downloaded and verified ([obscura.md](obscura.md)). The external Office/PDF validators (poppler, python-docx/openpyxl/python-pptx) run only if installed; without them those tests are skipped and **do not count as passed**.
 
-**Qué cubre y qué no:** proveedores, modelos, cuentas de canal (Telegram, Discord, Slack, WhatsApp) y el escritorio real **no** participaron: todo eso se probó contra servidores falsos del protocolo o proveedores de guion, y cada documento lo dice. No se certifican macOS, Windows, ARM64, Node 24, Python 3.15, CI remoto ni distribución de seis plataformas. El inventario de avisos de terceros conserva sus cinco revisiones y la de `libgcc_s` ([release-readiness.md](release-readiness.md)).
-
+**What it covers and what it does not:** providers, models, channel accounts (Telegram, Discord, Slack, WhatsApp) and the real desktop did **not** take part: all of that was tested against fake protocol servers or scripted providers, and each document says so. macOS, Windows, ARM64, Node 24, Python 3.15, remote CI and six-platform distribution are not certified. The third-party notice inventory keeps its five reviews and that of `libgcc_s` ([release-readiness.md](release-readiness.md)).

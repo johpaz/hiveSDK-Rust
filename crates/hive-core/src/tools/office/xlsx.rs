@@ -906,6 +906,12 @@ pub(super) fn write(input: &Value, policy: &OfficePolicy) -> Result<Vec<u8>> {
         let mut grid: Vec<Vec<Value>> = Vec::new();
         let mut header_names: Vec<String> = vec![];
         if data.first().is_some_and(Value::is_array) {
+            // `headers` go first, unless the rows already start with them.
+            if let Some(headers) = sheet["headers"].as_array().filter(|h| !h.is_empty())
+                && data[0].as_array() != Some(headers)
+            {
+                grid.push(headers.clone());
+            }
             for row in data {
                 grid.push(
                     row.as_array()
@@ -933,6 +939,20 @@ pub(super) fn write(input: &Value, policy: &OfficePolicy) -> Result<Vec<u8>> {
                     .into_iter()
                     .collect(),
             };
+            // A header that names no key, with keys that no header names, is a slip («Total» and «Total
+            // importe»): the column would come out empty and the data would be lost without a word.
+            let keys: BTreeSet<&str> = data
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|row| row.keys().map(String::as_str))
+                .collect();
+            let empty: Vec<&str> = headers.iter().map(String::as_str).filter(|h| !keys.contains(h)).collect();
+            let lost: Vec<&str> = keys.into_iter().filter(|key| !headers.iter().any(|h| h == key)).collect();
+            if !empty.is_empty() && !lost.is_empty() {
+                return Err(invalid(&format!(
+                    "sheet `{name}`: headers without data: {empty:?}; data keys without a header: {lost:?}. Use the same text in both, or rows as arrays with the headers as the first row"
+                )));
+            }
             if !headers.is_empty() {
                 grid.push(headers.iter().map(|header| json!(header)).collect());
                 for row in data {
@@ -963,7 +983,9 @@ pub(super) fn write(input: &Value, policy: &OfficePolicy) -> Result<Vec<u8>> {
                 _ => None,
             }
             .filter(|index| *index < MAX_COLUMNS)
-            .ok_or_else(|| invalid("each column spec names a column by header text or by index"))?;
+            .ok_or_else(|| {
+                invalid(&format!("each column spec names a column by header text or by index; the headers are {header_names:?}"))
+            })?;
             if columns.iter().any(|known| known.index == index) {
                 return Err(invalid("a column is described twice"));
             }
@@ -1386,6 +1408,27 @@ mod tests {
             styles.contains("<cellXfs count=\"1\">") && !styles.contains("numFmts"),
             "{styles}"
         );
+    }
+
+    #[test]
+    fn a_header_that_does_not_match_the_data_is_an_error_and_not_an_empty_column() {
+        let sheet = |headers: Value| {
+            write(
+                &json!({"sheets":[{"name":"V","headers":headers,"data":[{"Region":"Este","Total":10900}]}]}),
+                &policy(),
+            )
+        };
+        let error = sheet(json!(["Region", "Total importe"])).unwrap_err().to_string();
+        assert!(error.contains("Total importe") && error.contains("[\"Total\"]"), "{error}");
+        // With rows as arrays the headers go on top, once.
+        for data in [json!([["Este", 5]]), json!([["Region", "Total"], ["Este", 5]])] {
+            let book = write(&json!({"sheets":[{"name":"V","headers":["Region","Total"],"columns":[{"column":"Total","format":"integer"}],"data":data}]}), &policy()).unwrap();
+            let sheet = part(&book, "xl/worksheets/sheet1.xml");
+            assert_eq!(sheet.matches("<row ").count(), 2, "{sheet}");
+        }
+        // Choosing some columns, or leaving one to fill in by hand, is still fine.
+        assert!(sheet(json!(["Region"])).is_ok());
+        assert!(sheet(json!(["Region", "Total", "Notas"])).is_ok());
     }
 
     #[test]

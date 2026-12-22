@@ -253,7 +253,7 @@ async fn durable_driver_streams_context_and_reopens_without_network() {
 }
 
 #[tokio::test]
-async fn durable_driver_cancellation_preserves_uncertain_operation_without_network() {
+async fn durable_driver_cancellation_repeats_nothing_and_keeps_the_conversation_open_without_network() {
     let home = tempfile::tempdir().unwrap();
     seed(home.path(), "http://127.0.0.1:9/v1");
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
@@ -295,17 +295,18 @@ async fn durable_driver_cancellation_preserves_uncertain_operation_without_netwo
     )
     .await;
     assert!(result.unwrap_err().to_string().contains("cancelado"));
-    assert!(
-        dispatch(&handle, json!({"op":"begin_run","prompt":"otra"}))
-            .await
-            .is_err()
-    );
+    // Closed with the question kept, and nothing asked again by itself.
+    let frame = dispatch(&handle, json!({"op":"frame"})).await.unwrap();
+    assert_eq!(frame["action"]["type"], "idle");
     assert_eq!(requests.lock().unwrap().len(), 1);
     drop(handle);
     drop(selected);
     drop(app);
     let app = App::open(home.path().to_owned()).unwrap();
-    assert!(app.session(&thread, &app.selection().unwrap()).is_err());
+    let handle = app.session(&thread, &app.selection().unwrap()).unwrap();
+    handle
+        .dispatch(r#"{"op":"begin_run","prompt":"otra"}"#)
+        .unwrap();
 }
 
 #[test]
@@ -582,9 +583,11 @@ async fn cancellation_and_provider_failure_are_not_retried() {
         }
     }
     assert_eq!(frame(&mut ws).await["processStatus"], "error");
-    let again = message(&mut ws, &thread, "no repetir").await;
-    assert!(again.iter().any(|v| v["type"] == "error"));
     assert_eq!(seen.lock().unwrap().len(), 1);
+    // Only a new message of the person asks the model again.
+    let again = message(&mut ws, &thread, "sigue").await;
+    assert_eq!(again.last().unwrap()["processStatus"], "done", "{again:?}");
+    assert_eq!(seen.lock().unwrap().len(), 2);
     let other = conversation(&base).await;
     let events = message(&mut ws, &other, "fail").await;
     assert!(
@@ -592,7 +595,7 @@ async fn cancellation_and_provider_failure_are_not_retried() {
             .iter()
             .any(|v| v["error"].as_str().is_some_and(|s| s.contains("HTTP 429")))
     );
-    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert_eq!(seen.lock().unwrap().len(), 3);
     app.shutdown.cancel();
     server.abort();
     provider_task.abort();
@@ -2082,6 +2085,8 @@ struct ScriptFixture {
     finals: Arc<Vec<&'static str>>,
     step: Arc<Mutex<usize>>,
     seen: Arc<Mutex<Vec<String>>>,
+    /// The tools of each request.
+    shown: Arc<Mutex<Vec<Vec<String>>>>,
 }
 impl ScriptFixture {
     fn new(steps: Vec<(&'static str, Value)>) -> Self {
@@ -2090,6 +2095,7 @@ impl ScriptFixture {
             finals: Arc::default(),
             step: Arc::default(),
             seen: Arc::default(),
+            shown: Arc::default(),
         }
     }
     fn saying(mut self, finals: Vec<&'static str>) -> Self {
@@ -2108,6 +2114,10 @@ impl TurnProvider for ScriptFixture {
             .lock()
             .unwrap()
             .push(format!("{:?}", request.messages));
+        self.shown
+            .lock()
+            .unwrap()
+            .push(request.tools.iter().map(|tool| tool.name.clone()).collect());
         let mut step = self.step.lock().unwrap();
         let reply = match self.steps.get(*step) {
             Some((name, arguments)) => {
@@ -2247,6 +2257,177 @@ fn offered(app: &App) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn the_person_takes_the_computer_back_and_the_agent_waits_without_losing_the_approval() {
+    let (app, _home, desktop) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
+    let cancel = hive_agent_core::provider::CancellationToken::new();
+    let get = |app: &App| call(app, Some(&app.token), "GET", "/api/computer/control", json!({})).1;
+    assert_eq!(get(&app)["holder"], "none");
+    let moved = crate::computer::execute(&app, "computer_mouse_move", json!({"x":1,"y":1}), &cancel).await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(get(&app)["holder"], "agent", "Hive has control");
+
+    let (status, taken) = call(&app, Some(&app.token), "POST", "/api/computer/take", json!({}));
+    assert_eq!((status, taken["holder"].as_str(), taken["reason"].as_str()), (200, Some("person"), Some("manual")));
+    let refused = crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
+    assert_eq!(refused["ok"], false);
+    assert!(refused["error"].as_str().unwrap().contains("CONTROL_TAKEN"), "{refused}");
+    assert_eq!(desktop.events().len(), 1, "nothing more reached the screen");
+    // Taking control is not stopping: settings, budget and the stop switch are untouched.
+    assert_eq!(call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1["stopped"], false);
+
+    let (status, given) = call(&app, Some(&app.token), "POST", "/api/computer/give", json!({}));
+    assert_eq!((status, given["holder"].as_str()), (200, Some("agent")), "back to the agent");
+    let clicked = crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
+    assert_eq!(clicked["ok"], true, "{clicked}");
+    assert_eq!(get(&app)["holder"], "agent");
+    // With desktop control off there is nobody to take it from.
+    call(&app, Some(&app.token), "PUT", "/api/computer", json!({"enabled":false}));
+    assert_eq!(get(&app)["holder"], "none");
+}
+
+#[tokio::test]
+async fn the_person_picks_the_monitor_and_the_settings_list_the_detected_ones() {
+    let (app, _home, desktop) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
+    let monitor = |id: &str, x: u32, w: u32, h: u32, primary: bool| hive_agent_core::tools::Monitor {
+        id: id.into(),
+        name: id.into(),
+        x,
+        y: 0,
+        width: w,
+        height: h,
+        pixel_width: w,
+        pixel_height: h,
+        primary,
+    };
+    desktop.set_monitors(vec![
+        monitor("DP-1", 0, 1600, 900, false),
+        monitor("HDMI-1", 1600, 1360, 768, true),
+    ]);
+    let got = call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1;
+    assert_eq!(got["settings"]["screen"], "", "the primary monitor unless the person picks one");
+    assert_eq!(got["monitors"]["selected"], "HDMI-1");
+    let ids: Vec<&str> = got["monitors"]["screens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["DP-1", "HDMI-1"]);
+    assert_eq!(got["monitors"]["screens"][0]["pixel_width"], 1600);
+    // Choosing a monitor rebuilds the tools, so the new desktop must be scripted again.
+    let (status, body) = call(
+        &app,
+        Some(&app.token),
+        "PUT",
+        "/api/computer",
+        json!({"enabled":true,"allow_input":true,"screen":"DP-1"}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["settings"]["screen"], "DP-1");
+    let desktop = app.computer_tools().unwrap().unwrap().attach_scripted_desktop(1, 1);
+    desktop.set_monitors(vec![
+        monitor("DP-1", 0, 1600, 900, false),
+        monitor("HDMI-1", 1600, 1360, 768, true),
+    ]);
+    let got = call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1;
+    assert_eq!(got["monitors"]["selected"], "DP-1");
+    // The agent's clicks land on that monitor only.
+    let cancel = hive_agent_core::provider::CancellationToken::new();
+    let moved = crate::computer::execute(&app, "computer_mouse_move", json!({"x":0,"y":0}), &cancel).await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(desktop.events(), ["move 0 0"]);
+    for bad in [json!({"screen":5}), json!({"screen":"x\u{0}y"})] {
+        assert_eq!(call(&app, Some(&app.token), "PUT", "/api/computer", bad.clone()).0, 400, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn preparing_an_agents_model_answers_at_once_when_there_is_nothing_to_load() {
+    let (app, _home, _) = desktop_app(json!({"enabled":false}), true);
+    let agents = call(&app, Some(&app.token), "GET", "/api/agents", json!({})).1;
+    let id = agents["agents"][0]["id"].as_str().unwrap().to_owned();
+    let (status, got) = call(&app, Some(&app.token), "POST", &format!("/api/agents/{id}/prepare"), json!({}));
+    assert_eq!(status, 200, "{got}");
+    assert_eq!((got["ok"].clone(), got["mounted"].clone()), (json!(true), json!(false)), "{got}");
+    assert!(got["modelId"].is_string(), "it says which model: {got}");
+    let (status, got) = call(&app, Some(&app.token), "POST", "/api/agents/nobody/prepare", json!({}));
+    assert_eq!((status, got["ok"].clone()), (400, json!(false)), "{got}");
+    // Once the gateway has a password, it needs a session like any other route.
+    app.db.col_put("users", "u1", &json!({"id":"u1","name":"Uno","email":"uno@example.com","password_hash":"$2b$04$abcdefghijklmnopqrstuuxDugxrpcpW3csMl3JkYMLtX7yxJF.2."}), PutOptions::default()).unwrap();
+    assert_eq!(call(&app, None, "POST", &format!("/api/agents/{id}/prepare"), json!({})).0, 401);
+}
+
+#[tokio::test]
+async fn the_persons_browser_is_off_by_default_and_its_page_changing_actions_need_approval() {
+    let (app, _home, _) = desktop_app(json!({"enabled":false}), true);
+    let browser_tools = |app: &App| -> Vec<String> {
+        let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
+        config["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str())
+            .filter(|n| n.starts_with("browser_")).map(str::to_owned).collect()
+    };
+    assert!(browser_tools(&app).is_empty(), "off by default");
+    let got = call(&app, Some(&app.token), "GET", "/api/browser", json!({})).1;
+    assert_eq!(got["settings"]["enabled"], false);
+    assert!(got["available"].is_array(), "the installed browsers are listed: {got}");
+    let (status, _) = call(&app, Some(&app.token), "POST", "/api/browser/login", json!({}));
+    assert_eq!(status, 409, "no sign-in window while the browser is off (and nothing is opened)");
+
+    let (status, got) = call(&app, Some(&app.token), "PUT", "/api/browser",
+        json!({"enabled":true,"browser":"brave","allowed_hosts":["www.Example.com","example.com","wikipedia.org"]}));
+    assert_eq!(status, 200, "{got}");
+    assert_eq!(got["settings"]["allowed_hosts"], json!(["example.com","wikipedia.org"]), "normalized, once each");
+    let offered_now = browser_tools(&app);
+    assert_eq!(offered_now.len(), 9, "{offered_now:?}");
+    let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
+    assert_eq!(config["policy"]["image_tools"], json!(["browser_screenshot"]));
+    // Reading the page needs no approval; changing it does, once per conversation.
+    for tool in ["browser_snapshot", "browser_screenshot", "browser_wait"] {
+        assert!(!crate::browser::is_action(tool), "{tool}");
+    }
+    for tool in ["browser_navigate", "browser_click", "browser_type", "browser_press_key", "browser_back", "browser_scroll"] {
+        assert!(crate::browser::is_action(tool), "{tool}");
+    }
+    assert!(!crate::browser::is_action("computer_click"));
+
+    // Without vision, the page is still read as text, but no screenshot is offered.
+    app.db.col_put("models", "openrouter/vendor/model", &json!({"id":"openrouter/vendor/model","provider_id":"openrouter","active":true,"enabled":true,"model_type":"llm"}), PutOptions::default()).unwrap();
+    let blind = browser_tools(&app);
+    assert_eq!(blind.len(), 8);
+    assert!(!blind.contains(&"browser_screenshot".to_string()));
+    // ...and the turn is not refused for naming, as an image tool, a screenshot it was not given.
+    let config: Value = serde_json::from_str(&app.selection().expect("a model without vision still chats").engine_config).unwrap();
+    assert!(
+        !config["policy"]["image_tools"].as_array().is_some_and(|t| t.contains(&json!("browser_screenshot"))),
+        "{}", config["policy"]
+    );
+
+    // Stopping refuses every later action, without touching the browser.
+    let cancel = hive_agent_core::provider::CancellationToken::new();
+    call(&app, Some(&app.token), "POST", "/api/browser/stop", json!({}));
+    let refused = crate::browser::execute(&app, "browser_navigate", json!({"url":"https://example.com"}), &cancel).await;
+    assert_eq!(refused["ok"], false);
+    assert!(refused["error"].as_str().unwrap().contains("stopped"), "{refused}");
+    assert_eq!(call(&app, Some(&app.token), "GET", "/api/browser/live", json!({})).1["stopped"], true);
+    call(&app, Some(&app.token), "POST", "/api/browser/resume", json!({}));
+    // A host outside the list is refused before the browser is even opened.
+    let elsewhere = crate::browser::execute(&app, "browser_navigate", json!({"url":"https://evil.net"}), &cancel).await;
+    assert!(elsewhere["error"].as_str().unwrap().contains("BROWSER_HOST_NOT_ALLOWED"), "{elsewhere}");
+
+    for bad in [json!({"browser":"firefox"}), json!({"allowed_hosts":["https://x.com"]}), json!({"surprise":1}), json!({"max_actions":0})] {
+        assert_eq!(call(&app, Some(&app.token), "PUT", "/api/browser", bad.clone()).0, 400, "{bad}");
+    }
+    // With a password configured the gateway is no longer open: a user's token is not an administrator's.
+    app.db.col_put("users", "u1", &json!({"id":"u1","name":"Uno","email":"uno@example.com","password_hash":"$2b$04$abcdefghijklmnopqrstuuxDugxrpcpW3csMl3JkYMLtX7yxJF.2."}), PutOptions::default()).unwrap();
+    app.db.col_put("users", "u2", &json!({"id":"u2","name":"Otra","email":null,"password_hash":null}), PutOptions::default()).unwrap();
+    let user = issue(&app, "u2");
+    for (method, path) in [("GET", "/api/browser"), ("PUT", "/api/browser"), ("GET", "/api/browser/live"), ("POST", "/api/browser/stop"), ("POST", "/api/browser/open"), ("POST", "/api/browser/login")] {
+        assert_eq!(call(&app, Some(&user), method, path, json!({"enabled":true})).0, 403, "{method} {path}");
+    }
+    call(&app, Some(&app.token), "PUT", "/api/browser", json!({"enabled":false}));
+    assert!(browser_tools(&app).is_empty());
+}
+
+#[tokio::test]
 async fn desktop_control_is_off_by_default_needs_vision_and_follows_the_switches() {
     let (app, _home, _) = desktop_app(json!({"enabled":false}), true);
     assert!(
@@ -2332,6 +2513,9 @@ async fn desktop_control_is_off_by_default_needs_vision_and_follows_the_switches
         ("PUT", "/api/computer"),
         ("POST", "/api/computer/stop"),
         ("POST", "/api/computer/resume"),
+        ("GET", "/api/computer/control"),
+        ("POST", "/api/computer/take"),
+        ("POST", "/api/computer/give"),
     ] {
         assert_eq!(
             call(&app, Some(&user), method, path, json!({"enabled":true})).0,
@@ -6429,6 +6613,28 @@ fn desktop_views_read_and_write_canonical_settings_without_exposing_secrets() {
         app.db.col_get("agents", id).unwrap().unwrap().doc["system_prompt"],
         "Comprueba"
     );
+    // Its engine changes as a pair, and only to an enabled language model of that provider.
+    for refused in [
+        json!({"providerId":"openrouter"}),
+        json!({"modelId":"openrouter/vendor/model"}),
+        json!({"providerId":"openrouter","modelId":"no-such-model"}),
+        json!({"providerId":"other","modelId":"openrouter/vendor/model"}),
+    ] {
+        assert_eq!(edit("PUT", &format!("/api/agents/{id}"), refused.clone()).0, 400, "{refused}");
+    }
+    assert_eq!(
+        edit(
+            "PUT",
+            &format!("/api/agents/{id}"),
+            json!({"providerId":"openrouter","modelId":"openrouter/vendor/model"})
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        app.db.col_get("agents", id).unwrap().unwrap().doc["model_id"],
+        "openrouter/vendor/model"
+    );
     assert_eq!(
         edit(
             "PATCH",
@@ -8889,7 +9095,8 @@ async fn tool_provider() -> (String, tokio::task::JoinHandle<()>) {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|m| m["role"] == "tool");
+                    // An earlier turn is only its question and its answer: what its tools returned is not resent.
+                    .any(|m| m["role"] == "tool" || m["content"] == "Listo");
                 let chunks = if has_result {
                     vec![
                         json!({"choices":[{"index":0,"delta":{"content":"Listo"},"finish_reason":null}]}),
@@ -12530,7 +12737,6 @@ async fn a_telegram_document_is_saved_in_the_agents_folder_and_the_agent_is_told
             "falta {expected} en {names:?}"
         );
     }
-    assert!(!names.iter().any(|n| n == "office_write_docx"));
 
     // Telegram does not let a bot download more than 20 MB: said so, and the model is not asked.
     let asked = llm_seen.lock().unwrap().len();
@@ -13127,6 +13333,7 @@ async fn send_file_in_the_apps_own_chat_emits_a_file_frame_instead_of_calling_a_
         depth: 0,
         objective_id: String::new(),
         attachments: vec![],
+        groups: Default::default(),
     };
     let (output, mut rx) = mpsc::channel(4);
     let result = run_document_tool(
@@ -13624,4 +13831,502 @@ async fn a_turn_is_persisted_as_a_run_with_its_traces_and_readable_through_the_r
     );
     app.shutdown.cancel();
     let _ = supervisor.await;
+}
+
+/// Refuses (HTTP 4xx) or breaks (unknown outcome) the first request, then answers.
+struct FailsFirst {
+    failure: Mutex<Option<hive_agent_core::Error>>,
+}
+struct FailingStream(Mutex<Option<hive_agent_core::Error>>, FixtureStream);
+impl TurnStream for FailingStream {
+    async fn next(&self) -> Result<Option<ModelEvent>> {
+        let failure = self.0.lock().unwrap().take();
+        match failure {
+            Some(error) => Err(error.into()),
+            None => self.1.next().await,
+        }
+    }
+    fn cancel(&self) {}
+}
+impl TurnProvider for FailsFirst {
+    type Stream = FailingStream;
+    type Child = FixtureProvider;
+    fn child(&self, _: NativeProvider) -> Self::Child {
+        unreachable!()
+    }
+    fn start(&self, request: ModelRequest) -> Self::Stream {
+        let answer = FixtureProvider {
+            requests: Default::default(),
+            stall: false,
+        };
+        FailingStream(
+            Mutex::new(self.failure.lock().unwrap().take()),
+            answer.start(request),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable() {
+    use hive_agent_core::Error;
+    for failure in [
+        Error::ProviderRefused("HTTP 400".into()),
+        Error::Provider("HTTP 502".into()),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), "http://127.0.0.1:9/v1");
+        let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+        let created = route(
+            &app,
+            Request::post("/api/conversations")
+                .body(b"{}".to_vec())
+                .unwrap(),
+        )
+        .unwrap()
+        .1;
+        let id = created["conversation"]["id"].as_str().unwrap().to_owned();
+        let provider = Arc::new(FailsFirst {
+            failure: Mutex::new(Some(failure)),
+        });
+        let turn = |text: &str| {
+            let selection = app.selection().unwrap();
+            let handle = app.session(&id, &selection).unwrap();
+            let (output, rx) = mpsc::channel(64);
+            let (app, id, text) = (app.clone(), id.clone(), text.to_owned());
+            let provider = FailsFirst {
+                failure: Mutex::new(provider.failure.lock().unwrap().take()),
+            };
+            async move {
+                let _rx = rx;
+                drive_turn(app, handle, provider, &id, text, output, CancellationToken::new()).await
+            }
+        };
+        let history = || {
+            let query = format!("/api/chat/history?threadId={}", id.replace('/', "%2F"));
+            route(&app, Request::get(query).body(vec![]).unwrap()).unwrap().1
+        };
+        let error = turn("hola").await.unwrap_err().to_string();
+        assert!(error.starts_with("PROVIDER_ERROR: HTTP"), "{error}");
+        let after = history();
+        assert_eq!(after["canContinue"], true, "{after}");
+        assert!(after["lastFailure"].as_str().unwrap().contains("HTTP"));
+        turn("otra vez").await.unwrap();
+        let after = history();
+        assert_eq!(after["canContinue"], true);
+        assert!(after["lastFailure"].is_null());
+    }
+}
+
+/// Asks for the same tool again and again until the person writes something else.
+struct LoopingProvider;
+impl TurnProvider for LoopingProvider {
+    type Stream = FixtureStream;
+    type Child = FixtureProvider;
+    fn child(&self, _: NativeProvider) -> Self::Child {
+        unreachable!()
+    }
+    fn start(&self, request: ModelRequest) -> Self::Stream {
+        let last = request.messages.iter().rev().find(|m| m.role == "user");
+        let reply = if last.and_then(|m| m.content.as_deref()) == Some("sigue") {
+            json!({"content":"Sigo aquí","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1}})
+        } else {
+            let id = format!("c{}", request.messages.len());
+            json!({"content":null,"tool_calls":[{"id":id,"name":"task_delegate","arguments":{"worker_id":"nadie","task_description":"x","mode":"sync"}}],
+                "usage":{"input_tokens":1,"output_tokens":1}})
+        };
+        FixtureStream {
+            stall: false,
+            events: Mutex::new(
+                [ModelEvent::Reply {
+                    reply: serde_json::from_value(reply).unwrap(),
+                }]
+                .into(),
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_turn_stopped_by_a_limit_says_why_and_the_next_message_goes_on() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    seed_worker(&app);
+    let created = route(
+        &app,
+        Request::post("/api/conversations")
+            .body(b"{}".to_vec())
+            .unwrap(),
+    )
+    .unwrap()
+    .1;
+    let id = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let query = format!("/api/chat/history?threadId={}", id.replace('/', "%2F"));
+    let turn = |text: &str| {
+        let handle = app.session(&id, &app.selection().unwrap()).unwrap();
+        let (output, mut rx) = mpsc::channel(64);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let (app, id, text) = (app.clone(), id.clone(), text.to_owned());
+        async move {
+            drive_turn(app, handle, LoopingProvider, &id, text, output, CancellationToken::new()).await
+        }
+    };
+    let error = turn("empieza").await.unwrap_err().to_string();
+    assert!(error.contains("repetía la misma acción"), "{error}");
+    // As after closing and opening the app: the stopped state is read back from storage.
+    app.sessions.lock().unwrap().clear();
+    let history = || {
+        route(&app, Request::get(&query).body(vec![]).unwrap())
+            .unwrap()
+            .1
+    };
+    assert_eq!(history()["canContinue"], true);
+    assert!(history()["lastFailure"].is_string());
+    turn("sigue").await.unwrap();
+    assert_eq!(history()["canContinue"], true);
+    assert!(history()["lastFailure"].is_null());
+}
+
+#[tokio::test]
+async fn stopping_while_the_model_answers_or_losing_the_process_leaves_the_conversation_usable() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let created = route(
+        &app,
+        Request::post("/api/conversations")
+            .body(b"{}".to_vec())
+            .unwrap(),
+    )
+    .unwrap()
+    .1;
+    let id = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let turn = |stall: bool, cancel: CancellationToken| {
+        let handle = app.session(&id, &app.selection().unwrap()).unwrap();
+        let (output, mut rx) = mpsc::channel(64);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let provider = FixtureProvider {
+            requests: requests.clone(),
+            stall,
+        };
+        let (app, id) = (app.clone(), id.clone());
+        async move { drive_turn(app, handle, provider, &id, "hola".into(), output, cancel).await }
+    };
+    let can_continue = || {
+        let query = format!("/api/chat/history?threadId={}", id.replace('/', "%2F"));
+        route(&app, Request::get(query).body(vec![]).unwrap())
+            .unwrap()
+            .1["canContinue"]
+            == true
+    };
+    // The person presses stop.
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stopper.cancel();
+    });
+    assert!(turn(true, cancel).await.is_err());
+    assert!(can_continue());
+    turn(false, CancellationToken::new()).await.unwrap();
+    // The process dies while the model answers; another one opens the same data.
+    let _ = tokio::time::timeout(
+        Duration::from_millis(300),
+        turn(true, CancellationToken::new()),
+    )
+    .await;
+    assert!(!can_continue());
+    app.sessions.lock().unwrap().clear();
+    assert!(can_continue());
+    turn(false, CancellationToken::new()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_turn_brings_from_hivedb_only_the_old_message_it_needs_and_no_old_tool_results() {
+    let (app, _home, _) = desktop_app(json!({"enabled":true}), true);
+    let created = call(&app, Some(&app.token), "POST", "/api/conversations", json!({})).1;
+    let id = created["conversation"]["id"].as_str().unwrap().to_owned();
+    let mut said = vec![(
+        "user",
+        "La clave del portón de la finca es girasol amarillo".to_owned(),
+    )];
+    for n in 0..12 {
+        said.push(("assistant", format!("Respuesta de relleno número {n} sobre facturas")));
+        said.push(("user", format!("Pregunta de relleno número {n} sobre inventario")));
+    }
+    said.push(("assistant", "Anotado todo".into()));
+    for (n, (role, text)) in said.into_iter().enumerate() {
+        record(app.clone(), id.clone(), format!("seed:{n}"), role, text)
+            .await
+            .unwrap();
+    }
+    let turn = |text: &'static str, fixture: ScriptFixture| {
+        let handle = app.session(&id, &app.selection().unwrap()).unwrap();
+        let (output, mut rx) = mpsc::channel(64);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let (app, id) = (app.clone(), id.clone());
+        async move {
+            drive_turn(app, handle, fixture.clone(), &id, text.into(), output, CancellationToken::new())
+                .await
+                .unwrap();
+            fixture.seen.lock().unwrap().clone()
+        }
+    };
+    let seen = turn(
+        "¿Cuál era la clave del portón de la finca?",
+        ScriptFixture::new(vec![("computer_screenshot", json!({}))]),
+    )
+    .await;
+    assert_eq!(seen.len(), 2);
+    for request in &seen {
+        assert!(request.contains("MENSAJES ANTERIORES RELEVANTES"), "{request}");
+        assert!(request.contains("girasol amarillo"));
+        assert!(!request.contains("Pregunta de relleno número 0 "));
+        assert!(request.contains("Pregunta de relleno número 11 "));
+    }
+    assert!(seen[1].contains(r#"role: "tool""#));
+    // The next turn sees what was asked and answered, not the steps in between.
+    let seen = turn("Gracias", ScriptFixture::new(vec![])).await;
+    assert!(seen[0].contains("¿Cuál era la clave"));
+    assert!(!seen[0].contains(r#"role: "tool""#));
+    assert!(!seen[0].contains("MENSAJES ANTERIORES RELEVANTES"));
+}
+
+#[test]
+fn searching_brings_the_tools_of_what_was_asked_for_with_how_to_use_them() {
+    let (app, _home, _) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
+    call(&app, Some(&app.token), "PUT", "/api/browser", json!({"enabled":true}));
+    let groups = app.selection().unwrap().groups;
+    let search = |query: &str| crate::capabilities::search(&app, &groups, query).unwrap();
+    for (query, tool, other) in [
+        ("navegador", "browser_click", "computer_click"),
+        ("abrir una página y hacer clic", "browser_navigate", "computer_key"),
+        ("buscar en internet", "web_search", "computer_click"),
+        ("captura de pantalla del escritorio", "computer_screenshot", "web_fetch"),
+        ("formulario en el panel", "a2ui_create_surface", "computer_click"),
+        ("web_fetch", "web_fetch", "computer_click"),
+    ] {
+        let (result, names) = search(query);
+        assert!(names.iter().any(|n| n == tool), "{query}: {names:?}");
+        assert!(!names.iter().any(|n| n == other), "{query}: {names:?}");
+        assert!(!result["instructions"].as_str().unwrap().is_empty());
+    }
+    let (result, names) = search("zzzqqq");
+    assert!(names.is_empty());
+    assert!(result["capabilities"].as_array().unwrap().len() >= 4);
+}
+
+#[tokio::test]
+async fn the_coordinator_starts_with_the_basic_tools_and_gets_the_rest_by_searching() {
+    let (app, _home, _) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
+    let steps = vec![
+        ("search_knowledge", json!({"query":"captura de pantalla del escritorio"})),
+        ("computer_screenshot", json!({})),
+    ];
+    let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
+    result.unwrap();
+    let shown = fixture.shown.lock().unwrap().clone();
+    assert_eq!(shown[0], ["save_note", "calculate", "search_knowledge"]);
+    assert!(shown[1].contains(&"computer_screenshot".to_owned()), "{:?}", shown[1]);
+    assert!(!shown[1].contains(&"web_search".to_owned()));
+    assert_eq!(shown[2], shown[1]);
+    // The next turn starts again with the basics.
+    let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
+    let system = config["system"].as_str().unwrap();
+    assert!(system.contains("CAPACIDADES QUE PUEDES DESCUBRIR") && system.contains("no hay especialistas"));
+    assert!(!system.contains("computer_wait"), "the guides come with the search");
+}
+
+#[test]
+fn a_specialist_has_the_fixed_tools_of_its_list_and_does_not_search() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    seed_worker(&app);
+    let names = |agent: &str| -> Vec<String> {
+        let config: Value = serde_json::from_str(&app.selection_for_agent(agent).unwrap().engine_config).unwrap();
+        config["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let change = |id: &str, field: &str, value: Value| {
+        let mut row = app.db.col_get("agents", id).unwrap().unwrap().doc;
+        row[field] = value;
+        app.db.col_put("agents", id, &row, PutOptions::default()).unwrap();
+    };
+    let coordinator = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
+    let worker = config::docs(&app.db, "agents").unwrap().iter()
+        .find(|a| a["role"] == "worker").unwrap()["id"].as_str().unwrap().to_owned();
+    assert!(names(&worker).is_empty());
+    change(&worker, "tool_allowlist_json", json!("[\"web_search\",\"web_fetch\"]"));
+    let mut web = names(&worker);
+    web.sort();
+    assert_eq!(web, ["calculate", "web_fetch", "web_search"]);
+    change(&worker, "tool_allowlist_json", json!("[\"fs_*\"]"));
+    assert!(names(&worker).is_empty(), "nobody has a folder");
+    change(&coordinator, "workspace", json!(folder.path()));
+    assert_eq!(names(&worker).len(), 9, "it works in the coordinator's folder");
+}
+
+/// An app whose coordinator has a folder, many tools and the specialist `w1`, who works with files.
+fn helped_app() -> (Arc<App>, tempfile::TempDir, tempfile::TempDir) {
+    let (app, home, _) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.txt"), "hola").unwrap();
+    seed_worker(&app);
+    let change = |id: &str, field: &str, value: Value| {
+        let mut row = app.db.col_get("agents", id).unwrap().unwrap().doc;
+        row[field] = value;
+        app.db.col_put("agents", id, &row, PutOptions::default()).unwrap();
+    };
+    let coordinator = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
+    change(&coordinator, "workspace", json!(folder.path()));
+    change("w1", "tool_allowlist_json", json!("[\"fs_*\"]"));
+    (app, home, folder)
+}
+fn system_of(app: &App) -> String {
+    let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
+    config["system"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_specialist_is_offered_only_when_the_coordinator_is_stuck_and_takes_over_once_knowing_what_was_done() {
+    let (app, _home, _folder) = helped_app();
+    let delegate = || ("task_delegate", json!({"worker_id":"w1","task_description":"Lee el archivo bueno"}));
+    let steps = vec![
+        ("fs_read", json!({"path":"x1.txt"})),
+        ("fs_read", json!({"path":"x2.txt"})),
+        ("fs_read", json!({"path":"x3.txt"})),
+        delegate(),
+        ("fs_read", json!({"path":"a.txt"})), // the specialist
+        ("fs_list", json!({"path":"."})),     // the specialist
+    ];
+    let mut fixture = ScriptFixture::new(steps);
+    fixture.finals = Arc::new(vec!["El archivo dice hola", "listo"]);
+    let thread = conversation_of(&app);
+    let (result, fixture, _) = script_turn_with(&app, &thread, fixture, vec![]).await;
+    result.unwrap();
+    let shown = fixture.shown.lock().unwrap().clone();
+    let seen = fixture.seen.lock().unwrap().clone();
+    let has = |i: usize| shown[i].iter().any(|name| name == "task_delegate");
+    assert_eq!((0..shown.len()).map(has).collect::<Vec<_>>(), [false, false, false, true, false, false, false, false]);
+    assert!(seen[3].contains("TE HAS ATASCADO") && seen[3].contains("w1: Analista"));
+    // The specialist: its fixed tools and what was already tried.
+    assert_eq!(shown[4].len(), 9);
+    assert!(seen[4].contains("Lee el archivo bueno") && seen[4].contains("RELEVO: lo que") && seen[4].contains("x3.txt"));
+    assert!(seen[7].contains("RELEVO HECHO") && seen[7].contains("El archivo dice hola"));
+}
+
+#[tokio::test]
+async fn a_second_handover_is_refused_and_a_specialist_that_runs_out_of_steps_does_not_end_the_turn() {
+    let (app, _home, _folder) = helped_app();
+    let delegate = || ("task_delegate", json!({"worker_id":"w1","task_description":"Lee a.txt"}));
+    let read = || ("fs_read", json!({"path":"a.txt"}));
+    // The specialist repeats itself until its limit; the coordinator insists on delegating and then ends.
+    let steps = vec![("search_knowledge", json!({"query":"especialista"})), delegate(), read(), read(), delegate()];
+    let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
+    result.unwrap();
+    let shown = fixture.shown.lock().unwrap().clone();
+    let seen = fixture.seen.lock().unwrap().clone();
+    assert!(!shown[0].iter().any(|n| n == "task_delegate") && shown[1].iter().any(|n| n == "task_delegate"));
+    assert!(seen[4].contains("no terminó") && seen[4].contains("repetía la misma acción"), "{}", seen[4]);
+    assert!(seen[5].contains("RELAY_USED"));
+}
+
+#[tokio::test]
+async fn the_person_can_ask_for_specialists_or_have_them_always_first() {
+    let (app, _home, _folder) = helped_app();
+    let groups = app.selection().unwrap().groups;
+    let asks = |text: &str| crate::capabilities::asks_for_help(&groups, &["Analista".into()], text);
+    assert!(asks("Pásaselo a un especialista") && asks("que lo mire el analista") && !asks("hola"));
+    assert!(system_of(&app).contains("CÓMO TRABAJAS AHORA"));
+    let (status, _) = call(&app, Some(&app.token), "POST", "/api/tools/task_delegate/toggle", json!({"active":true,"mode":"always"}));
+    if status == 404 {
+        app.db.col_put("tools", "task_delegate", &json!({"id":"task_delegate","enabled":true,"active":true,"mode":"always"}), PutOptions::default()).unwrap();
+    }
+    let (result, fixture, _) = script_turn(&app, vec![], vec![]).await;
+    result.unwrap();
+    assert!(fixture.shown.lock().unwrap()[0].iter().any(|name| name == "task_delegate"));
+    assert!(system_of(&app).contains("Especialistas disponibles en HiveDB"));
+}
+
+#[test]
+fn a_specialist_without_any_of_its_tools_is_not_offered() {
+    let (app, _home, _folder) = helped_app();
+    let offered = || {
+        let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
+        config["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "task_delegate")
+    };
+    assert!(offered());
+    let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
+    row["tool_allowlist_json"] = json!("[\"api_request\"]");
+    app.db.col_put("agents", "w1", &row, PutOptions::default()).unwrap();
+    assert!(!offered());
+    assert!(system_of(&app).contains("no hay especialistas"));
+}
+
+#[tokio::test]
+async fn sums_are_made_by_tools_that_are_at_hand_or_come_with_files_and_documents() {
+    let (app, _home, folder) = helped_app();
+    std::fs::write(folder.path().join("v.csv"), "zona;n\nA;1,5\nA;2,25\n").unwrap();
+    let steps = vec![
+        ("calculate", json!({"expressions":["0.1+0.2"]})),
+        ("search_knowledge", json!({"query":"excel"})),
+        ("fs_query_table", json!({"files":["v.csv"],"group_by":["zona"],"totals":[{"op":"sum","column":"n"}]})),
+    ];
+    let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
+    result.unwrap();
+    let shown = fixture.shown.lock().unwrap().clone();
+    let seen = fixture.seen.lock().unwrap().clone();
+    let has = |i: usize, tool: &str| shown[i].iter().any(|name| name == tool);
+    assert!(has(0, "calculate") && !has(0, "fs_query_table"));
+    assert!(has(2, "fs_query_table") && has(2, "fs_extract_text") && has(2, "office_write_xlsx"));
+    assert!(seen[1].contains("0.3") && seen[3].contains("3.75"), "{}", seen[3]);
+    // A specialist that may read files may add them up.
+    let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
+    row["tool_allowlist_json"] = json!("[\"fs_read\"]");
+    app.db.col_put("agents", "w1", &row, PutOptions::default()).unwrap();
+    let user = app.selection().unwrap().user;
+    let config: Value = serde_json::from_str(&app.selection_for_user_agent(&user, "w1").unwrap().engine_config).unwrap();
+    let names: Vec<&str> = config["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert_eq!(names, ["fs_read", "fs_query_table", "fs_extract_text", "calculate"]);
+}
+
+#[test]
+fn the_coordinator_gets_the_current_instructions_unless_the_person_wrote_theirs() {
+    let (app, _home, _folder) = helped_app();
+    let id = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
+    let prompt = |text: Option<&str>| {
+        let mut row = app.db.col_get("agents", &id).unwrap().unwrap().doc;
+        if let Some(text) = text {
+            row["system_prompt"] = json!(text);
+            app.db.col_put("agents", &id, &row, PutOptions::default()).unwrap();
+            crate::coordinator::update_prompts(&app).unwrap();
+            row = app.db.col_get("agents", &id).unwrap().unwrap().doc;
+        }
+        row["system_prompt"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(prompt(Some("Soy de la persona")), "Soy de la persona");
+    assert_eq!(prompt(Some("")), crate::coordinator::PROMPT.trim());
+    // A specialist keeps its own, even an empty one.
+    let worker = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
+    crate::coordinator::update_prompts(&app).unwrap();
+    assert_eq!(app.db.col_get("agents", "w1").unwrap().unwrap().doc, worker);
+}
+
+#[tokio::test]
+async fn a_saved_note_is_in_front_of_the_model_on_later_turns_of_that_conversation_only() {
+    let (app, _home, _folder) = helped_app();
+    let thread = conversation_of(&app);
+    let save = vec![("save_note", json!({"key":"clave","value":"girasol-7"}))];
+    script_turn_in(&app, &thread, save, vec![]).await.0.unwrap();
+    let (_, later, _) = script_turn_in(&app, &thread, vec![], vec![]).await;
+    assert!(later.seen.lock().unwrap()[0].contains("- clave: girasol-7"));
+    let (_, other, _) = script_turn(&app, vec![], vec![]).await;
+    assert!(!other.seen.lock().unwrap()[0].contains("girasol-7"));
+    let (_, notes) = call(&app, Some(&app.token), "GET", "/api/notes", json!({}));
+    assert_eq!(notes["notes"][0]["value"], "girasol-7");
+}
+fn conversation_of(app: &Arc<App>) -> String {
+    call(app, Some(&app.token), "POST", "/api/conversations", json!({})).1["conversation"]["id"].as_str().unwrap().to_owned()
 }

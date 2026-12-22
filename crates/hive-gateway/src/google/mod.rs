@@ -33,23 +33,6 @@ pub(crate) fn agent_allows(agent: &Value, tool: &str) -> bool {
     })
 }
 
-/// The Google tools a specialist (depth > 0) is offered: those its allowlist names, for the services connected now.
-pub(crate) fn worker_specs(app: &App, user: &str, agent: &Value) -> Vec<Value> {
-    specs(&connected_services(app, user))
-        .into_iter()
-        .filter(|t| t["name"].as_str().is_some_and(|n| agent_allows(agent, n)))
-        .filter(|t| {
-            t["name"].as_str().is_some_and(|n| {
-                app.db
-                    .col_get("tools", n)
-                    .ok()
-                    .flatten()
-                    .is_none_or(|r| r.doc["enabled"] != false)
-            })
-        })
-        .collect()
-}
-
 /// The names of the Google tools.
 pub(crate) fn tool_names() -> Vec<&'static str> {
     tools::NAMES.iter().map(|(n, _)| *n).collect()

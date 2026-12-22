@@ -1,4 +1,5 @@
 //! Bounded local HTTP/1.1 adapter. One request per connection; no browser origins.
+use crate::capabilities::Help;
 use crate::{
     Result,
     activity::{self, Progress},
@@ -430,6 +431,9 @@ fn route(app: &App, req: Request<Vec<u8>>) -> Result<(u16, Value)> {
         return Ok(response);
     }
     if let Some(response) = crate::computer::route(app, method, path, req.body())? {
+        return Ok(response);
+    }
+    if let Some(response) = crate::browser::route(app, method, path, req.body())? {
         return Ok(response);
     }
     if let Some(response) = crate::oracle::route(app, method, path, req.body())? {
@@ -1280,6 +1284,8 @@ struct RunContext {
     objective_id: String,
     /// Pictures that came with the message (from a channel), as attachment objects.
     attachments: Vec<Value>,
+    /// What the agent can use, for `search_knowledge`.
+    groups: Arc<Vec<crate::capabilities::Group>>,
 }
 
 /// What the activity line says while a document tool runs, when it worked and when it did not.
@@ -1289,6 +1295,11 @@ fn document_labels(tool: &str) -> (&'static str, &'static str, &'static str) {
             "Enviando un archivo",
             "Archivo enviado",
             "No se pudo enviar el archivo",
+        ),
+        name if name.starts_with("office_write_") => (
+            "Creando un documento",
+            "Documento creado",
+            "No se pudo crear el documento",
         ),
         name if name.starts_with("office_edit_") => (
             "Editando un documento",
@@ -1389,7 +1400,7 @@ async fn run_document_tool(
     message: &str,
     cancel: &CancellationToken,
 ) -> Value {
-    let Some(folder) = crate::documents::folder_of(&context.actor) else {
+    let Some(folder) = crate::work::folder_for(app, &context.actor) else {
         return json!({"ok":false,"error":"la carpeta de trabajo del agente no está configurada"});
     };
     if name == crate::documents::SEND {
@@ -1427,7 +1438,7 @@ async fn drive_turn<P: TurnProvider>(
 ) -> Result<()> {
     let db = app.clone();
     let thread_id = thread.to_owned();
-    let (actor, policy, provider_id, model_id, attachments, unseen) =
+    let (actor, policy, provider_id, model_id, attachments, unseen, groups) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             // Pictures a channel left for this turn: taken first, so they never wait for a later one.
             let taken = db
@@ -1453,7 +1464,9 @@ async fn drive_turn<P: TurnProvider>(
             let policy = crate::oracle::with_review_budget(
                 config::with_computer_budget(
                     config::turn_policy(&actor, workers)?,
-                    db.computer_extra_calls(),
+                    db.computer_extra_calls()
+                        .saturating_add(db.browser_extra_calls())
+                        .saturating_add(crate::work::EXTRA_CALLS),
                 ),
                 db.oracle_corrections(),
             );
@@ -1474,6 +1487,7 @@ async fn drive_turn<P: TurnProvider>(
                 selected.model_id,
                 attachments,
                 unseen,
+                selected.groups,
             ))
         })
         .await??;
@@ -1509,6 +1523,7 @@ async fn drive_turn<P: TurnProvider>(
         depth: 0,
         objective_id,
         attachments,
+        groups,
     };
     let root_id = context.objective_id.clone();
     let run_thread = context.thread.clone();
@@ -1517,9 +1532,14 @@ async fn drive_turn<P: TurnProvider>(
         .and(context.actor["max_iterations"].as_u64())
         .unwrap_or(10);
     crate::runs::begin(&app, &run_thread, &context.actor, run_max);
+    // A limit stopped the last turn (nothing was left half done) and the person writes again: go on from there.
+    let last = dispatch(&handle, json!({"op":"frame"})).await?;
+    if last["action"]["type"] == "stopped" && last["operation"].is_null() {
+        dispatch(&handle, json!({"op":"reopen_stopped"})).await?;
+    }
     let result = run_engine(
         app.clone(),
-        handle,
+        handle.clone(),
         provider,
         context,
         prompt,
@@ -1532,7 +1552,12 @@ async fn drive_turn<P: TurnProvider>(
         (Err(e), false) => crate::runs::finish(&app, &run_thread, "failed", Some(&e.to_string())),
         (Ok(_), false) => crate::runs::finish(&app, &run_thread, "completed", None),
     }
-    if cancel.is_cancelled() {
+    // A failed turn whose run was dropped (the provider refused it) leaves no one to finish its objective.
+    let dropped = result.is_err()
+        && dispatch(&handle, json!({"op":"frame"}))
+            .await
+            .is_ok_and(|frame| matches!(frame["action"]["type"].as_str(), Some("idle" | "complete")));
+    if cancel.is_cancelled() || dropped {
         tokio::task::spawn_blocking(move || -> Result<()> {
             app.store_handle(&turn_user)?
                 .objective_command(&root_id, r#"{"op":"cancel"}"#)?;
@@ -1609,6 +1634,17 @@ fn session_approval(
                 "Control del escritorio: al aprobar, el asistente podrá usar el ratón y el teclado en esta conversación durante {minutes} minutos"
             ),
             grant: Box::new(move || host.computer_grant(&user, &thread)),
+        });
+    }
+    if crate::browser::is_action(&call.name) {
+        let minutes = app.browser_settings().map_or(10, |s| s.session_minutes);
+        let host = app.clone();
+        return Some(SessionApproval {
+            live: app.browser_grant_live(&user, &thread),
+            reason: format!(
+                "Navegador: al aprobar, el asistente podrá abrir páginas, hacer clic y escribir en tu navegador (en la ventana de Hive, con las sesiones que iniciaste en ella) en esta conversación durante {minutes} minutos"
+            ),
+            grant: Box::new(move || host.browser_grant(&user, &thread)),
         });
     }
     if call.name == crate::ocr::TOOL {
@@ -1908,6 +1944,7 @@ fn run_engine<P: TurnProvider>(
             task: prompt.chars().take(160).collect(),
             parent: context.parent.clone(),
         };
+        let settling = handle.clone();
         let result = run_loop(
             app,
             handle,
@@ -1921,6 +1958,9 @@ fn run_engine<P: TurnProvider>(
         )
         .await;
         if let Err(error) = &result {
+            // Close the turn keeping what it did, so the person can go on writing here. The SDK refuses with a
+            // tool in flight (it may have acted) and does nothing if the turn was already closed.
+            let _ = dispatch(&settling, json!({"op":"settle_run"})).await;
             eprintln!(
                 "[Hive Agent] {}",
                 json!({"event":"run_failed","agent_id":progress.agent,
@@ -1995,6 +2035,34 @@ async fn run_loop<P: TurnProvider>(
     let mut evidence: Vec<Value> = vec![];
     // Pictures the tools handed to the person this turn: saved with the answer so a reload still shows them.
     let mut turn_images: Vec<Value> = vec![];
+    let host = app.clone();
+    let (provider_id, model_id) = (context.provider_id.clone(), context.model_id.clone());
+    let window =
+        tokio::task::spawn_blocking(move || config::window_of(&host.db, &provider_id, &model_id))
+            .await??;
+    let mut tokens_per_byte = crate::context_fit::FIRST_GUESS;
+    // Where this turn starts in the session, and what HiveDB brought back for it: both fixed at its first step.
+    let mut turn: Option<(usize, Option<String>)> = None;
+    // Tools found by `search_knowledge` so far in this turn.
+    let mut found: std::collections::HashSet<String> = Default::default();
+    // Specialists as a help: when they are offered, and what was done so far for the one that takes over.
+    let helpers = context.depth == 0 && crate::capabilities::helpers(&context.groups).is_some();
+    let mut help = Help::Search;
+    let mut report = crate::stuck::Report::default();
+    if helpers {
+        let (host, user) = (app.clone(), context.user.clone());
+        let names = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+            Ok(config::docs(&host.db, "agents")?
+                .iter()
+                .filter(|agent| config::enabled_worker(agent, &user))
+                .filter_map(|agent| agent["name"].as_str().map(str::to_owned))
+                .collect())
+        })
+        .await??;
+        if crate::capabilities::asks_for_help(&context.groups, &names, &prompt_for_review) {
+            help = Help::Asked;
+        }
+    }
     let mut corrections = 0u32;
     let mut draft: Option<String> = None;
     let mut request_text = prompt_for_review;
@@ -2007,10 +2075,77 @@ async fn run_loop<P: TurnProvider>(
                 }
                 frame = dispatch(&handle, json!({"op":"claim"})).await?;
                 // SessionStore reserves the root permit atomically with this claim.
-                let Action::Model { request } = serde_json::from_value(frame["action"].clone())?
+                let Action::Model { mut request } = serde_json::from_value(frame["action"].clone())?
                 else {
                     continue;
                 };
+                if turn.is_none()
+                    && let Some(question) = crate::turn_context::question(&request.messages)
+                {
+                    let mut recalled = None;
+                    if context.depth == 0 {
+                        let kept = crate::turn_context::kept_texts(&request.messages, question);
+                        let (host, thread) = (app.clone(), context.thread.clone());
+                        let asked = request_text.clone();
+                        let (notes_app, notes_thread) = (app.clone(), context.thread.clone());
+                        let notes = tokio::task::spawn_blocking(move || {
+                            crate::notes::section(&notes_app, &notes_thread).unwrap_or_default()
+                        })
+                        .await?;
+                        // A help, never a condition: without the search the turn goes on with its latest texts.
+                        recalled = tokio::task::spawn_blocking(move || {
+                            crate::turn_context::recall(&host, &thread, &asked, &kept).unwrap_or_else(
+                                |error| {
+                                    eprintln!("[Hive Agent] búsqueda de mensajes anteriores: {error}");
+                                    None
+                                },
+                            )
+                        })
+                        .await?;
+                        if let Some(notes) = notes {
+                            recalled = Some(match recalled {
+                                Some(recalled) => format!("{notes}\n\n{recalled}"),
+                                None => notes,
+                            });
+                        }
+                    }
+                    turn = Some((question, recalled));
+                }
+                if let Some((question, _)) = &turn
+                    && helpers
+                {
+                    report = crate::stuck::read(request.messages.get(*question..).unwrap_or_default());
+                    help = match (help, report.why) {
+                        (Help::Asked, _) => Help::Asked,
+                        _ if report.delegated => Help::Used,
+                        (Help::Search, Some(why)) => {
+                            output
+                                .send(
+                                    progress
+                                        .emit(
+                                            "stuck",
+                                            "tool_result",
+                                            "thinking",
+                                            "running",
+                                            "Atasco detectado: puede pedir relevo a un especialista",
+                                            Some(why.to_owned()),
+                                        )
+                                        .await?,
+                                )
+                                .await?;
+                            Help::Stuck(why)
+                        }
+                        (help, _) => help,
+                    };
+                }
+                if let Some((question, recalled)) = &turn {
+                    crate::turn_context::compile(&mut request, *question, recalled.as_deref());
+                }
+                crate::capabilities::show(&mut request, &context.groups, &found, help);
+                if let Some(window) = window {
+                    crate::context_fit::fit(&mut request, window, tokens_per_byte);
+                }
+                let sent = crate::context_fit::estimate(&request, 1.0);
                 let max_output_tokens = request.max_output_tokens.unwrap_or_default();
                 let execution_id = config::string(&frame["operation"], "execution_id")?.to_owned();
                 let measured_model = if request.model
@@ -2027,7 +2162,17 @@ async fn run_loop<P: TurnProvider>(
                     let event = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {stream.cancel();return Err("Turno cancelado; la operación queda pendiente de reconciliación explícita".into());}
-                        event = stream.next() => event.map_err(|error| format!("{error} (max_output_tokens={})", max_output_tokens))?,
+                        event = stream.next() => match event {
+                            Ok(event) => event,
+                            Err(error) => {
+                                // A refusal ran nothing: forget the message, which may be the very thing refused.
+                                // If tools already ran in this turn the engine says no, and `run_engine` closes it.
+                                if matches!(error.downcast_ref(), Some(hive_agent_core::Error::ProviderRefused(_))) {
+                                    let _ = dispatch(&handle, json!({"op":"abandon_refused","execution_id":execution_id})).await;
+                                }
+                                return Err(format!("{error} (max_output_tokens={max_output_tokens})").into());
+                            }
+                        },
                     };
                     match event {
                         Some(ModelEvent::TextDelta { text }) => {
@@ -2074,6 +2219,12 @@ async fn run_loop<P: TurnProvider>(
                     "El proveedor cerró sin confirmar la respuesta; requiere reconciliación",
                 )?;
                 let usage = reply.usage.clone();
+                if let Some(measured) = usage
+                    .as_ref()
+                    .and_then(|usage| crate::context_fit::measured(sent, usage.input_tokens))
+                {
+                    tokens_per_byte = measured;
+                }
                 let host = app.clone();
                 let identity = (context.provider_id.clone(), measured_model);
                 let usage_id = execution_id.clone();
@@ -2095,7 +2246,16 @@ async fn run_loop<P: TurnProvider>(
                 if cancel.is_cancelled() {
                     return Err("Turno cancelado antes de ejecutar la herramienta".into());
                 }
-                if let Some(reason) = authorize_tool(&app, context, &call, output, cancel).await? {
+                // A specialist runs only what its own list allows.
+                let allowed =
+                    context.depth == 0 || crate::google::agent_allows(&context.actor, &call.name);
+                let delegating = crate::capabilities::DELEGATE.contains(&call.name.as_str());
+                let refused = if delegating && help == Help::Used {
+                    Some("RELAY_USED: un especialista ya tomó el relevo en este encargo. Termina con lo que hay o explica qué falta.".to_owned())
+                } else {
+                    authorize_tool(&app, context, &call, output, cancel).await?
+                };
+                if let Some(reason) = refused {
                     // Not run. The operation is claimed and closed in one step so the turn
                     // moves on, and the model is told why like any tool error.
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
@@ -2104,12 +2264,12 @@ async fn run_loop<P: TurnProvider>(
                     frame = dispatch(
                         &handle,
                         json!({"op":"advance","execution_id":execution_id,
-                            "outcome":{"type":"tool","result":{"ok":false,"error":reason}}}),
+                            "outcome":{"type":"tool","result":{"ok":false,"error":reason,crate::stuck::REFUSED:true}}}),
                     )
                     .await?;
                     continue;
                 }
-                if call.name.starts_with("a2ui_") && context.depth == 0 {
+                if call.name.starts_with("a2ui_") && allowed {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2160,6 +2320,171 @@ async fn run_loop<P: TurnProvider>(
                         )
                         .await?;
                     frame=dispatch(&handle,json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}})).await?;
+                    continue;
+                }
+                if call.name == crate::capabilities::SEARCH && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    let query = call.arguments["query"].as_str().unwrap_or_default().to_owned();
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    "Buscando herramientas",
+                                    Some(query.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let (host, groups) = (app.clone(), context.groups.clone());
+                    let (result, names) = tokio::task::spawn_blocking(move || {
+                        crate::capabilities::search(&host, &groups, &query)
+                            .unwrap_or_else(|e| (json!({"ok":false,"error":e.to_string()}), vec![]))
+                    })
+                    .await?;
+                    let label = if result["ok"] != true {
+                        "No se pudo buscar"
+                    } else if names.is_empty() {
+                        "Sin herramientas para eso"
+                    } else {
+                        "Herramientas encontradas"
+                    };
+                    found.extend(names);
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true { "done" } else { "error" },
+                                    label,
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                if call.name == crate::notes::TOOL && context.depth == 0 {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    let (host, thread) = (app.clone(), context.thread.clone());
+                    let arguments = call.arguments.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        crate::notes::save(&host, &thread, &arguments)
+                            .unwrap_or_else(|e| json!({"ok":false,"error":e.to_string()}))
+                    })
+                    .await?;
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
+                    let saved = result["ok"] == true;
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if saved { "done" } else { "error" },
+                                    if saved { "Nota guardada" } else { "No se pudo guardar la nota" },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
+                    continue;
+                }
+                // Files of the agent's folder, the web and exact arithmetic.
+                let sums = call.name == crate::exact::CALCULATE;
+                if (sums || crate::work::is_tool(&call.name)) && allowed {
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    let files = call.name.starts_with(crate::work::FILES);
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:call", call.id),
+                                    "tool_start",
+                                    "thinking",
+                                    "running",
+                                    if sums { "Calculando" } else if files { "Trabajando con archivos" } else { "Consultando internet" },
+                                    Some(call.name.clone()),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    let result = if sums {
+                        crate::exact::calculate(&call.arguments)
+                    } else {
+                        crate::work::execute(&app, &context.actor, &call.name, call.arguments.clone(), cancel).await
+                    };
+                    evidence.push(crate::runs::record_tool(
+                        &app,
+                        &context.thread,
+                        &context.actor,
+                        &call.name,
+                        &call.arguments,
+                        &result,
+                    ));
+                    output
+                        .send(
+                            progress
+                                .emit(
+                                    &format!("{}:result", call.id),
+                                    "tool_result",
+                                    "thinking",
+                                    if result["ok"] == true { "done" } else { "error" },
+                                    match (files, result["ok"] == true) {
+                                        (_, true) if sums => "Cálculo hecho",
+                                        (_, false) if sums => "No se pudo calcular",
+                                        (true, true) => "Archivos listos",
+                                        (true, false) => "No se pudo con el archivo",
+                                        (false, true) => "Consulta en internet lista",
+                                        (false, false) => "No se pudo consultar internet",
+                                    },
+                                    result["error"].as_str().map(str::to_owned),
+                                )
+                                .await?,
+                        )
+                        .await?;
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,"outcome":{"type":"tool","result":result}}),
+                    )
+                    .await?;
                     continue;
                 }
                 // Reading a document (OCR), for the coordinator only: approved above when the settings
@@ -2225,10 +2550,7 @@ async fn run_loop<P: TurnProvider>(
                 // send is never run twice.
                 // Gmail, Calendar and Drive for the coordinator, as the person's own account. Claimed first so a
                 // send or a delete is never run twice; the confirmation convention lives in the tools.
-                if crate::google::is_tool(&call.name)
-                    && (context.depth == 0
-                        || crate::google::agent_allows(&context.actor, &call.name))
-                {
+                if crate::google::is_tool(&call.name) && allowed {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2297,7 +2619,7 @@ async fn run_loop<P: TurnProvider>(
                 // never made twice.
                 // The video studio (coordinator only): planning is free and instant; producing only starts if the
                 // person approved the cost in the Video page. Claimed first so it never runs twice.
-                if call.name == crate::video::tool::TOOL && context.depth == 0 {
+                if call.name == crate::video::tool::TOOL && allowed {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2418,7 +2740,7 @@ async fn run_loop<P: TurnProvider>(
                     .await?;
                     continue;
                 }
-                if crate::documents::is_tool(&call.name) && context.depth == 0 {
+                if crate::documents::is_tool(&call.name) && allowed {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2482,7 +2804,8 @@ async fn run_loop<P: TurnProvider>(
                 }
                 // Desktop control, for the coordinator only. Approved above (once per conversation for
                 // pointer and keyboard); claimed first and never retried, since a click cannot be undone.
-                if call.name.starts_with(crate::computer::PREFIX) && context.depth == 0 {
+                let browsing = call.name.starts_with(crate::browser::PREFIX);
+                if (call.name.starts_with(crate::computer::PREFIX) && context.depth == 0) || (browsing && allowed) {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2494,15 +2817,17 @@ async fn run_loop<P: TurnProvider>(
                                     "tool_start",
                                     "thinking",
                                     "running",
-                                    "Usando el escritorio",
+                                    if browsing { "Usando el navegador" } else { "Usando el escritorio" },
                                     Some(call.name.clone()),
                                 )
                                 .await?,
                         )
                         .await?;
-                    let result =
-                        crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel)
-                            .await;
+                    let result = if browsing {
+                        crate::browser::execute(&app, &call.name, call.arguments.clone(), cancel).await
+                    } else {
+                        crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel).await
+                    };
                     evidence.push(crate::runs::record_tool(
                         &app,
                         &context.thread,
@@ -2523,10 +2848,11 @@ async fn run_loop<P: TurnProvider>(
                                     } else {
                                         "error"
                                     },
-                                    if result["ok"] == true {
-                                        "Acción de escritorio realizada"
-                                    } else {
-                                        "La acción de escritorio no se completó"
+                                    match (browsing, result["ok"] == true) {
+                                        (true, true) => "Acción en el navegador realizada",
+                                        (true, false) => "La acción en el navegador no se completó",
+                                        (false, true) => "Acción de escritorio realizada",
+                                        (false, false) => "La acción de escritorio no se completó",
                                     },
                                     result["error"].as_str().map(str::to_owned),
                                 )
@@ -2650,6 +2976,7 @@ async fn run_loop<P: TurnProvider>(
                     context.clone(),
                     progress.clone(),
                     call,
+                    helpers.then(|| report.handoff(&request_text)).flatten(),
                     execution_id.clone(),
                     output.clone(),
                     cancel.clone(),
@@ -2789,11 +3116,37 @@ async fn run_loop<P: TurnProvider>(
             }
             Action::Stopped { reason, .. } => {
                 dispatch(&handle, json!({"op":"commit"})).await?;
-                return Err(format!("SDK detuvo el turno: {reason:?}").into());
+                return Err(StoppedByLimit(stop_text(&reason)).into());
             }
             Action::Idle => return Err("El SDK no inició el turno".into()),
         }
     }
+}
+
+/// A turn ended by one of its limits: committed, with nothing left half done.
+#[derive(Debug)]
+struct StoppedByLimit(String);
+impl std::fmt::Display for StoppedByLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for StoppedByLimit {}
+
+/// Why a limit ended the turn, for the person. What was done stays done, and they can write again.
+fn stop_text(reason: &hive_agent_core::StopReason) -> String {
+    use hive_agent_core::StopReason as R;
+    let why = match reason {
+        R::RepeatedToolResult => "el agente repetía la misma acción sin avanzar",
+        R::ModelCallLimit => "llegó al máximo de pasos de un turno",
+        R::ToolCallLimit => "llegó al máximo de acciones de un turno",
+        R::TokenLimit | R::OutputLimit | R::InputLimit => "llegó al máximo de tokens de un turno",
+        R::ContextLimit => "la conversación ya no cabe en el contexto del modelo",
+        R::DeadlineExceeded => "se agotó el tiempo del turno",
+        R::UsageUnavailable => "el proveedor no informó del consumo",
+        R::InvalidStructuredOutput => "la respuesta no tenía el formato pedido",
+    };
+    format!("El turno se detuvo: {why} ({reason:?}). Lo ya hecho se conserva")
 }
 
 async fn record(

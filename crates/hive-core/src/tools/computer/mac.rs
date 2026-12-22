@@ -1,5 +1,5 @@
 //! macOS backend: Quartz events (`CGEvent`) for the pointer and keyboard, and `CGDisplay` for
-//! screenshots of the main display.
+//! the list of displays and for capturing each one at its own (Retina) resolution.
 //!
 //! **Theoretical.** Written from the Core Graphics documentation and type-checked for
 //! `aarch64-apple-darwin`, but never run on a Mac: treat every behavior below as unverified until it
@@ -9,9 +9,9 @@
 //! application that hosts this code (a terminal, an editor, your app): **Screen Recording** for
 //! screenshots and **Accessibility** for the pointer and keyboard. Without them the system drops the
 //! events or returns a blank image *without an error*, so this backend checks both up front and says
-//! which one is missing. Coordinates are in points on the main display (a Retina capture has more
-//! pixels than points; the tool layer scales it back).
-use super::{Button, Shot, encode_png, keys};
+//! which one is missing. Coordinates are in points, counted from the top-left of the whole desktop
+//! (every display); a Retina capture has more pixels than points, and the tool layer maps between them.
+use super::{Button, Monitor, Shot, encode_png, keys};
 use crate::{Error, Result};
 use core_graphics::{
     access::ScreenCaptureAccess,
@@ -28,7 +28,14 @@ use std::sync::Mutex;
 unsafe extern "C" {
     /// Whether this process may control the computer (the Accessibility permission).
     fn AXIsProcessTrusted() -> bool;
+    /// Seconds since the last event of a type from a source state (Core Graphics).
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
 }
+
+/// `kCGEventSourceStateCombinedSessionState`: every source of the login session.
+const COMBINED_SESSION_STATE: i32 = 0;
+/// `kCGAnyInputEventType`.
+const ANY_INPUT_EVENT: u32 = !0;
 
 fn err(message: impl std::fmt::Display) -> Error {
     Error::State(format!("macos: {message}"))
@@ -64,7 +71,7 @@ impl Mac {
         Ok(this)
     }
 
-    pub(super) fn size(&self) -> Result<(u32, u32)> {
+    fn size(&self) -> Result<(u32, u32)> {
         let bounds = CGDisplay::main().bounds();
         let (w, h) = (bounds.size.width, bounds.size.height);
         if w < 1.0 || h < 1.0 {
@@ -73,8 +80,68 @@ impl Mac {
         Ok((w as u32, h as u32))
     }
 
-    pub(super) async fn screenshot(&self) -> Result<Shot> {
-        tokio::task::spawn_blocking(|| {
+    pub(super) fn idle_ms(&self) -> Option<u64> {
+        // SAFETY: plain values in, a number out; no pointers.
+        let seconds =
+            unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) };
+        (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1000.0) as u64)
+    }
+
+    /// Active displays with their bounds in global points. The main display's top-left is (0, 0);
+    /// one placed left of or above it has negative coordinates.
+    fn displays() -> Result<Vec<(u32, core_graphics::geometry::CGRect)>> {
+        let ids = CGDisplay::active_displays().map_err(|e| err(format!("no displays ({e})")))?;
+        Ok(ids
+            .into_iter()
+            .map(|id| (id, CGDisplay::new(id).bounds()))
+            .filter(|(_, b)| b.size.width >= 1.0 && b.size.height >= 1.0)
+            .collect())
+    }
+
+    /// Top-left of the whole desktop in global points: the pointer space starts there.
+    fn origin() -> Result<(f64, f64)> {
+        let displays = Self::displays()?;
+        Ok((
+            displays.iter().map(|(_, b)| b.origin.x).fold(0.0, f64::min),
+            displays.iter().map(|(_, b)| b.origin.y).fold(0.0, f64::min),
+        ))
+    }
+
+    /// Every active display, relative to the desktop's top-left, in points; the pixel size is the
+    /// panel's own (twice the points on Retina).
+    pub(super) fn monitors(&self) -> Result<Vec<Monitor>> {
+        let displays = Self::displays()?;
+        let origin = Self::origin()?;
+        Ok(displays
+            .into_iter()
+            .map(|(id, b)| {
+                let display = CGDisplay::new(id);
+                let builtin = display.is_builtin();
+                Monitor {
+                    id: id.to_string(),
+                    name: if builtin {
+                        "Pantalla integrada".into()
+                    } else {
+                        format!("Pantalla {id}")
+                    },
+                    x: (b.origin.x - origin.0).round() as u32,
+                    y: (b.origin.y - origin.1).round() as u32,
+                    width: b.size.width.round() as u32,
+                    height: b.size.height.round() as u32,
+                    pixel_width: display.pixels_wide() as u32,
+                    pixel_height: display.pixels_high() as u32,
+                    primary: display.is_main(),
+                }
+            })
+            .collect())
+    }
+
+    pub(super) async fn capture(&self, monitor: &Monitor) -> Result<Shot> {
+        let id: u32 = monitor
+            .id
+            .parse()
+            .map_err(|_| err("that is not a display of this Mac"))?;
+        tokio::task::spawn_blocking(move || {
             let access = ScreenCaptureAccess;
             if !access.preflight() {
                 // Asks the system to show its prompt, then says what to do; the answer applies after a restart of the app.
@@ -83,7 +150,7 @@ impl Mac {
                     "screen capture is not allowed: enable it under System Settings → Privacy & Security → Screen Recording, then restart the application",
                 ));
             }
-            let image = CGDisplay::main().image().ok_or_else(|| err("the display could not be captured"))?;
+            let image = CGDisplay::new(id).image().ok_or_else(|| err("the display could not be captured"))?;
             let (w, h, bits, stride) = (image.width(), image.height(), image.bits_per_pixel(), image.bytes_per_row());
             if bits != 32 || w == 0 || h == 0 {
                 return Err(err(format!("unsupported pixel format ({bits} bits per pixel)")));
@@ -112,8 +179,10 @@ impl Mac {
     }
 
     pub(super) async fn motion(&self, x: u32, y: u32) -> Result<()> {
+        // The pointer space starts at the desktop's top-left; Quartz counts from the main display.
+        let origin = Self::origin()?;
         let mut state = self.state.lock().map_err(|_| err("state poisoned"))?;
-        state.position = (f64::from(x), f64::from(y));
+        state.position = (f64::from(x) + origin.0, f64::from(y) + origin.1);
         let kind = if state.left {
             CGEventType::LeftMouseDragged
         } else if state.right {

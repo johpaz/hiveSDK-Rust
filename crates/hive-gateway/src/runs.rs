@@ -254,6 +254,16 @@ pub(crate) fn finish(app: &config::App, thread: &str, status: &str, error: Optio
     );
 }
 
+/// Por qué falló el último turno del hilo; `None` si el último no falló.
+pub(crate) fn last_failure(db: &HiveDB, thread: &str) -> Result<Option<String>> {
+    Ok(config::docs(db, "agentRuns")?
+        .into_iter()
+        .filter(|row| row["thread_id"] == thread)
+        .max_by_key(|row| row["created_at"].as_u64())
+        .filter(|row| row["status"] == "failed")
+        .and_then(|row| row["error"].as_str().map(str::to_owned)))
+}
+
 /// Al arrancar, toda corrida `running` es huérfana (el proceso anterior murió): pasa a `interrupted`.
 pub(crate) fn reconcile(db: &HiveDB) -> Result<()> {
     let now = server::now();

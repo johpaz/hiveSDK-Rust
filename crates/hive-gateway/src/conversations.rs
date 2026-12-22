@@ -173,7 +173,8 @@ pub fn route(
         };
         session.and_then(|handle| {
             let frame: Value = serde_json::from_str(&handle.dispatch(r#"{"op":"frame"}"#)?)?;
-            if !matches!(frame["action"]["type"].as_str(),Some("idle"|"complete")) {
+            // "stopped": a limit ended the turn with nothing in flight; the next message reopens it.
+            if !matches!(frame["action"]["type"].as_str(),Some("idle"|"complete"|"stopped")) {
                 return Err("El turno se detuvo o quedó interrumpido. Revisa su actividad y crea una conversación nueva para continuar sin repetir operaciones".into());
             }
             Ok(())
@@ -188,7 +189,8 @@ pub fn route(
     Ok(Some((
         200,
         json!({"threadId":thread,"messages":messages,"narrations":narrations,"active":active,
-        "canContinue":continuation.is_ok(),"continuationError":error}),
+        "canContinue":continuation.is_ok(),"continuationError":error,
+        "lastFailure":if active { None } else { crate::runs::last_failure(&app.db, thread)? }}),
     )))
 }
 

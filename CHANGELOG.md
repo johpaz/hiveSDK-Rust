@@ -1,81 +1,109 @@
 # Changelog
 
-## Sin publicar
+## Unreleased
 
-## npm y Python 0.1.1 (2026-12-16)
+### Agents that find their tools, and specialists as a relay
 
-- **HiveDB desde crates.io.** El motor usa `hivedb-core` y `hivedb-index` 0.7.3 publicados, en lugar de un commit de git.
-- **Rust 1.100 como mínimo** para compilar desde el código fuente (lo exigen esos crates). Los paquetes ya compilados de npm y PyPI no lo necesitan.
-- **Avisos de terceros** al día con las dependencias nuevas (`THIRD_PARTY_NOTICES.txt` e inventario en los paquetes).
-- Los paquetes npm y Python se versionan aparte de los crates de Rust: de ahora en adelante sus versiones no tienen por qué coincidir.
+See `docs/gateway-agents.md`.
+
+- **Tools per turn.** The coordinator starts each turn with the basic tools and finds the rest with `search_knowledge`, over an index in HiveDB. What it finds is available at once, for that turn only. With 8 tools or fewer all of them are shown.
+- **Specialists with tools.** Catalog specialists work with the fixed list of their record (`fs_*`, `web_*`, `browser_*`, `office_*`, `a2ui_*`, Google); before, all but the Google ones could only answer with text. Those with none of their tools in this version are not offered.
+- **A specialist takes over when the coordinator is stuck.** The gateway detects it from the steps of the turn (repeated failures, the same action with the same result, empty searches, too many steps) and offers a specialist, who receives what was already done. One relay per request. Calls the person refused do not count. The earlier behaviour stays available with `"mode": "always"` on `task_delegate`.
+- **A specialist that reaches its limit no longer ends the coordinator's turn.**
+- **Exact sums.** `calculate` (always at hand), `fs_query_table` (filter, remove repeats, group and total CSV, TSV, Excel and JSON) and `fs_extract_text` (join pieces of files), with exact decimals and no model calls. What they cannot read with certainty is said in `notes`.
+- **New instructions for the coordinator** (`coordinator.md`), five times shorter and only about tools that exist. They replace those shipped by the first Hive, recognised by their hash, at startup; the previous ones are kept in `system_prompt_previous` and instructions edited by the person are never touched.
+- **Excel headers that do not match the data are an error.** `office_write_xlsx` used to leave the column empty and report success. With rows given as arrays it ignored `headers`; now they are the first row.
+- **New tools:** files in the agent's folder (`fs_*`), web search and reading (`web_search`, `web_fetch`), creating Word, Excel, PowerPoint and PDF (`office_write_*`) and notes of the conversation (`save_note`).
+
+### Conversations
+
+- **Context per turn.** Each turn carries the latest 15 texts, up to 3 older messages that HiveDB finds relevant and the notes. Earlier tool results are not sent again.
+- **Changing the settings no longer blocks a conversation:** it goes on with the current model, tools and prompt (`SessionStore::reconfigure`, `DurableEngineHandle::reconfigure`).
+- **A refusal by the provider no longer blocks it either**, and the chat shows the reason.
+
+### Guides
+
+- **Rust guide** (`docs/getting-started-rust.md`, in Spanish) with two runnable examples: `agent` and `durable_agent`.
+
+### Computer and browser
+
+- **The person's own browser** (`browser_*`), in a visible window with a Hive profile. See `docs/user-browser.md`.
+- **Computer use:** choice of monitor at its native resolution, taking and giving back control, and an automatic pause when the person uses the mouse or keyboard. See `docs/computer-use.md`.
+
+## npm and Python 0.1.1 (2026-12-16)
+
+- **HiveDB from crates.io.** The engine uses the published `hivedb-core` and `hivedb-index` 0.7.3 instead of a git commit.
+- **Rust 1.100 as the minimum** to build from source (those crates require it). The prebuilt npm and PyPI packages do not need it.
+- **Third-party notices** brought up to date with the new dependencies (`THIRD_PARTY_NOTICES.txt` and inventory in the packages).
+- The npm and Python packages are versioned separately from the Rust crates: from now on their versions do not have to match.
 
 ## 0.1.3
 
-### Voz y imágenes por canal
+### Voice and images per channel
 
-Solo cambia `hive-gateway-rust`; `hive-agent-core` sigue en 0.1.2.
+Only `hive-gateway-rust` changes; `hive-agent-core` stays at 0.1.2.
 
-- **Voz en los canales.** Telegram, Discord, Slack, WhatsApp (Cloud y por QR) transcriben las notas de voz y audios que reciben y, según el canal, contestan con audio. Proveedores con adaptador: OpenAI, Groq, HiveAgents (y proveedores propios con `base_url`), Gemini, ElevenLabs y Kitten (solo voz). Sin modelo elegido se usa el predeterminado del sistema y, si tampoco hay, el primero habilitado que funcione.
-- **Configuración por canal.** Cada canal guarda en su secreto `channel:<id>:config` `stt_model_id`, `tts_model_id`, `tts_voice_id`, `voice_reply` (`when_voice`, `always`, `off`), `vision_model_id` e `image_model_id`; `"none"` apaga ese uso. `GET /api/channels` devuelve esas elecciones en `voice`, y `POST /api/channels/<id>/reconnect` con solo esas claves las fusiona sin pedir las credenciales de nuevo.
-- **Chat de la app.** `POST /api/voice/transcribe` (`{audio, mime}` en base64 → `{ok, text}`) y `POST /api/voice/speak` (`{text}` → `{ok, audio, mime}`), con el canal `webchat`.
-- **Audio reproducible.** Las respuestas en WAV (HiveAgents, Groq) se convierten a MP3 con `ffmpeg` antes de enviarlas a los canales; Telegram las recibe como nota de voz. Sin `ffmpeg` se envía el WAV.
-- **Texto limpio para la voz.** No se leen formato Markdown, tablas, enlaces, imágenes, código, emojis ni símbolos; `%` se dice «por ciento».
-- **HiveAgents.** Las voces se leen de la raíz y de `engines` (kokoro y qwen3-tts) con idioma, acento y género; una voz elegida se habla con su propio motor y, si no se puede generar, se avisa en vez de usar otra.
-- **Imágenes.** `image_generate` ahora también con OpenAI, HiveAgents y Gemini (además de NVIDIA); el canal puede elegir su modelo de imágenes y el de lectura de imágenes (visión).
-- **Documentación:** «Voz e imágenes por canal» en `docs/channels.md`.
+- **Voice on channels.** Telegram, Discord, Slack and WhatsApp (Cloud and QR) transcribe the voice notes and audio they receive and, depending on the channel, answer with audio. Providers with an adapter: OpenAI, Groq, HiveAgents (and custom providers with `base_url`), Gemini, ElevenLabs and Kitten (voice only). With no model chosen, the system default is used and, if there is none either, the first enabled one that works.
+- **Per-channel configuration.** Each channel stores `stt_model_id`, `tts_model_id`, `tts_voice_id`, `voice_reply` (`when_voice`, `always`, `off`), `vision_model_id` and `image_model_id` in its `channel:<id>:config` secret; `"none"` turns that use off. `GET /api/channels` returns those choices under `voice`, and `POST /api/channels/<id>/reconnect` with only those keys merges them without asking for the credentials again.
+- **App chat.** `POST /api/voice/transcribe` (`{audio, mime}` in base64 → `{ok, text}`) and `POST /api/voice/speak` (`{text}` → `{ok, audio, mime}`), with the `webchat` channel.
+- **Playable audio.** WAV replies (HiveAgents, Groq) are converted to MP3 with `ffmpeg` before being sent to the channels; Telegram receives them as a voice note. Without `ffmpeg` the WAV is sent.
+- **Clean text for speech.** Markdown formatting, tables, links, images, code, emojis and symbols are not read aloud; `%` is spoken as "percent".
+- **HiveAgents.** Voices are read from the root and from `engines` (kokoro and qwen3-tts) with language, accent and gender; a chosen voice is spoken with its own engine and, if it cannot be generated, the user is told instead of another voice being used.
+- **Images.** `image_generate` now also works with OpenAI, HiveAgents and Gemini (besides NVIDIA); a channel can choose its image model and its image-reading (vision) model.
+- **Documentation:** "Voice and images per channel" in `docs/channels.md`.
 
 ## 0.1.2
 
-### Conectores, ejecuciones e idioma
+### Connectors, runs and language
 
-Llevado desde la app `hive` 1.2.6 y 1.2.7.
+Ported from the `hive` app 1.2.6 and 1.2.7.
 
-- **Conectores.** Catálogo de 29 conectores MCP remotos con OAuth (descubrimiento RFC 9728/8414, registro dinámico como cliente público y PKCE S256) más los 3 de Google. Rutas `GET /api/connectors`, `POST /api/connectors/<id>/connect|disconnect`, `PUT /api/connectors/<id>/confirm` y las públicas `GET /api/connectors/oauth/callback|ticket`. Tokens cifrados en el almacén de secretos; el conector se crea deshabilitado y se habilita al terminar la autorización. Confirmación de tools de escritura (`writes`, `always`, `never`; `always` por defecto en dinero e infraestructura). El coordinador los usa con `connector_search` y `connector_call`.
-- **Ejecuciones.** `GET /api/runs`, `/api/runs/stats` y `/api/runs/<id>`, con el mismo JSON que el gateway TypeScript. El gateway guarda cada turno en `agentRuns`, `traces` y `tasks`. Las corridas `running` de un arranque anterior pasan a `interrupted`. Por ahora todas se guardan como `chat` y `tokens_used` queda en 0.
-- **Idioma.** El prompt del coordinador y de los especialistas incluye nombre, idioma y zona horaria del perfil, con la regla de responder en ese idioma.
+- **Connectors.** A catalog of 29 remote MCP connectors with OAuth (RFC 9728/8414 discovery, dynamic registration as a public client and PKCE S256) plus the 3 Google ones. Routes `GET /api/connectors`, `POST /api/connectors/<id>/connect|disconnect`, `PUT /api/connectors/<id>/confirm` and the public `GET /api/connectors/oauth/callback|ticket`. Tokens are encrypted in the secrets store; the connector is created disabled and enabled when authorization finishes. Confirmation of write tools (`writes`, `always`, `never`; `always` by default for money and infrastructure). The coordinator uses them through `connector_search` and `connector_call`.
+- **Runs.** `GET /api/runs`, `/api/runs/stats` and `/api/runs/<id>`, with the same JSON as the TypeScript gateway. The gateway stores every turn in `agentRuns`, `traces` and `tasks`. `running` runs from a previous start-up become `interrupted`. For now all are stored as `chat` and `tokens_used` stays at 0.
+- **Language.** The coordinator's and the specialists' prompts include the profile's name, language and time zone, with the rule to reply in that language.
 
 ## 0.1.1
 
-### Imágenes, voz local con Kitten y archivos visibles
+### Images, local voice with Kitten and visible files
 
-Llevado desde la app `hive` 1.2.0.
+Ported from the `hive` app 1.2.0.
 
-- **Crear imágenes.** Herramienta `image_generate` solo para el coordinador, mientras haya un modelo de imágenes elegido y listo (tipo `image`, proveedor con adaptador —hoy NVIDIA, FLUX.2 Klein 4B y FLUX.1 Schnell— y su clave guardada). La imagen se entrega al chat de la app (mensaje con `image` e `imageMimeType`) o al canal como archivo, y se guarda con la respuesta. Solo crea imágenes nuevas: el endpoint alojado de NVIDIA no edita fotos propias. Ajuste global `system_settings/image_model` (el mismo documento que usa el gateway TypeScript): `GET`/`PUT /api/multimodal/image-model` y `POST /api/models/<id>/default` con `purpose:"image"`.
-- **Carpeta visible.** Lo que Hive crea para la persona se guarda en la carpeta de trabajo del agente o, sin ella, en `~/Hive` (`HIVE_OUTPUT_DIR`): `imagenes/`, con nombres legibles que nunca pisan un archivo. El registro va en la colección `artifacts` con la misma forma que usa el gateway TypeScript. `GET /api/artifacts/<id>/download` entrega los bytes (los usuarios no administradores solo alcanzan los suyos) y el servidor ya sabe responder con cuerpos binarios.
-- **Historial con imágenes.** `images_json` se guarda con la respuesta; `GET /api/chat/history` devuelve `image` e `imageMimeType`, y el modelo ve en el turno siguiente el `artifact_id` de lo ya entregado (así «envíamela» no regenera la imagen).
-- **Voz local: Kitten TTS 2 Mini reemplaza a Piper.** Worker Python persistente (`127.0.0.1`, token por entorno, termina al cerrarse su entrada) que se instala en segundo plano con comprobación de SHA-256, o desde las fuentes oficiales con `uv` si el release aún no trae el paquete. Rutas: `GET status|voices`, `POST start|install|stop|speak`; `speak` devuelve `{ok, audio, mime}` con el WAV en base64. Arranca solo si ya está instalado. Se retiran `models`, `models/download`, `logs` y `config`.
-- **Migración.** Al abrir el perfil se añade lo que falte (proveedor `kitten`, su modelo, la fila `image_generate`) sin pisar nada, y Piper se retira: sus modelos, su proveedor y su ajuste desaparecen y los canales que hablaban con él pasan a Kitten.
-- **Catálogo:** modelos de imagen de NVIDIA, `scribe_v2` y el proveedor `kitten`.
+- **Create images.** An `image_generate` tool for the coordinator only, while an image model is chosen and ready (type `image`, a provider with an adapter — today NVIDIA, FLUX.2 Klein 4B and FLUX.1 Schnell — and its key stored). The image is delivered to the app chat (a message with `image` and `imageMimeType`) or to the channel as a file, and is saved with the reply. It only creates new images: NVIDIA's hosted endpoint does not edit your own photos. Global setting `system_settings/image_model` (the same document the TypeScript gateway uses): `GET`/`PUT /api/multimodal/image-model` and `POST /api/models/<id>/default` with `purpose:"image"`.
+- **Visible folder.** What Hive creates for the person is saved in the agent's working folder or, without one, in `~/Hive` (`HIVE_OUTPUT_DIR`): `imagenes/`, with readable names that never overwrite a file. The record goes in the `artifacts` collection with the same shape the TypeScript gateway uses. `GET /api/artifacts/<id>/download` delivers the bytes (non-admin users can only reach their own) and the server can now answer with binary bodies.
+- **History with images.** `images_json` is stored with the reply; `GET /api/chat/history` returns `image` and `imageMimeType`, and on the next turn the model sees the `artifact_id` of what was already delivered (so "send it to me" does not regenerate the image).
+- **Local voice: Kitten TTS 2 Mini replaces Piper.** A persistent Python worker (`127.0.0.1`, token through the environment, exits when its input closes) that installs in the background with a SHA-256 check, or from the official sources with `uv` if the release does not yet carry the package. Routes: `GET status|voices`, `POST start|install|stop|speak`; `speak` returns `{ok, audio, mime}` with the WAV in base64. It starts on its own if already installed. `models`, `models/download`, `logs` and `config` are removed.
+- **Migration.** When the profile is opened, whatever is missing is added (the `kitten` provider, its model, the `image_generate` row) without overwriting anything, and Piper is retired: its models, provider and setting disappear and channels that spoke through it move to Kitten.
+- **Catalog:** NVIDIA image models, `scribe_v2` and the `kitten` provider.
 
-### Google nativo
+### Native Google
 
-Llevado desde la app `hive` 1.2.0.
+Ported from the `hive` app 1.2.0.
 
-- **Cuenta de Google.** Con `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` (opcionales: `GOOGLE_SCOPES=gmail,calendar`, `GOOGLE_REDIRECT_URI`; usa un cliente OAuth de tipo «Aplicación de escritorio», que acepta cualquier puerto de loopback) el gateway ofrece «Continuar con Google» y la conexión de Gmail, Calendar y Drive. Un solo flujo (código con PKCE) y un solo redirect (`/api/google/oauth/callback`); el propósito viaja en el `state`. Iniciar sesión con Google solo admite la cuenta ya vinculada (`google_sub`) desde una sesión autenticada: nunca registra a nadie. Vincular Google no activa el inicio de sesión: solo una contraseña lo hace, así que una instalación abierta sigue abriendo igual; la app que lo pidió recibe su token.
-- **Rutas.** `GET /api/google/status`, `POST /api/google/connect` (`{services?, external?}` → `{url, ticket}`) y `POST /api/google/disconnect`, con sesión. Públicas: `GET /api/google/oauth/callback` (la llama el navegador; muestra una página de cierre), `GET /api/google/ticket?id=` y `POST /api/auth/google/start-external` (solo loopback). `GET /api/auth/status` añade `hasPassword`, `googleConfigured` y `googleLogin`. El gateway **no abre el navegador**: devuelve la URL y la app la abre.
-- **Tokens** cifrados en el almacén de secretos de HiveDB (`google:tokens:<usuario>`), renovados solos (una renovación a la vez; un refresh token revocado desconecta la cuenta) y revocados en Google al desconectar.
-- **21 herramientas** (Gmail 13, Calendar 5 con `gcal_freebusy`, Drive 3) **para el coordinador**, solo las de los servicios conectados (los especialistas de este gateway solo contestan texto, así que no hay especialistas de Google que activar). Enviar, responder, reenviar, borrar borradores o etiquetas y crear, mover o borrar eventos con invitados devuelven `needs_confirmation` hasta repetir con `confirmed=true`; organizar el correo es reversible y no la pide; no existe el borrado permanente de correos. Las descargas van a `descargas/` (carpeta visible) y los adjuntos salen de artefactos propios.
-- **Filas de herramientas.** Las 21 existen en la lista de herramientas (categoría `google`) y se activan o apagan con la conexión; activar un agente `google_*` sin conexión devuelve 409.
+- **Google account.** With `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (optional: `GOOGLE_SCOPES=gmail,calendar`, `GOOGLE_REDIRECT_URI`; use an OAuth client of type "Desktop app", which accepts any loopback port) the gateway offers "Continue with Google" and the connection of Gmail, Calendar and Drive. One flow (code with PKCE) and one redirect (`/api/google/oauth/callback`); the purpose travels in the `state`. Signing in with Google only accepts the already-linked account (`google_sub`) from an authenticated session: it never registers anyone. Linking Google does not enable sign-in: only a password does, so an open installation keeps opening the same way; the app that asked for it receives its token.
+- **Routes.** `GET /api/google/status`, `POST /api/google/connect` (`{services?, external?}` → `{url, ticket}`) and `POST /api/google/disconnect`, with a session. Public: `GET /api/google/oauth/callback` (called by the browser; shows a closing page), `GET /api/google/ticket?id=` and `POST /api/auth/google/start-external` (loopback only). `GET /api/auth/status` adds `hasPassword`, `googleConfigured` and `googleLogin`. The gateway **does not open the browser**: it returns the URL and the app opens it.
+- **Tokens** are encrypted in HiveDB's secrets store (`google:tokens:<user>`), refreshed automatically (one refresh at a time; a revoked refresh token disconnects the account) and revoked at Google on disconnect.
+- **21 tools** (Gmail 13, Calendar 5 with `gcal_freebusy`, Drive 3) **for the coordinator**, only those of the connected services (this gateway's specialists only answer in text, so there are no Google specialists to enable). Sending, replying, forwarding, deleting drafts or labels, and creating, moving or deleting events with guests return `needs_confirmation` until repeated with `confirmed=true`; organizing mail is reversible and does not ask for it; permanent deletion of mail does not exist. Downloads go to `descargas/` (visible folder) and attachments are sent from own artifacts.
+- **Tool rows.** All 21 exist in the tool list (category `google`) and are enabled or disabled with the connection; enabling a `google_*` agent without a connection returns 409.
 
-**Límites:** probado con servidores y workers simulados (Google, NVIDIA, Kitten); sin pruebas contra los servicios reales. Los permisos de Gmail y Drive son restringidos: en producción exigen la verificación de la app de Google.
+**Limits:** tested with simulated servers and workers (Google, NVIDIA, Kitten); no tests against the real services. Gmail and Drive permissions are restricted: in production they require Google's app verification.
 
-### Archivos adjuntos: leerlos, editarlos y devolverlos
+### Attachments: read them, edit them and return them
 
-Llevado desde la app `hive` 1.1.6, adaptado al modelo de seguridad del gateway (opt-in, con sandbox y aprobaciones).
+Ported from the `hive` app 1.1.6, adapted to the gateway's security model (opt-in, with sandbox and approvals).
 
-- **Carpeta del agente.** Un documento recibido por cualquier canal se guarda en `adjuntos/<fecha>/` dentro de la carpeta de trabajo que el usuario configura para el agente. El agente recibe un aviso con nombre, tipo, ruta y la herramienta que lo abre. Sin carpeta configurada, el gateway lo explica en el chat y no ofrece las herramientas de documentos.
-- **Canales de entrada:** Telegram (tope de 20 MB de la API de bots), Discord, Slack (descarga con el token del bot), WhatsApp Cloud API y el chat de la app (hasta 10 MB inline por el WebSocket). Límite general de 50 MB. Si la descarga falla, la persona recibe el motivo y no se ejecuta el modelo.
-- **`send_file`:** devuelve el archivo corregido por el mismo canal: Telegram (`sendDocument`), Discord, Slack (subida externa), WhatsApp Cloud (subida de media y mensaje de documento) y el chat de la app (tarjeta descargable vía `GET /api/documents/download`, tope de 25 MB). Solo envía a chats y números de la lista permitida. WhatsApp por QR todavía no lo admite.
-- **Edición en el lugar** (`office_edit_docx`, `office_edit_xlsx`, `office_edit_pptx`): cambian el XML sin rehacer el archivo, conservan estilos, tablas, imágenes y gráficos, y guardan una copia `_corregido` sin pisar el original. En Excel se amplía `<dimension>`, se retira `calcChain` y se pide recalcular al abrir.
-- **Lectura:** `office_read_pdf` con tope de 40 000 caracteres y `next_page` para continuar (un PDF escaneado se avisa como tal, sin OCR); `office_read_pptx` lee en el orden real de la presentación, con notas.
-- **Razonamiento en vivo:** `ModelEvent::ReasoningDelta` llega al cliente como frame `reasoning` (solo proveedores compatibles con OpenAI por ahora).
-- **Modelo analizador de imágenes**, global e independiente del modelo del chat: cuando el modelo de la conversación no ve imágenes, el elegido las describe (qué son, texto visible y lo relevante) y el agente recibe ese texto; hasta 4 por mensaje. Rutas `GET`/`PUT /api/multimodal/analyzer` (ids vacíos lo desactivan); solo acepta modelos con visión, clave y proveedor activo. Elegirlo es la autorización para enviarle imágenes. Sin analizador sigue el aviso de siempre. Si una imagen no se puede analizar, el agente recibe el motivo.
-- **Razonamiento en vivo** también en Ollama (`thinking`) y Gemini (resúmenes `thought`, cuando el modelo los envía).
-- **Edición 2024** del workspace.
+- **Agent folder.** A document received on any channel is saved in `adjuntos/<date>/` inside the working folder the user configures for the agent. The agent gets a notice with name, type, path and the tool that opens it. Without a configured folder, the gateway explains it in the chat and does not offer the document tools.
+- **Input channels:** Telegram (20 MB cap of the bot API), Discord, Slack (download with the bot token), WhatsApp Cloud API and the app chat (up to 10 MB inline over the WebSocket). General limit of 50 MB. If the download fails, the person is told why and the model is not run.
+- **`send_file`:** returns the corrected file over the same channel: Telegram (`sendDocument`), Discord, Slack (external upload), WhatsApp Cloud (media upload and document message) and the app chat (a downloadable card through `GET /api/documents/download`, 25 MB cap). It only sends to chats and numbers on the allow list. WhatsApp over QR does not support it yet.
+- **In-place editing** (`office_edit_docx`, `office_edit_xlsx`, `office_edit_pptx`): they change the XML without rebuilding the file, keep styles, tables, images and charts, and save a `_corregido` copy without overwriting the original. In Excel `<dimension>` is extended, `calcChain` is removed and a recalculation is requested on opening.
+- **Reading:** `office_read_pdf` with a 40,000-character cap and `next_page` to continue (a scanned PDF is flagged as such, without OCR); `office_read_pptx` reads in the presentation's real order, with notes.
+- **Live reasoning:** `ModelEvent::ReasoningDelta` reaches the client as a `reasoning` frame (OpenAI-compatible providers only for now).
+- **Image analyzer model**, global and independent of the chat model: when the conversation's model cannot see images, the chosen one describes them (what they are, visible text and what is relevant) and the agent receives that text; up to 4 per message. Routes `GET`/`PUT /api/multimodal/analyzer` (empty ids turn it off); it only accepts models with vision, a key and an active provider. Choosing it is the authorization to send it images. Without an analyzer the usual notice stays. If an image cannot be analyzed, the agent receives the reason.
+- **Live reasoning** also on Ollama (`thinking`) and Gemini (`thought` summaries, when the model sends them).
+- **2024 edition** of the workspace.
 
-### Límites conocidos
+### Known limits
 
-- Un adjunto por mensaje; sin OCR para PDF escaneados. Las apps de Rust aún no tienen selector del analizador (solo la ruta).
-- WhatsApp por QR no recibe ni envía documentos.
-- Razonamiento en vivo pendiente en Anthropic; Gemini no lo envía hasta que la petición pida `includeThoughts`.
-- Probado con servidores simulados; sin pruebas contra Telegram, Discord, Slack o Meta reales.
+- One attachment per message; no OCR for scanned PDFs. The Rust apps do not yet have an analyzer selector (only the route).
+- WhatsApp over QR neither receives nor sends documents.
+- Live reasoning is pending on Anthropic; Gemini does not send it until the request asks for `includeThoughts`.
+- Tested with simulated servers; no tests against real Telegram, Discord, Slack or Meta.

@@ -134,6 +134,57 @@ fn repeated_unchanged_results_stop_before_third_model_request() {
 }
 
 #[test]
+fn the_same_action_is_a_loop_only_when_nothing_new_was_seen_in_between() {
+    // Click, read the page (changed), the same click: that is progress. The same page again is not.
+    let ask = |id: &str, q: &str| -> ModelReply {
+        serde_json::from_value(json!({"content":null,"usage":{"input_tokens":1,"output_tokens":1},
+            "tool_calls":[{"id":id,"name":"lookup","arguments":{"q":q}}]}))
+        .unwrap()
+    };
+    let mut e = engine(LoopPolicy::default(), 16);
+    for (id, q, result) in [
+        ("1", "click", "ok"),
+        ("2", "read", "page 1"),
+        ("3", "click", "ok"),
+        ("4", "read", "page 2"),
+        ("5", "click", "ok"),
+    ] {
+        e.accept_reply(ask(id, q)).unwrap();
+        e.accept_tool(id, json!(result)).unwrap();
+        assert!(matches!(e.action(), Action::Model { .. }), "step {id}");
+    }
+    e.accept_reply(ask("6", "read")).unwrap();
+    e.accept_tool("6", json!("page 2")).unwrap();
+    assert!(matches!(
+        e.action(),
+        Action::Stopped { reason: StopReason::RepeatedToolResult, .. }
+    ));
+}
+
+#[test]
+fn a_stopped_conversation_goes_on_only_when_reopened_and_no_call_is_left_unanswered() {
+    let policy = LoopPolicy {
+        max_tool_calls: 1,
+        ..Default::default()
+    };
+    let mut e = engine(policy, 8);
+    assert!(e.reopen_stopped().is_err());
+    let mut batch = call("a");
+    batch.tool_calls.extend(call("b").tool_calls);
+    e.accept_reply(batch).unwrap();
+    e.accept_tool("a", json!("done")).unwrap();
+    assert!(matches!(e.action(), Action::Stopped { .. }));
+    assert!(e.start("Go on".into()).is_err());
+    e.reopen_stopped().unwrap();
+    e.start("Go on".into()).unwrap();
+    let answers: Vec<_> = e.messages().iter().filter(|m| m.role == "tool").collect();
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[1].tool_call_id.as_deref(), Some("b"));
+    assert!(answers[1].content.as_deref().unwrap().contains("NOT_EXECUTED"));
+    assert!(matches!(e.action(), Action::Model { .. }));
+}
+
+#[test]
 fn changed_results_are_not_stagnation() {
     let mut e = engine(LoopPolicy::default(), 8);
     for (id, result) in [("a", 1), ("b", 2)] {

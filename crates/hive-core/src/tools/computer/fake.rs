@@ -1,6 +1,6 @@
 //! An in-memory desktop for tests (also offered to hosts, hidden, as `ScriptedDesktop`): records
 //! what it was asked to do and shows a generated screen.
-use super::{Button, Shot};
+use super::{Button, Monitor, Shot};
 use crate::{Error, Result};
 use std::{sync::Mutex, time::Duration};
 
@@ -11,6 +11,10 @@ pub(crate) struct Fake {
     pub stall: Mutex<Option<Duration>>,
     /// Size of the PNG it returns (a HiDPI capture is bigger than the pointer space).
     pub capture: (u32, u32),
+    /// The monitors it reports; one covering `size` (at `capture` pixels) when empty.
+    pub monitors: Mutex<Vec<Monitor>>,
+    /// What the system's idle clock says (ms since the last input); `None`: it does not say.
+    pub idle: Mutex<Option<u64>>,
 }
 
 impl Fake {
@@ -20,7 +24,33 @@ impl Fake {
             events: Mutex::default(),
             stall: Mutex::default(),
             capture: size,
+            monitors: Mutex::default(),
+            idle: Mutex::default(),
         }
+    }
+    pub fn idle_ms(&self) -> Option<u64> {
+        *self.idle.lock().unwrap()
+    }
+    pub fn monitors(&self) -> Result<Vec<Monitor>> {
+        let listed = self.monitors.lock().unwrap().clone();
+        if !listed.is_empty() {
+            return Ok(listed);
+        }
+        Ok(vec![Monitor {
+            id: "fake-0".into(),
+            name: "Fake".into(),
+            x: 0,
+            y: 0,
+            width: self.size.0,
+            height: self.size.1,
+            pixel_width: self.capture.0,
+            pixel_height: self.capture.1,
+            primary: true,
+        }])
+    }
+    /// The monitor at its own resolution.
+    pub fn capture(&self, monitor: &Monitor) -> Result<Shot> {
+        self.image(monitor.pixel_width, monitor.pixel_height)
     }
     pub fn log(&self, text: String) {
         self.events.lock().unwrap().push(text);
@@ -28,12 +58,8 @@ impl Fake {
     pub fn events(&self) -> Vec<String> {
         self.events.lock().unwrap().clone()
     }
-    pub fn size(&self) -> Result<(u32, u32)> {
-        Ok(self.size)
-    }
-    pub fn screenshot(&self) -> Result<Shot> {
+    fn image(&self, w: u32, h: u32) -> Result<Shot> {
         use image_codec::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-        let (w, h) = self.capture;
         // A gradient so a JPEG is not trivially tiny and crops can be told apart.
         let mut pixels = Vec::with_capacity((w * h * 3) as usize);
         for y in 0..h {
