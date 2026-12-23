@@ -508,7 +508,12 @@ async fn the_portal_flow_grants_input_maps_coordinates_and_remembers_consent() {
     assert!(error.contains("remote interaction"), "{error}");
     assert!(!token_file.exists(), "the limited grant is not remembered");
     assert!(
-        !shared.log.lock().unwrap().iter().any(|l| l.starts_with("motion")),
+        !shared
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("motion")),
         "nothing was sent"
     );
     view_only.close().await;
@@ -519,7 +524,9 @@ async fn the_portal_flow_grants_input_maps_coordinates_and_remembers_consent() {
         dir.path(),
     )
     .await;
-    run(&screen_only, "computer_screenshot", json!({})).await.unwrap();
+    run(&screen_only, "computer_screenshot", json!({}))
+        .await
+        .unwrap();
     screen_only.close().await;
     shared.granted.store(3, std::sync::atomic::Ordering::SeqCst);
 

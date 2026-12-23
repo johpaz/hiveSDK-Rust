@@ -46,7 +46,9 @@ fn shorten(message: &mut Message) {
 /// The earlier turns as the model needs them: what was asked and what was answered. What the tools returned
 /// belongs to its own turn. Only a last turn cut short keeps its steps, shortened, so that «continue» works.
 fn earlier(messages: &[Message]) -> Vec<Message> {
-    let starts: Vec<usize> = (0..messages.len()).filter(|i| asked(&messages[*i])).collect();
+    let starts: Vec<usize> = (0..messages.len())
+        .filter(|i| asked(&messages[*i]))
+        .collect();
     let first = starts.first().copied().unwrap_or(messages.len());
     let mut texts: Vec<Message> = messages[..first]
         .iter()
@@ -101,10 +103,9 @@ pub fn compile(request: &mut ModelRequest, question: usize, recalled: Option<&st
         return;
     }
     let mut turn = request.messages.split_off(question);
-    let (mut messages, past): (Vec<Message>, Vec<Message>) =
-        std::mem::take(&mut request.messages)
-            .into_iter()
-            .partition(|m| m.role == "system");
+    let (mut messages, past): (Vec<Message>, Vec<Message>) = std::mem::take(&mut request.messages)
+        .into_iter()
+        .partition(|m| m.role == "system");
     if let (Some(recalled), Some(system)) = (recalled, messages.last_mut()) {
         let prompt = system.content.get_or_insert_default();
         prompt.push_str("\n\n");
@@ -160,7 +161,10 @@ pub fn recall(
     let prefix = doc_prefix(thread);
     // Indexed here, once per conversation and then only what is new: this also covers what was written before.
     let done = {
-        let indexed = app.indexed_messages.lock().map_err(|_| "Índice bloqueado")?;
+        let indexed = app
+            .indexed_messages
+            .lock()
+            .map_err(|_| "Índice bloqueado")?;
         indexed.get(thread).copied().unwrap_or(0)
     };
     let docs: Vec<IndexDoc> = rows
@@ -236,20 +240,36 @@ mod tests {
         ]
     }
     fn texts(r: &ModelRequest) -> Vec<&str> {
-        r.messages.iter().map(|m| m.content.as_deref().unwrap_or("")).collect()
+        r.messages
+            .iter()
+            .map(|m| m.content.as_deref().unwrap_or(""))
+            .collect()
     }
 
     #[test]
     fn earlier_turns_bring_their_texts_and_never_what_their_tools_returned() {
-        let mut messages = vec![json!({"role":"system","content":"Eres Bee"}), user("abre la página")];
+        let mut messages = vec![
+            json!({"role":"system","content":"Eres Bee"}),
+            user("abre la página"),
+        ];
         messages.extend(read("a"));
-        messages.push(user("An earlier image from a tool was removed from the context."));
+        messages.push(user(
+            "An earlier image from a tool was removed from the context.",
+        ));
         messages.push(answer("Abierta"));
         messages.push(user("¿y ahora?"));
         let mut r = request(messages);
         let q = question(&r.messages).unwrap();
         compile(&mut r, q, Some("# CITAS"));
-        assert_eq!(texts(&r), ["Eres Bee\n\n# CITAS", "abre la página", "Abierta", "¿y ahora?"]);
+        assert_eq!(
+            texts(&r),
+            [
+                "Eres Bee\n\n# CITAS",
+                "abre la página",
+                "Abierta",
+                "¿y ahora?"
+            ]
+        );
     }
 
     #[test]

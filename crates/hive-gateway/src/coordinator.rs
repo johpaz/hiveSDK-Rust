@@ -42,7 +42,10 @@ fn shipped(prompt: &str) -> bool {
 pub(crate) fn update_prompts(app: &App) -> Result<()> {
     for row in app.db.col_scan("agents", &Default::default())? {
         let mut agent = row.doc;
-        let before = agent["system_prompt"].as_str().unwrap_or_default().to_owned();
+        let before = agent["system_prompt"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         if agent["role"] != "coordinator" || !shipped(&before) {
             continue;
         }
@@ -50,7 +53,14 @@ pub(crate) fn update_prompts(app: &App) -> Result<()> {
         if !before.trim().is_empty() {
             agent["system_prompt_previous"] = json!(before);
         }
-        app.db.col_put("agents", &row.id, &agent, PutOptions { expected_version: Some(row.version) })?;
+        app.db.col_put(
+            "agents",
+            &row.id,
+            &agent,
+            PutOptions {
+                expected_version: Some(row.version),
+            },
+        )?;
     }
     Ok(())
 }

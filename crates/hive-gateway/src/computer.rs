@@ -224,7 +224,9 @@ impl App {
 /// Run `future` to completion on a thread and runtime of its own. The routes are synchronous and
 /// may be called from inside an async context, where blocking on the caller's runtime would panic;
 /// the SDK calls used here need no I/O driver of that runtime.
-fn on_own_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> Result<T, String> {
+fn on_own_runtime<T: Send>(
+    future: impl std::future::Future<Output = T> + Send,
+) -> Result<T, String> {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {

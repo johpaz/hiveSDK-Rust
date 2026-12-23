@@ -768,10 +768,7 @@ impl SessionStore {
         }
         record.state.reopen_stopped()?;
         let state = record.state.clone();
-        Ok((
-            self.write_record(agent, session, revision, record)?,
-            state,
-        ))
+        Ok((self.write_record(agent, session, revision, record)?, state))
     }
 
     /// Close a run that failed or was cancelled, keeping what it did, so the conversation can go on when the
@@ -794,10 +791,7 @@ impl SessionStore {
         state.settle();
         record.state = state.clone();
         record.status = SessionStatus::Ready;
-        Ok((
-            self.write_record(agent, session, revision, record)?,
-            state,
-        ))
+        Ok((self.write_record(agent, session, revision, record)?, state))
     }
 
     /// Drop a run whose model call the provider refused outright, so the conversation goes on from what was

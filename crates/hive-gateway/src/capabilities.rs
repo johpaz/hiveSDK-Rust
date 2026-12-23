@@ -15,7 +15,12 @@ use serde_json::{Value, json};
 
 pub(crate) const SEARCH: &str = "search_knowledge";
 /// Always shown to the coordinator, when it has them.
-const BASIC: [&str; 4] = [SEARCH, crate::notes::TOOL, crate::exact::CALCULATE, "send_file"];
+const BASIC: [&str; 4] = [
+    SEARCH,
+    crate::notes::TOOL,
+    crate::exact::CALCULATE,
+    "send_file",
+];
 pub(crate) const DELEGATE: [&str; 2] = ["task_delegate", "task_delegate_group"];
 /// The group of the specialists, when they are a help to look for and not the first choice.
 const SPECIALISTS: &str = "specialists";
@@ -40,21 +45,81 @@ pub(crate) struct Group {
 }
 
 const ABOUT: [(&str, &str, &str); 15] = [
-    (SPECIALISTS, "Especialistas: relevo si te atascas, o partes grandes e independientes en paralelo", "especialista especialistas delegar delegación encargar relevo refuerzo paralelo equipo worker agente specialist delegate"),
-    ("panel", "Panel interactivo (formularios y tarjetas)", "panel formulario tarjeta interfaz botones tablero visual a2ui form card dashboard"),
-    ("mcp", "Herramientas de servidores MCP", "mcp servidor externo integración"),
-    ("connectors", "Conectores (servicios externos conectados)", "conector notion linear github servicio externo integración connector"),
-    ("ocr", "Leer documentos escaneados e imágenes (OCR)", "ocr escaneado imagen texto factura foto leer reconocer scan"),
-    ("images", "Crear imágenes", "imagen generar crear dibujar ilustración logo póster arte image picture"),
-    ("video", "Estudio de video", "video reel clip escena guion producir"),
-    ("gmail", "Gmail", "correo email mail gmail bandeja enviar responder mensaje inbox"),
-    ("calendar", "Google Calendar", "calendario agenda evento cita reunión disponibilidad calendar meeting"),
-    ("drive", "Google Drive", "drive nube archivo documento carpeta compartir"),
-    ("documents", "Documentos Word, Excel, PowerPoint y PDF", "documento word excel hoja de cálculo tabla powerpoint presentación pdf docx xlsx pptx leer crear editar corregir informe spreadsheet"),
-    ("files", "Archivos y carpetas de trabajo", "archivo fichero carpeta directorio leer escribir guardar editar crear buscar listar texto csv txt md json file folder read write sumar total contar media filtrar duplicados agrupar tabla datos calcular unir extraer"),
-    ("web", "Buscar en internet y leer páginas", "web internet buscar búsqueda noticias información página sitio url leer descargar search fetch google investigar actual"),
-    ("computer", "Ver y manejar el escritorio", "escritorio pantalla ratón teclado captura ventana aplicación programa computer desktop screen mouse"),
-    ("browser", "Navegador de la persona", "navegador navegar abrir página web sitio url clic enlace botón formulario rellenar escribir iniciar sesión brave chrome browser click"),
+    (
+        SPECIALISTS,
+        "Especialistas: relevo si te atascas, o partes grandes e independientes en paralelo",
+        "especialista especialistas delegar delegación encargar relevo refuerzo paralelo equipo worker agente specialist delegate",
+    ),
+    (
+        "panel",
+        "Panel interactivo (formularios y tarjetas)",
+        "panel formulario tarjeta interfaz botones tablero visual a2ui form card dashboard",
+    ),
+    (
+        "mcp",
+        "Herramientas de servidores MCP",
+        "mcp servidor externo integración",
+    ),
+    (
+        "connectors",
+        "Conectores (servicios externos conectados)",
+        "conector notion linear github servicio externo integración connector",
+    ),
+    (
+        "ocr",
+        "Leer documentos escaneados e imágenes (OCR)",
+        "ocr escaneado imagen texto factura foto leer reconocer scan",
+    ),
+    (
+        "images",
+        "Crear imágenes",
+        "imagen generar crear dibujar ilustración logo póster arte image picture",
+    ),
+    (
+        "video",
+        "Estudio de video",
+        "video reel clip escena guion producir",
+    ),
+    (
+        "gmail",
+        "Gmail",
+        "correo email mail gmail bandeja enviar responder mensaje inbox",
+    ),
+    (
+        "calendar",
+        "Google Calendar",
+        "calendario agenda evento cita reunión disponibilidad calendar meeting",
+    ),
+    (
+        "drive",
+        "Google Drive",
+        "drive nube archivo documento carpeta compartir",
+    ),
+    (
+        "documents",
+        "Documentos Word, Excel, PowerPoint y PDF",
+        "documento word excel hoja de cálculo tabla powerpoint presentación pdf docx xlsx pptx leer crear editar corregir informe spreadsheet",
+    ),
+    (
+        "files",
+        "Archivos y carpetas de trabajo",
+        "archivo fichero carpeta directorio leer escribir guardar editar crear buscar listar texto csv txt md json file folder read write sumar total contar media filtrar duplicados agrupar tabla datos calcular unir extraer",
+    ),
+    (
+        "web",
+        "Buscar en internet y leer páginas",
+        "web internet buscar búsqueda noticias información página sitio url leer descargar search fetch google investigar actual",
+    ),
+    (
+        "computer",
+        "Ver y manejar el escritorio",
+        "escritorio pantalla ratón teclado captura ventana aplicación programa computer desktop screen mouse",
+    ),
+    (
+        "browser",
+        "Navegador de la persona",
+        "navegador navegar abrir página web sitio url clic enlace botón formulario rellenar escribir iniciar sesión brave chrome browser click",
+    ),
 ];
 
 impl Group {
@@ -70,7 +135,14 @@ impl Group {
                 ))
             })
             .collect();
-        (!tools.is_empty()).then_some(Self { id, title, keywords, guide, tools, single: id == "mcp" })
+        (!tools.is_empty()).then_some(Self {
+            id,
+            title,
+            keywords,
+            guide,
+            tools,
+            single: id == "mcp",
+        })
     }
 }
 
@@ -82,13 +154,34 @@ pub(crate) fn specialists_guide(workers: &[Value]) -> String {
     let list: Vec<String> = workers
         .iter()
         .map(|worker| {
-            let text = |field: &str| worker[field].as_str().unwrap_or_default().trim().replace('\n', " ");
+            let text = |field: &str| {
+                worker[field]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .replace('\n', " ")
+            };
             let can = match worker["can"].as_array() {
-                Some(can) => format!("Puede: {}.", can.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+                Some(can) => format!(
+                    "Puede: {}.",
+                    can.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
                 None => "Solo responde texto.".to_owned(),
             };
-            let own = if worker["own"] == true { format!(" {OWN}") } else { String::new() };
-            format!("- {}: {}{own}. {} {can}", text("id"), text("name"), text("description"))
+            let own = if worker["own"] == true {
+                format!(" {OWN}")
+            } else {
+                String::new()
+            };
+            format!(
+                "- {}: {}{own}. {} {can}",
+                text("id"),
+                text("name"),
+                text("description")
+            )
         })
         .collect();
     format!(
@@ -116,7 +209,10 @@ pub(crate) fn search_tool() -> Value {
 
 /// What the system prompt says about the tools that are not shown.
 pub(crate) fn prompt_section(groups: &[Group]) -> String {
-    let list: Vec<String> = groups.iter().map(|group| format!("- {}", group.title)).collect();
+    let list: Vec<String> = groups
+        .iter()
+        .map(|group| format!("- {}", group.title))
+        .collect();
     format!(
         "\n\n# CAPACIDADES QUE PUEDES DESCUBRIR\nTambién sabes hacer esto, aunque sus herramientas no estén en tu lista inicial:\n{}\nCuando lo necesites llama a {SEARCH} con una palabra clave y usa enseguida lo que encuentre. Si la tarea necesita varias, búscalas al principio en una sola consulta. Nunca digas que no puedes hacer algo de esta lista sin haberlo buscado. Si puedes responder sin herramientas, responde directamente.",
         list.join("\n")
@@ -155,8 +251,12 @@ pub(crate) fn helpers(groups: &[Group]) -> Option<&Group> {
 pub(crate) fn asks_for_help(groups: &[Group], names: &[String], text: &str) -> bool {
     let text = text.to_lowercase();
     helpers(groups).is_some()
-        && (["especialista", "specialist", "deleg"].iter().any(|word| text.contains(word))
-            || names.iter().any(|name| name.chars().count() > 4 && text.contains(&name.to_lowercase())))
+        && (["especialista", "specialist", "deleg"]
+            .iter()
+            .any(|word| text.contains(word))
+            || names
+                .iter()
+                .any(|name| name.chars().count() > 4 && text.contains(&name.to_lowercase())))
 }
 
 fn say(request: &mut ModelRequest, text: &str) {
@@ -168,7 +268,12 @@ fn say(request: &mut ModelRequest, text: &str) {
 }
 
 /// Leaves in the request the basic tools, those found this turn and those of the calls it carries.
-pub(crate) fn show(request: &mut ModelRequest, groups: &[Group], found: &HashSet<String>, help: Help) {
+pub(crate) fn show(
+    request: &mut ModelRequest,
+    groups: &[Group],
+    found: &HashSet<String>,
+    help: Help,
+) {
     if !request.tools.iter().any(|tool| tool.name == SEARCH) {
         return;
     }
@@ -178,7 +283,10 @@ pub(crate) fn show(request: &mut ModelRequest, groups: &[Group], found: &HashSet
         shown.extend(together(groups, &call.name).into_iter().map(str::to_owned));
     }
     // A message may say which tool to use (that of an attached document does).
-    if let Some(asked) = request.messages.iter().rfind(|m| crate::context_fit::asked(m))
+    if let Some(asked) = request
+        .messages
+        .iter()
+        .rfind(|m| crate::context_fit::asked(m))
         && let Some(text) = &asked.content
     {
         for group in groups.iter().filter(|group| !group.single) {
@@ -193,15 +301,30 @@ pub(crate) fn show(request: &mut ModelRequest, groups: &[Group], found: &HashSet
             Help::Search => {}
             Help::Asked => {
                 shown.extend(DELEGATE.map(str::to_owned));
-                say(request, &format!("# ESPECIALISTAS\nLa persona los menciona: úsalos si es lo que pide.\n{}", group.guide));
+                say(
+                    request,
+                    &format!(
+                        "# ESPECIALISTAS\nLa persona los menciona: úsalos si es lo que pide.\n{}",
+                        group.guide
+                    ),
+                );
             }
             Help::Stuck(why) => {
                 shown.extend(DELEGATE.map(str::to_owned));
-                say(request, &format!("# TE HAS ATASCADO\nHive ha visto que {why}. No insistas igual. Si con lo que ya tienes puedes acabar bien, acaba. Si no, encarga lo que falta con task_delegate al especialista adecuado: recibe también lo que ya hiciste. Si nadie de la lista puede, explica a la persona qué falta.\n{}", group.guide));
+                say(
+                    request,
+                    &format!(
+                        "# TE HAS ATASCADO\nHive ha visto que {why}. No insistas igual. Si con lo que ya tienes puedes acabar bien, acaba. Si no, encarga lo que falta con task_delegate al especialista adecuado: recibe también lo que ya hiciste. Si nadie de la lista puede, explica a la persona qué falta.\n{}",
+                        group.guide
+                    ),
+                );
             }
             Help::Used => {
                 shown.retain(|name| !DELEGATE.contains(&name.as_str()));
-                say(request, "# RELEVO HECHO\nUn especialista ya trabajó en este encargo y no habrá otro relevo. Si dice que algo ya se envió, reservó, pagó o confirmó, está hecho: no lo hagas otra vez, tampoco para comprobarlo, y usa los datos que entregó. Termina tú solo lo que él diga que falta y, si algo no se pudo, dilo con su motivo. No des por hecho lo que no conste.");
+                say(
+                    request,
+                    "# RELEVO HECHO\nUn especialista ya trabajó en este encargo y no habrá otro relevo. Si dice que algo ya se envió, reservó, pagó o confirmó, está hecho: no lo hagas otra vez, tampoco para comprobarlo, y usa los datos que entregó. Termina tú solo lo que él diga que falta y, si algo no se pudo, dilo con su motivo. No des por hecho lo que no conste.",
+                );
             }
         }
     }
@@ -217,28 +340,44 @@ fn index(app: &App, groups: &[Group]) -> Result<()> {
     let filters = vec![ScalarFilter::eq("type", TYPE)];
     let mut docs = vec![];
     for group in groups {
-        let names: Vec<String> = group.tools.iter().map(|tool| tool.0.replace('_', " ")).collect();
+        let names: Vec<String> = group
+            .tools
+            .iter()
+            .map(|tool| tool.0.replace('_', " "))
+            .collect();
         if group.single {
             for (tool, words) in group.tools.iter().zip(names) {
-                docs.push(IndexDoc::new(format!("capability:tool:{}", tool.0))
-                    .with_name(words)
-                    .with_body(tool.1.clone())
-                    .with_filters(filters.clone()));
+                docs.push(
+                    IndexDoc::new(format!("capability:tool:{}", tool.0))
+                        .with_name(words)
+                        .with_body(tool.1.clone())
+                        .with_filters(filters.clone()),
+                );
             }
         } else {
-            docs.push(IndexDoc::new(format!("capability:group:{}", group.id))
-                .with_name(group.title)
-                .with_tags(group.keywords)
-                .with_body(if group.id == SPECIALISTS {
-                    // Those the person made, by what they are for. The catalogue's do the same as the coordinator.
-                    group.guide.lines().filter(|line| line.contains(OWN)).collect::<Vec<_>>().join(" ")
-                } else {
-                    names.join(", ")
-                })
-                .with_filters(filters.clone()));
+            docs.push(
+                IndexDoc::new(format!("capability:group:{}", group.id))
+                    .with_name(group.title)
+                    .with_tags(group.keywords)
+                    .with_body(if group.id == SPECIALISTS {
+                        // Those the person made, by what they are for. The catalogue's do the same as the coordinator.
+                        group
+                            .guide
+                            .lines()
+                            .filter(|line| line.contains(OWN))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    } else {
+                        names.join(", ")
+                    })
+                    .with_filters(filters.clone()),
+            );
         }
     }
-    let mut known = app.indexed_capabilities.lock().map_err(|_| "Índice bloqueado")?;
+    let mut known = app
+        .indexed_capabilities
+        .lock()
+        .map_err(|_| "Índice bloqueado")?;
     let signed = |doc: &IndexDoc| {
         let mut hasher = DefaultHasher::new();
         (&doc.name, &doc.tags, &doc.body).hash(&mut hasher);
@@ -247,7 +386,11 @@ fn index(app: &App, groups: &[Group]) -> Result<()> {
     docs.retain(|doc| known.get(&doc.id) != Some(&signed(doc)));
     if !docs.is_empty() {
         app.db.upsert_batch(&docs)?;
-        known.extend(docs.iter().map(|doc| (doc.id.clone(), signed(doc))).collect::<HashMap<_, _>>());
+        known.extend(
+            docs.iter()
+                .map(|doc| (doc.id.clone(), signed(doc)))
+                .collect::<HashMap<_, _>>(),
+        );
     }
     Ok(())
 }
@@ -271,11 +414,20 @@ pub(crate) fn search(app: &App, groups: &[Group], query: &str) -> Result<(Value,
         .iter()
         .find(|group| !group.single && group.tools.iter().any(|tool| query.contains(&tool.0)))
         .map(|group| format!("capability:group:{}", group.id));
-    let relevant = hits.iter().filter(|hit| hit.score >= best * 0.35).map(|hit| &hit.id);
+    let relevant = hits
+        .iter()
+        .filter(|hit| hit.score >= best * 0.35)
+        .map(|hit| &hit.id);
     let mut seen = HashSet::new();
-    for id in named.iter().chain(relevant).filter(|id| seen.insert((*id).clone())) {
+    for id in named
+        .iter()
+        .chain(relevant)
+        .filter(|id| seen.insert((*id).clone()))
+    {
         if let Some(id) = id.strip_prefix("capability:group:") {
-            let Some(group) = groups.iter().find(|group| group.id == id) else { continue };
+            let Some(group) = groups.iter().find(|group| group.id == id) else {
+                continue;
+            };
             if whole == MAX_GROUPS {
                 continue;
             }
@@ -283,16 +435,23 @@ pub(crate) fn search(app: &App, groups: &[Group], query: &str) -> Result<(Value,
             found.extend(&group.tools);
             // A sheet to read usually has something to add up: with those tools, better than in the head.
             if group.id == "documents" {
-                let files = groups.iter().filter(|group| group.id == "files").flat_map(|group| &group.tools);
+                let files = groups
+                    .iter()
+                    .filter(|group| group.id == "files")
+                    .flat_map(|group| &group.tools);
                 found.extend(files.filter(|tool| crate::exact::is_tool(&tool.0)));
             }
             if !group.guide.is_empty() {
                 guides.push(group.guide.trim());
             }
         } else if let Some(name) = id.strip_prefix("capability:tool:") {
-            let Some((group, tool)) = groups.iter().filter(|group| group.single).find_map(|group| {
-                Some((group, group.tools.iter().find(|tool| tool.0 == name)?))
-            }) else { continue };
+            let Some((group, tool)) = groups
+                .iter()
+                .filter(|group| group.single)
+                .find_map(|group| Some((group, group.tools.iter().find(|tool| tool.0 == name)?)))
+            else {
+                continue;
+            };
             if single == MAX_SINGLE {
                 continue;
             }

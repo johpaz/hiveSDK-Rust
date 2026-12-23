@@ -946,8 +946,15 @@ pub(super) fn write(input: &Value, policy: &OfficePolicy) -> Result<Vec<u8>> {
                 .filter_map(Value::as_object)
                 .flat_map(|row| row.keys().map(String::as_str))
                 .collect();
-            let empty: Vec<&str> = headers.iter().map(String::as_str).filter(|h| !keys.contains(h)).collect();
-            let lost: Vec<&str> = keys.into_iter().filter(|key| !headers.iter().any(|h| h == key)).collect();
+            let empty: Vec<&str> = headers
+                .iter()
+                .map(String::as_str)
+                .filter(|h| !keys.contains(h))
+                .collect();
+            let lost: Vec<&str> = keys
+                .into_iter()
+                .filter(|key| !headers.iter().any(|h| h == key))
+                .collect();
             if !empty.is_empty() && !lost.is_empty() {
                 return Err(invalid(&format!(
                     "sheet `{name}`: headers without data: {empty:?}; data keys without a header: {lost:?}. Use the same text in both, or rows as arrays with the headers as the first row"
@@ -1418,10 +1425,18 @@ mod tests {
                 &policy(),
             )
         };
-        let error = sheet(json!(["Region", "Total importe"])).unwrap_err().to_string();
-        assert!(error.contains("Total importe") && error.contains("[\"Total\"]"), "{error}");
+        let error = sheet(json!(["Region", "Total importe"]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Total importe") && error.contains("[\"Total\"]"),
+            "{error}"
+        );
         // With rows as arrays the headers go on top, once.
-        for data in [json!([["Este", 5]]), json!([["Region", "Total"], ["Este", 5]])] {
+        for data in [
+            json!([["Este", 5]]),
+            json!([["Region", "Total"], ["Este", 5]]),
+        ] {
             let book = write(&json!({"sheets":[{"name":"V","headers":["Region","Total"],"columns":[{"column":"Total","format":"integer"}],"data":data}]}), &policy()).unwrap();
             let sheet = part(&book, "xl/worksheets/sheet1.xml");
             assert_eq!(sheet.matches("<row ").count(), 2, "{sheet}");

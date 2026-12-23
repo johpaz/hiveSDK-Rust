@@ -733,7 +733,9 @@ fn refusal_cause(body: &str) -> Option<&'static str> {
         "the conversation is longer than the context the model was loaded with"
     } else if has(&["tool"]) && (has(&["not support"]) || has(&["unsupported"])) {
         "the model does not accept tools"
-    } else if has(&["model"]) && (has(&["not found"]) || has(&["does not exist"]) || has(&["not loaded"])) {
+    } else if has(&["model"])
+        && (has(&["not found"]) || has(&["does not exist"]) || has(&["not loaded"]))
+    {
         "the model is not available on the server"
     } else {
         return None;

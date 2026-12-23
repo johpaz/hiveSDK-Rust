@@ -34,13 +34,23 @@ pub(crate) fn save(app: &App, thread: &str, arguments: &Value) -> Result<Value> 
     let before = app.db.col_get("scratchpad", &id)?;
     let notes = of(app, thread)?;
     if before.is_none() && notes.len() >= MAX_NOTES {
-        return Err(format!("Ya hay {MAX_NOTES} notas en esta conversación: reemplaza una usando su clave").into());
+        return Err(format!(
+            "Ya hay {MAX_NOTES} notas en esta conversación: reemplaza una usando su clave"
+        )
+        .into());
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
-    let created = before.as_ref().and_then(|row| row.doc["createdAt"].as_u64()).unwrap_or(now);
-    let seq = notes.iter().filter_map(|note| note["seq"].as_u64()).max().map_or(0, |seq| seq + 1);
+    let created = before
+        .as_ref()
+        .and_then(|row| row.doc["createdAt"].as_u64())
+        .unwrap_or(now);
+    let seq = notes
+        .iter()
+        .filter_map(|note| note["seq"].as_u64())
+        .max()
+        .map_or(0, |seq| seq + 1);
     app.db.col_put(
         "scratchpad",
         &id,
@@ -54,7 +64,9 @@ pub(crate) fn save(app: &App, thread: &str, arguments: &Value) -> Result<Value> 
 pub(crate) fn section(app: &App, thread: &str) -> Result<Option<String>> {
     let mut text = String::new();
     for note in of(app, thread)? {
-        let (Some(key), Some(value)) = (note["key"].as_str(), note["value"].as_str()) else { continue };
+        let (Some(key), Some(value)) = (note["key"].as_str(), note["value"].as_str()) else {
+            continue;
+        };
         let line = format!("\n- {key}: {value}");
         if text.len() + line.len() > MAX_SHOWN_CHARS {
             break;

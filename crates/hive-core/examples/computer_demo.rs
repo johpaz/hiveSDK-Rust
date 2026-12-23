@@ -47,9 +47,14 @@ async fn main() {
     match args.first().map(String::as_str) {
         Some("screens") => match tools.computer_screens().await {
             Ok(listed) => {
-                println!("backend={} selected={}", listed["backend"], listed["selected"]);
+                println!(
+                    "backend={} selected={}",
+                    listed["backend"], listed["selected"]
+                );
                 if listed["chosen_in_dialog"] == true {
-                    println!("(Wayland: the monitor is picked in the desktop's dialog at the first screenshot)");
+                    println!(
+                        "(Wayland: the monitor is picked in the desktop's dialog at the first screenshot)"
+                    );
                 }
                 for m in listed["screens"].as_array().into_iter().flatten() {
                     println!(
@@ -57,7 +62,12 @@ async fn main() {
                         if m["primary"] == true { "* " } else { "  " },
                         m["id"].as_str().unwrap_or_default(),
                         m["name"].as_str().unwrap_or_default(),
-                        m["x"], m["y"], m["width"], m["height"], m["pixel_width"], m["pixel_height"]
+                        m["x"],
+                        m["y"],
+                        m["width"],
+                        m["height"],
+                        m["pixel_width"],
+                        m["pixel_height"]
                     );
                 }
             }

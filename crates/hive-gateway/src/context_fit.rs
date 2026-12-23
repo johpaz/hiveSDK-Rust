@@ -134,7 +134,11 @@ mod tests {
     fn when_text_alone_is_too_long_the_oldest_turns_go_and_never_the_last_question() {
         let mut r = request(40, 0, 0);
         for m in r.messages.iter_mut().skip(1) {
-            m.content = Some(format!("{} {}", m.content.as_ref().unwrap(), "y".repeat(5000)));
+            m.content = Some(format!(
+                "{} {}",
+                m.content.as_ref().unwrap(),
+                "y".repeat(5000)
+            ));
         }
         fit(&mut r, 50_000, FIRST_GUESS);
         assert!(estimate(&r, FIRST_GUESS) <= 42_500.0);

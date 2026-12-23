@@ -373,9 +373,8 @@ fn to_shared_monitor(
     if (iw * sh).abs_diff(ih * sw) * 100 <= iw * sh {
         return Ok(png);
     }
-    let fits = position.filter(|&(x, y)| {
-        x >= 0 && y >= 0 && x as u64 + sw <= iw && y as u64 + sh <= ih
-    });
+    let fits =
+        position.filter(|&(x, y)| x >= 0 && y >= 0 && x as u64 + sw <= iw && y as u64 + sh <= ih);
     let Some((x, y)) = fits else {
         return Err(err(format!(
             "the screenshot ({iw}x{ih}) covers more than the shared monitor ({sw}x{sh}) and that monitor could not be located in it"
@@ -483,7 +482,8 @@ mod tests {
             }
         });
         let mut out = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut out, image_codec::ImageFormat::Png).unwrap();
+        img.write_to(&mut out, image_codec::ImageFormat::Png)
+            .unwrap();
         out.into_inner()
     }
 
@@ -506,9 +506,15 @@ mod tests {
     #[test]
     fn a_single_monitor_capture_is_kept_whole_even_at_another_scale() {
         let one = two_monitors((200, 100), (0, 100));
-        assert_eq!(to_shared_monitor(one.clone(), (200, 100), None).unwrap(), one);
+        assert_eq!(
+            to_shared_monitor(one.clone(), (200, 100), None).unwrap(),
+            one
+        );
         // HiDPI: twice the logical size, same proportions.
-        assert_eq!(to_shared_monitor(one.clone(), (100, 50), Some((0, 0))).unwrap(), one);
+        assert_eq!(
+            to_shared_monitor(one.clone(), (100, 50), Some((0, 0))).unwrap(),
+            one
+        );
     }
 
     #[test]

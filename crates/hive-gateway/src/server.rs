@@ -1556,7 +1556,9 @@ async fn drive_turn<P: TurnProvider>(
     let dropped = result.is_err()
         && dispatch(&handle, json!({"op":"frame"}))
             .await
-            .is_ok_and(|frame| matches!(frame["action"]["type"].as_str(), Some("idle" | "complete")));
+            .is_ok_and(|frame| {
+                matches!(frame["action"]["type"].as_str(), Some("idle" | "complete"))
+            });
     if cancel.is_cancelled() || dropped {
         tokio::task::spawn_blocking(move || -> Result<()> {
             app.store_handle(&turn_user)?
@@ -2075,7 +2077,8 @@ async fn run_loop<P: TurnProvider>(
                 }
                 frame = dispatch(&handle, json!({"op":"claim"})).await?;
                 // SessionStore reserves the root permit atomically with this claim.
-                let Action::Model { mut request } = serde_json::from_value(frame["action"].clone())?
+                let Action::Model { mut request } =
+                    serde_json::from_value(frame["action"].clone())?
                 else {
                     continue;
                 };
@@ -2094,12 +2097,13 @@ async fn run_loop<P: TurnProvider>(
                         .await?;
                         // A help, never a condition: without the search the turn goes on with its latest texts.
                         recalled = tokio::task::spawn_blocking(move || {
-                            crate::turn_context::recall(&host, &thread, &asked, &kept).unwrap_or_else(
-                                |error| {
-                                    eprintln!("[Hive Agent] búsqueda de mensajes anteriores: {error}");
+                            crate::turn_context::recall(&host, &thread, &asked, &kept)
+                                .unwrap_or_else(|error| {
+                                    eprintln!(
+                                        "[Hive Agent] búsqueda de mensajes anteriores: {error}"
+                                    );
                                     None
-                                },
-                            )
+                                })
                         })
                         .await?;
                         if let Some(notes) = notes {
@@ -2114,7 +2118,8 @@ async fn run_loop<P: TurnProvider>(
                 if let Some((question, _)) = &turn
                     && helpers
                 {
-                    report = crate::stuck::read(request.messages.get(*question..).unwrap_or_default());
+                    report =
+                        crate::stuck::read(request.messages.get(*question..).unwrap_or_default());
                     help = match (help, report.why) {
                         (Help::Asked, _) => Help::Asked,
                         _ if report.delegated => Help::Used,
@@ -2326,7 +2331,10 @@ async fn run_loop<P: TurnProvider>(
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
-                    let query = call.arguments["query"].as_str().unwrap_or_default().to_owned();
+                    let query = call.arguments["query"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
                     output
                         .send(
                             progress
@@ -2370,7 +2378,11 @@ async fn run_loop<P: TurnProvider>(
                                     &format!("{}:result", call.id),
                                     "tool_result",
                                     "thinking",
-                                    if result["ok"] == true { "done" } else { "error" },
+                                    if result["ok"] == true {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
                                     label,
                                     result["error"].as_str().map(str::to_owned),
                                 )
@@ -2412,7 +2424,11 @@ async fn run_loop<P: TurnProvider>(
                                     "tool_result",
                                     "thinking",
                                     if saved { "done" } else { "error" },
-                                    if saved { "Nota guardada" } else { "No se pudo guardar la nota" },
+                                    if saved {
+                                        "Nota guardada"
+                                    } else {
+                                        "No se pudo guardar la nota"
+                                    },
                                     result["error"].as_str().map(str::to_owned),
                                 )
                                 .await?,
@@ -2440,7 +2456,13 @@ async fn run_loop<P: TurnProvider>(
                                     "tool_start",
                                     "thinking",
                                     "running",
-                                    if sums { "Calculando" } else if files { "Trabajando con archivos" } else { "Consultando internet" },
+                                    if sums {
+                                        "Calculando"
+                                    } else if files {
+                                        "Trabajando con archivos"
+                                    } else {
+                                        "Consultando internet"
+                                    },
                                     Some(call.name.clone()),
                                 )
                                 .await?,
@@ -2449,7 +2471,14 @@ async fn run_loop<P: TurnProvider>(
                     let result = if sums {
                         crate::exact::calculate(&call.arguments)
                     } else {
-                        crate::work::execute(&app, &context.actor, &call.name, call.arguments.clone(), cancel).await
+                        crate::work::execute(
+                            &app,
+                            &context.actor,
+                            &call.name,
+                            call.arguments.clone(),
+                            cancel,
+                        )
+                        .await
                     };
                     evidence.push(crate::runs::record_tool(
                         &app,
@@ -2466,7 +2495,11 @@ async fn run_loop<P: TurnProvider>(
                                     &format!("{}:result", call.id),
                                     "tool_result",
                                     "thinking",
-                                    if result["ok"] == true { "done" } else { "error" },
+                                    if result["ok"] == true {
+                                        "done"
+                                    } else {
+                                        "error"
+                                    },
                                     match (files, result["ok"] == true) {
                                         (_, true) if sums => "Cálculo hecho",
                                         (_, false) if sums => "No se pudo calcular",
@@ -2805,7 +2838,9 @@ async fn run_loop<P: TurnProvider>(
                 // Desktop control, for the coordinator only. Approved above (once per conversation for
                 // pointer and keyboard); claimed first and never retried, since a click cannot be undone.
                 let browsing = call.name.starts_with(crate::browser::PREFIX);
-                if (call.name.starts_with(crate::computer::PREFIX) && context.depth == 0) || (browsing && allowed) {
+                if (call.name.starts_with(crate::computer::PREFIX) && context.depth == 0)
+                    || (browsing && allowed)
+                {
                     frame = dispatch(&handle, json!({"op":"claim"})).await?;
                     let execution_id =
                         config::string(&frame["operation"], "execution_id")?.to_owned();
@@ -2817,16 +2852,22 @@ async fn run_loop<P: TurnProvider>(
                                     "tool_start",
                                     "thinking",
                                     "running",
-                                    if browsing { "Usando el navegador" } else { "Usando el escritorio" },
+                                    if browsing {
+                                        "Usando el navegador"
+                                    } else {
+                                        "Usando el escritorio"
+                                    },
                                     Some(call.name.clone()),
                                 )
                                 .await?,
                         )
                         .await?;
                     let result = if browsing {
-                        crate::browser::execute(&app, &call.name, call.arguments.clone(), cancel).await
+                        crate::browser::execute(&app, &call.name, call.arguments.clone(), cancel)
+                            .await
                     } else {
-                        crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel).await
+                        crate::computer::execute(&app, &call.name, call.arguments.clone(), cancel)
+                            .await
                     };
                     evidence.push(crate::runs::record_tool(
                         &app,

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "scope": "Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.",
-  "cargo_lock_sha256": "a8b07c0f6aba8f3d0b5e79bab438160a2fe6c84d62f973a452cd3c92a5b98aa2",
+  "cargo_lock_sha256": "7d78df48bf6c867b9bb531886cccd09673d4a54f4f3703ff68d376f994c772f7",
   "upstream_sources_sha256": "68b321a135acf0af5eada6bb0e483532170971e9d2248aeebc507f389c85e98e",
   "status": "notice_sources_collected",
   "pending": [],
@@ -205,6 +205,31 @@
         },
         {
           "sha256": "ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5",
+          "origin": {
+            "kind": "crate_archive",
+            "path": "LICENSE-MIT"
+          }
+        }
+      ],
+      "pending": []
+    },
+    {
+      "name": "arrayvec",
+      "version": "0.7.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/bluss/arrayvec",
+      "notices": [
+        {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "origin": {
+            "kind": "crate_archive",
+            "path": "LICENSE-APACHE"
+          }
+        },
+        {
+          "sha256": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871",
           "origin": {
             "kind": "crate_archive",
             "path": "LICENSE-MIT"
@@ -4651,9 +4676,9 @@
     },
     {
       "name": "mio",
-      "version": "1.2.4",
+      "version": "1.2.6",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum_sha256": "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee",
+      "checksum_sha256": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
       "declared_license": "MIT",
       "repository": "https://github.com/tokio-rs/mio",
       "notices": [
@@ -6648,6 +6673,24 @@
       "pending": []
     },
     {
+      "name": "rust_decimal",
+      "version": "1.43.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "7653272e75dcac41dc199fbea6f5797633994fafd339943c06c9af16bf29cd3a",
+      "declared_license": "MIT",
+      "repository": "https://github.com/paupino/rust-decimal",
+      "notices": [
+        {
+          "sha256": "f8218253704e32441cafea1b9b3bcb2c6a3c51c5553cd8513d179290202bccb2",
+          "origin": {
+            "kind": "crate_archive",
+            "path": "LICENSE"
+          }
+        }
+      ],
+      "pending": []
+    },
+    {
       "name": "rustc-hash",
       "version": "1.1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -8482,9 +8525,9 @@
     },
     {
       "name": "tokio",
-      "version": "1.54.1",
+      "version": "1.55.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum_sha256": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3",
+      "checksum_sha256": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e",
       "declared_license": "MIT",
       "repository": "https://github.com/tokio-rs/tokio",
       "notices": [
@@ -9766,6 +9809,31 @@
       "version": "0.59.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum_sha256": "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "notices": [
+        {
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b",
+          "origin": {
+            "kind": "crate_archive",
+            "path": "license-apache-2.0"
+          }
+        },
+        {
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "origin": {
+            "kind": "crate_archive",
+            "path": "license-mit"
+          }
+        }
+      ],
+      "pending": []
+    },
+    {
+      "name": "windows-link",
+      "version": "0.101.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
       "declared_license": "MIT OR Apache-2.0",
       "repository": "https://github.com/microsoft/windows-rs",
       "notices": [
@@ -11501,6 +11569,10 @@
       "file": "third_party/notices/4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f.txt"
     },
     {
+      "sha256": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871",
+      "file": "third_party/notices/4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871.txt"
+    },
+    {
       "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0",
       "file": "third_party/notices/4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0.txt"
     },
@@ -12253,6 +12325,10 @@
       "file": "third_party/notices/f7e8ab639afef15573680c97f796166835cbeb3865175882fea41c60d106b733.txt"
     },
     {
+      "sha256": "f8218253704e32441cafea1b9b3bcb2c6a3c51c5553cd8513d179290202bccb2",
+      "file": "third_party/notices/f8218253704e32441cafea1b9b3bcb2c6a3c51c5553cd8513d179290202bccb2.txt"
+    },
+    {
       "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
       "file": "third_party/notices/f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt"
     },
@@ -12293,5 +12369,5 @@
       "file": "third_party/notices/ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7.txt"
     }
   ],
-  "notices_sha256": "686a30c1257247c3d7325b4cc43d7470f9382d50a16fcb2d2ab8fc965595ddac"
+  "notices_sha256": "e36f3d1f85226a2a3a4f63c593ae03bef3dee288184ebc3371dcb7e52ca6b0f7"
 }

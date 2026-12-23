@@ -189,16 +189,20 @@ pub struct Monitor {
 /// silent switch to another screen.
 pub(crate) fn choose(monitors: &[Monitor], wanted: Option<&str>) -> Result<Monitor> {
     if let Some(id) = wanted.filter(|id| !id.is_empty()) {
-        return monitors.iter().find(|m| m.id == id).cloned().ok_or_else(|| {
-            let connected: Vec<String> = monitors
-                .iter()
-                .map(|m| format!("{} ({}x{})", m.id, m.pixel_width, m.pixel_height))
-                .collect();
-            Error::State(format!(
-                "the monitor {id} chosen in the settings is not connected; connected: {}",
-                connected.join(", ")
-            ))
-        });
+        return monitors
+            .iter()
+            .find(|m| m.id == id)
+            .cloned()
+            .ok_or_else(|| {
+                let connected: Vec<String> = monitors
+                    .iter()
+                    .map(|m| format!("{} ({}x{})", m.id, m.pixel_width, m.pixel_height))
+                    .collect();
+                Error::State(format!(
+                    "the monitor {id} chosen in the settings is not connected; connected: {}",
+                    connected.join(", ")
+                ))
+            });
     }
     monitors
         .iter()
@@ -778,14 +782,18 @@ pub(crate) async fn screens(inner: &Inner) -> Result<Value> {
     let backend = match existing {
         Some(backend) => backend,
         None if connect_asks_the_person(inner, policy) => {
-            return Ok(json!({"backend":"portal","chosen_in_dialog":true,"screens":[],"selected":null}));
+            return Ok(
+                json!({"backend":"portal","chosen_in_dialog":true,"screens":[],"selected":null}),
+            );
         }
         None => connected(inner, policy, &CancellationToken::default()).await?,
     };
     let monitors = backend.monitors().await?;
     let selected = current_monitor(policy, &backend).await.ok().map(|m| m.id);
-    Ok(json!({"backend":backend.name(),"chosen_in_dialog":backend.chosen_in_dialog(),
-        "screens":monitors,"selected":selected}))
+    Ok(
+        json!({"backend":backend.name(),"chosen_in_dialog":backend.chosen_in_dialog(),
+        "screens":monitors,"selected":selected}),
+    )
 }
 
 fn int(arguments: &Value, key: &str) -> Option<u32> {
@@ -821,8 +829,10 @@ pub(super) async fn run(
             _ = stopped.wait_for(|stopped| *stopped) => return Err(Error::Cancelled),
             r = tokio::time::timeout(CONTROL_WAIT, paused.wait_for(|paused| !*paused)) => r.is_ok_and(|r| r.is_ok()),
         };
-        return Ok(json!({"ok":true,"waited_ms":started.elapsed().as_millis() as u64,
-            "control": if given { "given_back" } else { "still_with_the_person" }}));
+        return Ok(
+            json!({"ok":true,"waited_ms":started.elapsed().as_millis() as u64,
+            "control": if given { "given_back" } else { "still_with_the_person" }}),
+        );
     }
     if name == "computer_wait" {
         let ms = int(arguments, "ms").unwrap_or(1).min(10_000);
