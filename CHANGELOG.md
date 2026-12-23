@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## npm and Python 0.1.4 (2026-12-23)
+
 - **`relayState` (npm).** The rules the gateway uses to let an agent work alone and offer a specialist only when it is stuck, for hosts that delegate by themselves: from the steps of the turn it says whether to show the delegation tool, what to tell the model and what goes with the specialist's task. The gateway behaves as before; the rules now live in `hive-agent-core` (`relay`). See `docs/gateway-agents.md`.
 
 ## Crates hive-agent-core 0.1.4 and hive-gateway-rust 0.1.5 (2026-12-23)
