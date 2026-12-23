@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "scope": "Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.",
-  "cargo_lock_sha256": "d19354973931f67847062a9f8efe9e10278a18c31762ae4e868e666f9bcc5f74",
+  "cargo_lock_sha256": "3fa8516d8bfa4e8ab96c36d0f85e1c48040572ddca7ddee56fa8e057fe22bd52",
   "upstream_sources_sha256": "68b321a135acf0af5eada6bb0e483532170971e9d2248aeebc507f389c85e98e",
   "status": "notice_sources_collected",
   "pending": [],
@@ -12369,5 +12369,5 @@
       "file": "third_party/notices/ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7.txt"
     }
   ],
-  "notices_sha256": "e1cb0a4d0bf99fcf382b28655998350832cf6c87219e6f08921b07d040c32ff9"
+  "notices_sha256": "efe5acc61f8b67d653a21ba6bf61ee00b2e9d14bb7d36b72cd10b3d5c2281de4"
 }
