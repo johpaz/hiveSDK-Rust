@@ -1,11 +1,11 @@
 //! Bounded local HTTP/1.1 adapter. One request per connection; no browser origins.
-use crate::capabilities::Help;
 use crate::{
     Result,
     activity::{self, Progress},
     config::{self, App},
 };
 use futures_util::{SinkExt, StreamExt};
+use hive_agent_core::relay::Help;
 use hive_agent_core::{
     Action, ModelRequest,
     durable_handle::DurableEngineHandle,
@@ -2085,7 +2085,7 @@ async fn run_loop<P: TurnProvider>(
     // Specialists as a help: when they are offered, and what was done so far for the one that takes over.
     let helpers = context.depth == 0 && crate::capabilities::helpers(&context.groups).is_some();
     let mut help = Help::Search;
-    let mut report = crate::stuck::Report::default();
+    let mut report = hive_agent_core::relay::Report::default();
     if helpers {
         let (host, user) = (app.clone(), context.user.clone());
         let names = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
@@ -2155,28 +2155,24 @@ async fn run_loop<P: TurnProvider>(
                 {
                     report =
                         crate::stuck::read(request.messages.get(*question..).unwrap_or_default());
-                    help = match (help, report.why) {
-                        (Help::Asked, _) => Help::Asked,
-                        _ if report.delegated => Help::Used,
-                        (Help::Search, Some(why)) => {
-                            output
-                                .send(
-                                    progress
-                                        .emit(
-                                            "stuck",
-                                            "tool_result",
-                                            "thinking",
-                                            "running",
-                                            "Atasco detectado: puede pedir relevo a un especialista",
-                                            Some(why.to_owned()),
-                                        )
-                                        .await?,
-                                )
-                                .await?;
-                            Help::Stuck(why)
-                        }
-                        (help, _) => help,
-                    };
+                    let next = help.next(&report);
+                    if let (Help::Search, Help::Stuck(why)) = (help, next) {
+                        output
+                            .send(
+                                progress
+                                    .emit(
+                                        "stuck",
+                                        "tool_result",
+                                        "thinking",
+                                        "running",
+                                        "Atasco detectado: puede pedir relevo a un especialista",
+                                        Some(why.to_owned()),
+                                    )
+                                    .await?,
+                            )
+                            .await?;
+                    }
+                    help = next;
                 }
                 if let Some((question, recalled)) = &turn {
                     crate::turn_context::compile(&mut request, *question, recalled.as_deref());

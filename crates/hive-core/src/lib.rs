@@ -22,6 +22,7 @@ pub mod objective;
 pub mod oracle;
 pub mod policy;
 pub mod provider;
+pub mod relay;
 #[cfg(feature = "scheduler")]
 pub mod scheduler;
 #[cfg(feature = "services")]

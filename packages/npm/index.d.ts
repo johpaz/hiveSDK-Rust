@@ -659,6 +659,39 @@ export interface GoalAgentRequest {
   agentId: string; sessionId: string; stage: 'plan' | 'specialist' | 'synthesis' | 'review';
   round: number | null; taskId: string | null; job: Job;
 }
+/**
+ * How a step of the turn ended. `refused`: the person or a policy did not allow it (not a failure of the agent).
+ * `empty_search`: a search for tools that found none. `delegated`: a specialist took over.
+ * Leave out what the agent does only to organise itself, such as notes or searches that found something.
+ */
+export type RelayOutcome = 'done' | 'failed' | 'refused' | 'empty_search' | 'delegated';
+export interface RelayStep { name: string; arguments?: Json; result?: string; outcome: RelayOutcome; }
+export interface RelayInput {
+  /** What the person asked in this turn. */
+  request: string;
+  /** The steps since then, in order. */
+  steps?: RelayStep[];
+  specialists: { id: string; name: string; description?: string }[];
+  /** The host's tool that hands work to a specialist, as named in the instructions. */
+  delegateTool: string;
+  /** What the previous call of this turn returned: once stuck, the help stays. */
+  previous?: { why?: string } | null;
+  /** The relay of this request already happened in another turn. */
+  used?: boolean;
+}
+export interface RelayState {
+  /** `alone`: works by itself. `asked`: the person wants a specialist. `stuck`: it needs one. `used`: there was one. */
+  status: 'alone' | 'asked' | 'stuck' | 'used';
+  /** Whether to show the delegation tool to the model in the next call. */
+  offer: boolean;
+  why?: string;
+  /** To append to the system prompt of the next call only. */
+  instructions?: string;
+  /** To append to the specialist's task: the request and what was already done. */
+  handoff?: string;
+}
+/** Whether an agent that works alone needs a specialist now, read from the steps of its turn. No model calls. */
+export function relayState(input: RelayInput): RelayState;
 /** The JSON object in a model reply: bare, fenced, or surrounded by prose; null if there is none. */
 export function extractJson(text: string | null | undefined): Record<string, Json> | null;
 /**
