@@ -1575,6 +1575,7 @@ dependencies = [
  "hivedb-core",
  "image",
  "jsonschema",
+ "libc",
  "md5",
  "miniz_oxide 0.9.1",
  "reqwest",

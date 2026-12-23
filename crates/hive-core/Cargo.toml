@@ -14,7 +14,7 @@ harness = []
 scheduler = ["harness", "dep:chrono", "dep:chrono-tz"]
 services = ["dep:serde_yaml", "dep:zeroize"]
 browser = ["dep:tokio-tungstenite", "dep:futures-util"]
-tools = ["dep:miniz_oxide", "dep:aes", "dep:cbc", "dep:md5"]
+tools = ["dep:libc", "dep:miniz_oxide", "dep:aes", "dep:cbc", "dep:md5"]
 # Decode/transform/encode PNG, JPEG, GIF (first frame) and WebP (lossless output).
 images = ["dep:image_codec"]
 # Screenshots and input for the desktop: X11 (x11rb) and, for Wayland, the xdg desktop portals
@@ -54,6 +54,10 @@ md5 = { version = "0.8", optional = true }
 tempfile = "3"
 image_codec = { package = "image", version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 tokio = { version = "1", features = ["net", "io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+# Ends the process group of a command that timed out or was cancelled.
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", optional = true, default-features = false, features = ["xtest", "randr", "screensaver"] }

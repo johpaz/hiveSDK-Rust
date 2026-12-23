@@ -936,7 +936,7 @@ async fn only_the_studio_routes_take_a_body_over_one_megabyte() {
             connection(app, server).await.unwrap();
         });
         let raw = format!(
-            "POST {path} HTTP/1.1\r\nHost: fixture\r\nContent-Length: {}\r\n\r\n{big}",
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{big}",
             big.len()
         );
         // The refused request closes early: ignore a broken pipe while writing, then read the answer.
@@ -960,23 +960,23 @@ async fn http_parser_and_websocket_handshake_work_over_memory_transport() {
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
     for (raw, expected) in [
         (
-            "GET /health HTTP/1.1\r\nHost: fixture\r\n\r\n",
+            "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n",
             "HTTP/1.1 200",
         ),
         (
-            "GET /health HTTP/1.1\r\nHost: fixture\r\nOrigin: https://example.com\r\n\r\n",
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nOrigin: https://example.com\r\n\r\n",
             "HTTP/1.1 403",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 2\r\n\r\n{}",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}",
             "HTTP/1.1 201",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
             "HTTP/1.1 400",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1048577\r\n\r\n",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n",
             "HTTP/1.1 400",
         ),
     ] {
@@ -996,7 +996,7 @@ async fn http_parser_and_websocket_handshake_work_over_memory_transport() {
     let task = tokio::spawn(async move {
         connection(host, server).await.unwrap();
     });
-    let (mut ws, _) = tokio_tungstenite::client_async("ws://fixture/ws?session=u1", client)
+    let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/ws?session=u1", client)
         .await
         .unwrap();
     assert_eq!(frame(&mut ws).await["type"], "welcome");
@@ -14734,4 +14734,58 @@ fn conversation_of(app: &Arc<App>) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[tokio::test]
+async fn without_a_password_only_this_computer_is_served() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let ask = |head: &str| {
+        let (app, raw) = (app.clone(), format!("GET {head}\r\n\r\n"));
+        async move {
+            let (mut client, server) = tokio::io::duplex(65536);
+            let task = tokio::spawn(async move { connection(app, server).await.unwrap() });
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).await.unwrap();
+            task.await.unwrap();
+            reply[9..12].to_owned()
+        }
+    };
+    for (head, expected) in [
+        ("/api/users HTTP/1.1\r\nHost: 127.0.0.1:18790", "200"),
+        ("/api/users HTTP/1.1\r\nHost: LocalHost:18790", "200"),
+        ("/api/users HTTP/1.1\r\nHost: [::1]:18790", "200"),
+        ("/api/users HTTP/1.1", "200"),
+        ("/api/users HTTP/1.1\r\nHost: evil.example:18790", "403"),
+        ("/api/users HTTP/1.1\r\nHost: 127.0.0.1.evil.example", "403"),
+        (
+            "/api/users HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-For: 203.0.113.9",
+            "403",
+        ),
+        ("/health HTTP/1.1\r\nHost: evil.example", "403"),
+        ("/ws?session=u1 HTTP/1.1\r\nHost: evil.example", "403"),
+    ] {
+        assert_eq!(ask(head).await, expected, "{head}");
+    }
+    // The webhooks keep their own protection: refused, but not for where they come from.
+    let webhook = ask("/webhook/whatsapp/none HTTP/1.1\r\nHost: tunnel.example").await;
+    assert_ne!(webhook, "403");
+    // With a password it is the token that protects, whatever name a proxy uses.
+    let mut user = app.db.col_get("users", "u1").unwrap().unwrap().doc;
+    user["email"] = json!("ana@example.com");
+    user["password_hash"] = json!("fixture");
+    app.db
+        .col_put("users", "u1", &user, PutOptions::default())
+        .unwrap();
+    assert_eq!(
+        ask("/api/users HTTP/1.1\r\nHost: hive.example").await,
+        "401"
+    );
+    let token = format!(
+        "/api/users HTTP/1.1\r\nHost: hive.example\r\nAuthorization: Bearer {}",
+        app.token
+    );
+    assert_eq!(ask(&token).await, "200");
 }

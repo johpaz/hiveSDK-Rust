@@ -126,21 +126,88 @@ async fn run() -> Result<()> {
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
     };
-    tokio::pin!(shutdown);
-    loop {
-        tokio::select! {
-            _ = &mut shutdown => { state.shutdown.cancel(); break; }
-            connection = listener.accept() => {
-                let (stream, _) = connection?;
-                // Replies are written whole: without this, Nagle holds the tail of a large reply until the
-                // client's delayed ACK arrives (tens of milliseconds per request).
-                let _ = stream.set_nodelay(true);
-                let app = state.clone();
-                tokio::spawn(async move {
-                    let _ = server::connection(app, stream).await;
-                });
+    let app = state.clone();
+    accept_loop(
+        || async { listener.accept().await.map(|(stream, _)| stream) },
+        shutdown,
+        move |stream| {
+            // Replies are written whole: without this, Nagle holds the tail of a large reply until the
+            // client's delayed ACK arrives (tens of milliseconds per request).
+            let _ = stream.set_nodelay(true);
+            let app = app.clone();
+            async move {
+                let _ = server::connection(app, stream).await;
+            }
+        },
+    )
+    .await;
+    state.shutdown.cancel();
+    Ok(())
+}
+
+/// Connections served at once; the rest wait in the system's queue until one ends.
+const MAX_CONNECTIONS: usize = 512;
+
+/// Serve connections until `shutdown`. Failing to accept one (no file descriptors left, a client that
+/// hung up first) is about that moment, not about the gateway: say so, wait a little and go on.
+async fn accept_loop<S, A, H>(
+    accept: impl Fn() -> A,
+    shutdown: impl Future<Output = ()>,
+    handle: impl Fn(S) -> H,
+) where
+    A: Future<Output = std::io::Result<S>>,
+    H: Future<Output = ()> + Send + 'static,
+{
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut failing = false;
+    let serve = async {
+        // The semaphore is never closed.
+        while let Ok(slot) = slots.clone().acquire_owned().await {
+            match accept().await {
+                Ok(stream) => {
+                    failing = false;
+                    let work = handle(stream);
+                    tokio::spawn(async move {
+                        work.await;
+                        drop(slot);
+                    });
+                }
+                Err(error) => {
+                    // Once per streak: it can fail many times a second for as long as it lasts.
+                    if !std::mem::replace(&mut failing, true) {
+                        eprintln!("Hive gateway Rust: no se pudo aceptar una conexión: {error}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
             }
         }
+    };
+    tokio::select! { _ = shutdown => {}, _ = serve => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn a_failed_accept_does_not_stop_the_gateway_and_connections_are_bounded() {
+        let (tries, served) = (AtomicUsize::new(0), Arc::new(AtomicUsize::new(0)));
+        let count = served.clone();
+        accept_loop(
+            || async {
+                match tries.fetch_add(1, Ordering::SeqCst) {
+                    0 | 1 => Err(std::io::Error::other("too many open files")),
+                    _ => Ok(()),
+                }
+            },
+            tokio::time::sleep(std::time::Duration::from_millis(1500)),
+            move |()| {
+                count.fetch_add(1, Ordering::SeqCst);
+                std::future::pending()
+            },
+        )
+        .await;
+        assert_eq!(served.load(Ordering::SeqCst), MAX_CONNECTIONS);
     }
-    Ok(())
 }

@@ -136,10 +136,27 @@ fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or_else(|| invalid("invalid path"))?;
     let temp = parent.join(format!(".hive-tmp-{}", uuid::Uuid::new_v4()));
     let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // A replaced file keeps its permissions, and its new content is never more readable.
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mode = fs::metadata(path)
+                .ok()
+                .map(|meta| meta.permissions().mode() & 0o777);
+            if let Some(mode) = mode {
+                options.mode(mode);
+            }
+            mode
+        };
+        let mut file = options.open(&temp)?;
+        // The umask may have taken bits away when it was created.
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         file.write_all(content)?;
         file.sync_all()?;
         fs::rename(&temp, path)

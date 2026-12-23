@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Security
+
+- **Tool policy: paths are compared as the tools resolve them.** A `deny` or `ask` rule about `secret/` could be dodged with `./secret/k`. It now also covers `fs_grep` searches that start above the path. See `docs/policy.md`.
+- **Gateway without a password: only this computer is served.** Requests with a non-loopback `Host` or through a proxy get a 403 (DNS rebinding); webhooks and OAuth callbacks are not affected. Set a password before publishing it behind a proxy.
+
+### Fixed
+
+- **The gateway no longer exits when it cannot accept a connection** (for example, with no file descriptors left), and serves at most 512 at once.
+- **`fs_write`, `fs_edit` and the other tools that replace files keep their permissions** (Unix).
+- **`command_run` keeps the output already read** when a descendant holds the pipes open; before, it came back empty. On Unix, a timeout or cancellation ends the program's whole process group.
+
 ## npm and Python 0.1.2 (2026-12-23)
 
 - **Engine 0.1.3.** The packages carry `hive-agent-core` 0.1.3; its changes are in the next section. The gateway binaries attached to this release are `hive-gateway-rust` 0.1.4.

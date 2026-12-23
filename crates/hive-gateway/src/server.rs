@@ -83,6 +83,20 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         )
         .await;
     }
+    // While nobody has set a password everyone who reaches the gateway is the owner, so only this computer
+    // may: a web page whose name was pointed here (DNS rebinding) sends no Origin on a GET, but its Host
+    // gives it away. With a password the token protects, and a proxy may use its own name.
+    if !local_host(&request) && !public_route(&request) {
+        let check = app.clone();
+        if !tokio::task::spawn_blocking(move || check.has_credentials()).await?? {
+            return respond(
+                &mut socket,
+                403,
+                json!({"error":"Solo acceso local mientras no haya una contraseña configurada"}),
+            )
+            .await;
+        }
+    }
     if matches!(
         request.uri().path(),
         "/ws" | "/realtime" | "/meeting-stream"
@@ -226,6 +240,27 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     .await?;
     let (code, value) = result.unwrap_or_else(|e| (500, json!({"error":e.to_string()})));
     respond(&mut socket, code, value).await
+}
+
+/// Whether the request names this computer itself and did not come through a proxy. Browsers always send
+/// `Host`; without it the client is a native one.
+fn local_host(request: &Request<Vec<u8>>) -> bool {
+    let headers = request.headers();
+    !headers.contains_key("x-forwarded-for")
+        && !headers.contains_key("x-forwarded-host")
+        && headers.get_all("host").iter().all(|host| {
+            host.to_str()
+                .is_ok_and(|host| crate::google::is_loopback_host(&host.to_ascii_lowercase()))
+        })
+}
+
+/// Routes meant to be reached from outside, each with its own protection (a signature or a one-use ticket).
+fn public_route(request: &Request<Vec<u8>>) -> bool {
+    let (method, path) = (request.method().as_str(), request.uri().path());
+    path.starts_with("/webhook/whatsapp/")
+        || path.starts_with("/webhook/slack/")
+        || crate::connectors::is_public(method, path)
+        || crate::google::is_public(method, path)
 }
 
 async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Vec<u8>>> {

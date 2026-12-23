@@ -789,3 +789,75 @@ async fn web_body_reads_obey_cancellation_and_total_timeout() {
     assert!(matches!(result, Err(Error::Cancelled)));
     server.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn replacing_a_file_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let tools = tools_in(&dir);
+    for (name, mode) in [("run.sh", 0o755), ("private.env", 0o600), ("open", 0o666)] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        for (tool, arguments) in [
+            ("fs_edit", json!({"path":name,"old":"old","new":"new"})),
+            ("fs_write", json!({"path":name,"content":"again"})),
+        ] {
+            call(&tools, tool, arguments).await.unwrap();
+            let kept = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(kept, mode, "{tool} {name}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "again");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn command_output_survives_descendants_and_a_timeout_ends_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = ToolsConfig::new(dir.path());
+    config.command = Some(command_policy(&["sh"]));
+    let tools = NativeTools::new(config).unwrap();
+    // The program ends well but leaves something behind that holds its output open.
+    let result = call(
+        &tools,
+        "command_run",
+        json!({"program":"sh","args":["-c","echo kept; echo warned >&2; sleep 5 & exit 0"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["exit_code"], 0);
+    assert_eq!(result["stdout"], "kept\n");
+    assert_eq!(result["stderr"], "warned\n");
+    assert_eq!(result["truncated"], true, "the pipe never closed");
+    let script = "echo partial; (sleep 2; echo late > late) & wait";
+    let result = call(
+        &tools,
+        "command_run",
+        json!({"program":"sh","args":["-c",script],"timeout_ms":500}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["timed_out"], true);
+    assert_eq!(result["stdout"], "partial\n");
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        stop.cancel();
+    });
+    let cancelled = tools
+        .execute_tool(
+            "command_run",
+            json!({"program":"sh","args":["-c",script]}),
+            &cancel,
+        )
+        .await;
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(
+        !dir.path().join("late").exists(),
+        "the descendants were ended too"
+    );
+}
