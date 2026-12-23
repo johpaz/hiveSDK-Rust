@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## Crates hive-agent-core 0.1.4 and hive-gateway-rust 0.1.5 (2026-12-23)
+
+## npm and Python 0.1.3 (2026-12-23)
+
 ### Security
 
 - **Tool policy: paths are compared as the tools resolve them.** A `deny` or `ask` rule about `secret/` could be dodged with `./secret/k`. It now also covers `fs_grep` searches that start above the path. See `docs/policy.md`.
