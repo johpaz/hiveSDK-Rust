@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## Crates hive-agent-core 0.1.5 and hive-gateway-rust 0.1.6 (2026-12-23)
+
+The rules of the relay to a specialist move from the gateway to `hive-agent-core` (`relay`), so that other hosts can use them. The gateway behaves as before.
+
 ## npm and Python 0.1.4 (2026-12-23)
 
 - **`relayState` (npm).** The rules the gateway uses to let an agent work alone and offer a specialist only when it is stuck, for hosts that delegate by themselves: from the steps of the turn it says whether to show the delegation tool, what to tell the model and what goes with the specialist's task. The gateway behaves as before; the rules now live in `hive-agent-core` (`relay`). See `docs/gateway-agents.md`.
