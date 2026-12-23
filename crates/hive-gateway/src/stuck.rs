@@ -44,7 +44,10 @@ pub(crate) fn read(turn: &[Message]) -> Report {
     let mut seen: Vec<(&str, &Value, &str)> = vec![];
     let (mut in_a_row, mut failures, mut empty, mut repeated) = (0, 0, 0, false);
     for message in turn.iter().filter(|m| m.role == "tool") {
-        let Some(call) = calls.iter().find(|call| Some(&call.id) == message.tool_call_id.as_ref()) else {
+        let Some(call) = calls
+            .iter()
+            .find(|call| Some(&call.id) == message.tool_call_id.as_ref())
+        else {
             continue;
         };
         let text = message.content.as_deref().unwrap_or_default();
@@ -123,12 +126,20 @@ mod tests {
     use serde_json::json;
 
     fn turn(steps: &[(&str, Value, Value)]) -> Vec<Message> {
-        let mut messages = vec![serde_json::from_value::<Message>(json!({"role":"user","content":"haz algo"})).unwrap()];
+        let mut messages = vec![
+            serde_json::from_value::<Message>(json!({"role":"user","content":"haz algo"})).unwrap(),
+        ];
         for (i, (name, arguments, result)) in steps.iter().enumerate() {
-            messages.push(serde_json::from_value(json!({"role":"assistant","content":null,
-                "tool_calls":[{"id":format!("c{i}"),"name":name,"arguments":arguments}]})).unwrap());
-            messages.push(serde_json::from_value(json!({"role":"tool","content":result.to_string(),
-                "tool_call_id":format!("c{i}")})).unwrap());
+            messages.push(
+                serde_json::from_value(json!({"role":"assistant","content":null,
+                "tool_calls":[{"id":format!("c{i}"),"name":name,"arguments":arguments}]}))
+                .unwrap(),
+            );
+            messages.push(
+                serde_json::from_value(json!({"role":"tool","content":result.to_string(),
+                "tool_call_id":format!("c{i}")}))
+                .unwrap(),
+            );
         }
         messages
     }
@@ -136,18 +147,44 @@ mod tests {
     #[test]
     fn it_is_stuck_after_failures_repetitions_or_empty_searches_and_not_before() {
         let ok = |i: u32| ("fs_read", json!({"path":i}), json!({"ok":true,"text":i}));
-        let bad = |i: u32| ("fs_read", json!({"path":i}), json!({"ok":false,"error":"no existe"}));
-        let no = |i: u32| ("gmail_send", json!({"n":i}), json!({"ok":false,"refused":true,"error":"no"}));
-        let nothing = |q: &str| ("search_knowledge", json!({"query":q}), json!({"ok":true,"tools":[]}));
+        let bad = |i: u32| {
+            (
+                "fs_read",
+                json!({"path":i}),
+                json!({"ok":false,"error":"no existe"}),
+            )
+        };
+        let no = |i: u32| {
+            (
+                "gmail_send",
+                json!({"n":i}),
+                json!({"ok":false,"refused":true,"error":"no"}),
+            )
+        };
+        let nothing = |q: &str| {
+            (
+                "search_knowledge",
+                json!({"query":q}),
+                json!({"ok":true,"tools":[]}),
+            )
+        };
         let why = |steps: &[(&str, Value, Value)]| read(&turn(steps)).why;
         assert!(why(&[]).is_none());
         assert!(why(&[bad(1), bad(2), ok(3), bad(4)]).is_none());
         assert!(why(&[bad(1), bad(2), bad(3)]).unwrap().contains("fallado"));
         assert!(why(&[ok(1), ok(2), ok(1)]).unwrap().contains("repetido"));
         assert!(why(&[nothing("a")]).is_none());
-        assert!(why(&[nothing("a"), nothing("b")]).unwrap().contains("encontrado"));
+        assert!(
+            why(&[nothing("a"), nothing("b")])
+                .unwrap()
+                .contains("encontrado")
+        );
         assert!(why(&(0..24).map(ok).collect::<Vec<_>>()).is_none());
-        assert!(why(&(0..25).map(ok).collect::<Vec<_>>()).unwrap().contains("pasos"));
+        assert!(
+            why(&(0..25).map(ok).collect::<Vec<_>>())
+                .unwrap()
+                .contains("pasos")
+        );
         // The person saying no is not the agent failing.
         assert!(why(&[no(1), no(2), no(3), no(4), no(5)]).is_none());
     }
@@ -157,13 +194,27 @@ mod tests {
         assert!(read(&turn(&[])).handoff("algo").is_none());
         let report = read(&turn(&[
             ("browser_click", json!({"ref":"Enviar"}), json!({"ok":true})),
-            ("fs_read", json!({"path":"a"}), json!({"ok":false,"error":"no existe"})),
-            ("gmail_send", json!({}), json!({"ok":false,"refused":true,"error":"no"})),
+            (
+                "fs_read",
+                json!({"path":"a"}),
+                json!({"ok":false,"error":"no existe"}),
+            ),
+            (
+                "gmail_send",
+                json!({}),
+                json!({"ok":false,"refused":true,"error":"no"}),
+            ),
             ("task_delegate", json!({}), json!({"ok":true})),
         ]));
         assert!(report.delegated);
         let text = report.handoff("Reserva la sala").unwrap();
-        for part in ["Reserva la sala", "browser_click", "→ hecho", "→ falló", "NO AUTORIZADO"] {
+        for part in [
+            "Reserva la sala",
+            "browser_click",
+            "→ hecho",
+            "→ falló",
+            "NO AUTORIZADO",
+        ] {
             assert!(text.contains(part), "{part}: {text}");
         }
         assert!(!text.contains("task_delegate"));

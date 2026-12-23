@@ -137,8 +137,10 @@ fn repeated_unchanged_results_stop_before_third_model_request() {
 fn the_same_action_is_a_loop_only_when_nothing_new_was_seen_in_between() {
     // Click, read the page (changed), the same click: that is progress. The same page again is not.
     let ask = |id: &str, q: &str| -> ModelReply {
-        serde_json::from_value(json!({"content":null,"usage":{"input_tokens":1,"output_tokens":1},
-            "tool_calls":[{"id":id,"name":"lookup","arguments":{"q":q}}]}))
+        serde_json::from_value(
+            json!({"content":null,"usage":{"input_tokens":1,"output_tokens":1},
+            "tool_calls":[{"id":id,"name":"lookup","arguments":{"q":q}}]}),
+        )
         .unwrap()
     };
     let mut e = engine(LoopPolicy::default(), 16);
@@ -157,7 +159,10 @@ fn the_same_action_is_a_loop_only_when_nothing_new_was_seen_in_between() {
     e.accept_tool("6", json!("page 2")).unwrap();
     assert!(matches!(
         e.action(),
-        Action::Stopped { reason: StopReason::RepeatedToolResult, .. }
+        Action::Stopped {
+            reason: StopReason::RepeatedToolResult,
+            ..
+        }
     ));
 }
 
@@ -180,7 +185,13 @@ fn a_stopped_conversation_goes_on_only_when_reopened_and_no_call_is_left_unanswe
     let answers: Vec<_> = e.messages().iter().filter(|m| m.role == "tool").collect();
     assert_eq!(answers.len(), 2);
     assert_eq!(answers[1].tool_call_id.as_deref(), Some("b"));
-    assert!(answers[1].content.as_deref().unwrap().contains("NOT_EXECUTED"));
+    assert!(
+        answers[1]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("NOT_EXECUTED")
+    );
     assert!(matches!(e.action(), Action::Model { .. }));
 }
 

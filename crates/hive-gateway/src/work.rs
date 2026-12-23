@@ -91,18 +91,25 @@ pub(crate) async fn execute(
     } else {
         match folder_for(app, agent) {
             Some(folder) => folder,
-            None => return json!({"ok":false,"error":"la carpeta de trabajo del agente no está configurada"}),
+            None => {
+                return json!({"ok":false,"error":"la carpeta de trabajo del agente no está configurada"});
+            }
         }
     };
     if crate::exact::is_tool(name) {
-        let tools = NativeTools::from_json(json!({"root":root,"max_read_bytes":crate::exact::MAX_READ,"office":{}}));
+        let tools = NativeTools::from_json(
+            json!({"root":root,"max_read_bytes":crate::exact::MAX_READ,"office":{}}),
+        );
         return match tools {
             Ok(tools) => crate::exact::execute(&tools, name, arguments, cancel).await,
             Err(error) => json!({"ok":false,"error":error.to_string()}),
         };
     }
     let ran = match native(root) {
-        Ok(tools) => tools.execute_tool(name, arguments, cancel).await.map_err(|e| e.to_string()),
+        Ok(tools) => tools
+            .execute_tool(name, arguments, cancel)
+            .await
+            .map_err(|e| e.to_string()),
         Err(error) => Err(error),
     };
     match ran {
@@ -146,8 +153,14 @@ fn strip(html: &str) -> String {
     static HIDDEN: OnceLock<regex::Regex> = OnceLock::new();
     static BREAKS: OnceLock<regex::Regex> = OnceLock::new();
     static TAGS: OnceLock<regex::Regex> = OnceLock::new();
-    let hidden = pattern(&HIDDEN, r"(?is)<script\b.*?</script>|<style\b.*?</style>|<noscript\b.*?</noscript>|<svg\b.*?</svg>|<!--.*?-->");
-    let breaks = pattern(&BREAKS, r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|section|article|pre|table)>");
+    let hidden = pattern(
+        &HIDDEN,
+        r"(?is)<script\b.*?</script>|<style\b.*?</style>|<noscript\b.*?</noscript>|<svg\b.*?</svg>|<!--.*?-->",
+    );
+    let breaks = pattern(
+        &BREAKS,
+        r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|section|article|pre|table)>",
+    );
     let tags = pattern(&TAGS, r"(?s)<[^>]*>");
     let text = hidden.replace_all(html, " ");
     let text = breaks.replace_all(&text, "\n");
@@ -160,30 +173,51 @@ fn strip(html: &str) -> String {
 }
 
 fn unescape(text: &str) -> String {
-    [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&amp;", "&")]
-        .iter()
-        .fold(text.to_owned(), |text, (from, to)| text.replace(from, to))
+    [
+        ("&nbsp;", " "),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&#x27;", "'"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(text.to_owned(), |text, (from, to)| text.replace(from, to))
 }
 
 async fn search(arguments: &Value) -> Result<Value, String> {
     let query = arguments["query"].as_str().ok_or("falta query")?.trim();
-    let limit = usize::try_from(arguments["limit"].as_u64().unwrap_or(5)).unwrap_or(5).min(10);
-    let address = reqwest::Url::parse_with_params("https://html.duckduckgo.com/html/", [("q", query)])
-        .map_err(|error| error.to_string())?;
+    let limit = usize::try_from(arguments["limit"].as_u64().unwrap_or(5))
+        .unwrap_or(5)
+        .min(10);
+    let address =
+        reqwest::Url::parse_with_params("https://html.duckduckgo.com/html/", [("q", query)])
+            .map_err(|error| error.to_string())?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .user_agent("Mozilla/5.0 (compatible; Hive)")
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client.get(address).send().await.map_err(|_| "no se pudo consultar el buscador")?;
+    let response = client
+        .get(address)
+        .send()
+        .await
+        .map_err(|_| "no se pudo consultar el buscador")?;
     let status = response.status();
     if status != reqwest::StatusCode::OK {
         return Err(format!("el buscador respondió {}", status.as_u16()));
     }
-    let page = response.text().await.map_err(|_| "no se pudo leer la respuesta del buscador")?;
+    let page = response
+        .text()
+        .await
+        .map_err(|_| "no se pudo leer la respuesta del buscador")?;
     let results = results(&page, limit);
     if results.is_empty() && !page.contains("no-results") {
-        return Err("el buscador no devolvió resultados legibles; prueba con el navegador si lo tienes".into());
+        return Err(
+            "el buscador no devolvió resultados legibles; prueba con el navegador si lo tienes"
+                .into(),
+        );
     }
     Ok(json!({"ok":true,"query":query,"results":results}))
 }
@@ -191,7 +225,10 @@ async fn search(arguments: &Value) -> Result<Value, String> {
 fn results(page: &str, limit: usize) -> Vec<Value> {
     static LINK: OnceLock<regex::Regex> = OnceLock::new();
     static SNIPPET: OnceLock<regex::Regex> = OnceLock::new();
-    let link = pattern(&LINK, r#"(?s)<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#);
+    let link = pattern(
+        &LINK,
+        r#"(?s)<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#,
+    );
     let snippet = pattern(&SNIPPET, r#"(?s)class="result__snippet"[^>]*>(.*?)</a>"#);
     let links: Vec<_> = link.captures_iter(page).collect();
     links
@@ -199,7 +236,11 @@ fn results(page: &str, limit: usize) -> Vec<Value> {
         .enumerate()
         .filter_map(|(index, found)| {
             let href = unescape(&found[1]);
-            let full = if href.starts_with("//") { format!("https:{href}") } else { href };
+            let full = if href.starts_with("//") {
+                format!("https:{href}")
+            } else {
+                href
+            };
             let parsed = reqwest::Url::parse(&full).ok()?;
             let target = parsed
                 .query_pairs()
@@ -210,8 +251,13 @@ fn results(page: &str, limit: usize) -> Vec<Value> {
             }
             // The extract that comes before the next link is this one's.
             let from = found.get(0)?.end();
-            let to = links.get(index + 1).map_or(page.len(), |next| next.get(0).map_or(page.len(), |m| m.start()));
-            let extract = snippet.captures(&page[from..to]).map(|c| strip(&c[1])).unwrap_or_default();
+            let to = links.get(index + 1).map_or(page.len(), |next| {
+                next.get(0).map_or(page.len(), |m| m.start())
+            });
+            let extract = snippet
+                .captures(&page[from..to])
+                .map(|c| strip(&c[1]))
+                .unwrap_or_default();
             Some(json!({"title":strip(&found[2]),"url":target,"snippet":extract}))
         })
         .take(limit)
@@ -227,12 +273,22 @@ mod tests {
         let page = r#"<a rel="nofollow" class="result__a" href="//duckduckgo.com/y.js?ad_provider=x">Ad</a><a class="result__snippet" href="x">buy</a>
             <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Frust%2Dlang.org%2F&amp;rut=1">Rust <b>Lang</b></a>
             <a class="result__snippet" href="x">A <b>language</b> &amp; more</a>"#;
-        assert_eq!(results(page, 5), [json!({"title":"Rust Lang","url":"https://rust-lang.org/","snippet":"A language & more"})]);
+        assert_eq!(
+            results(page, 5),
+            [
+                json!({"title":"Rust Lang","url":"https://rust-lang.org/","snippet":"A language & more"})
+            ]
+        );
     }
 
     #[test]
     fn a_page_is_given_as_text_and_plain_text_is_left_alone() {
-        assert_eq!(readable("<html><head><style>a{}</style></head><body><h1>Hola</h1><script>x()</script><p>a &lt; b</p></body></html>"), "Hola\na < b");
+        assert_eq!(
+            readable(
+                "<html><head><style>a{}</style></head><body><h1>Hola</h1><script>x()</script><p>a &lt; b</p></body></html>"
+            ),
+            "Hola\na < b"
+        );
         assert_eq!(readable("{\"a\": 1}"), "{\"a\": 1}");
         assert!(readable(&"x".repeat(20_000)).ends_with("recortada]"));
     }

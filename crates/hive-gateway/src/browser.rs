@@ -44,7 +44,14 @@ impl Default for Settings {
 impl Settings {
     pub(crate) fn parse(doc: &Value) -> Result<Self, String> {
         let object = doc.as_object().ok_or("los ajustes deben ser un objeto")?;
-        const KNOWN: [&str; 6] = ["id", "enabled", "browser", "allowed_hosts", "max_actions", "session_minutes"];
+        const KNOWN: [&str; 6] = [
+            "id",
+            "enabled",
+            "browser",
+            "allowed_hosts",
+            "max_actions",
+            "session_minutes",
+        ];
         if let Some(extra) = object.keys().find(|k| !KNOWN.contains(&k.as_str())) {
             return Err(format!("ajuste desconocido: {extra}"));
         }
@@ -72,7 +79,8 @@ impl Settings {
                     .filter(|h| {
                         !h.is_empty()
                             && h.len() <= 253
-                            && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+                            && h.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
                     })
                     .ok_or("cada dominio permitido es un nombre como ejemplo.com")?;
                 if !settings.allowed_hosts.contains(&host) {
@@ -88,7 +96,13 @@ impl Settings {
                 *into = value
                     .as_u64()
                     .filter(|n| range.contains(n))
-                    .ok_or_else(|| format!("{key} debe ser un entero entre {} y {}", range.start(), range.end()))?;
+                    .ok_or_else(|| {
+                        format!(
+                            "{key} debe ser un entero entre {} y {}",
+                            range.start(),
+                            range.end()
+                        )
+                    })?;
             }
         }
         Ok(settings)
@@ -103,7 +117,10 @@ impl Settings {
 /// A tool that changes the page and so needs the conversation's approval.
 pub(crate) fn is_action(tool: &str) -> bool {
     tool.starts_with(PREFIX)
-        && !matches!(tool, "browser_snapshot" | "browser_screenshot" | "browser_wait")
+        && !matches!(
+            tool,
+            "browser_snapshot" | "browser_screenshot" | "browser_wait"
+        )
 }
 
 impl App {
@@ -117,7 +134,10 @@ impl App {
     /// The SDK tools for the current settings (built once per settings change), or none when off.
     pub(crate) fn browser_tools(&self) -> crate::Result<Option<NativeTools>> {
         let settings = self.browser_settings()?;
-        let mut slot = self.browser.lock().map_err(|_| "Estado del navegador bloqueado")?;
+        let mut slot = self
+            .browser
+            .lock()
+            .map_err(|_| "Estado del navegador bloqueado")?;
         if !settings.enabled {
             if let Some((_, old)) = slot.take() {
                 close_later(old);
@@ -189,9 +209,13 @@ pub(crate) fn offer(app: &App, model_row: &Value) -> crate::Result<Option<Offer>
     let definitions: Vec<Value> = tools
         .tool_definitions()
         .into_iter()
-        .filter(|tool| tool.name.starts_with(PREFIX) && (vision || tool.name != "browser_screenshot"))
-        .map(|tool| json!({"name":tool.name,"description":tool.description,"parameters":tool.parameters,
-            "allow_repeated_results":tool.allow_repeated_results}))
+        .filter(|tool| {
+            tool.name.starts_with(PREFIX) && (vision || tool.name != "browser_screenshot")
+        })
+        .map(|tool| {
+            json!({"name":tool.name,"description":tool.description,"parameters":tool.parameters,
+            "allow_repeated_results":tool.allow_repeated_results})
+        })
         .collect();
     if definitions.is_empty() {
         return Ok(None);
@@ -236,7 +260,11 @@ fn open(tools: &NativeTools, sign_in: bool) -> Result<Value, String> {
                     .map_err(|e| e.to_string())
                     .and_then(|rt| {
                         rt.block_on(async {
-                            if sign_in { tools.browser_login().await } else { tools.browser_open().await }
+                            if sign_in {
+                                tools.browser_login().await
+                            } else {
+                                tools.browser_open().await
+                            }
                         })
                         .map_err(|e| e.to_string())
                     })
@@ -257,7 +285,12 @@ pub(crate) fn route(
 ) -> crate::Result<Option<(u16, Value)>> {
     if !matches!(
         path,
-        "/api/browser" | "/api/browser/live" | "/api/browser/stop" | "/api/browser/resume" | "/api/browser/open" | "/api/browser/login"
+        "/api/browser"
+            | "/api/browser/live"
+            | "/api/browser/stop"
+            | "/api/browser/resume"
+            | "/api/browser/open"
+            | "/api/browser/login"
     ) {
         return Ok(None);
     }
@@ -266,7 +299,9 @@ pub(crate) fn route(
             Some(tools) => tools.browser_live(false),
             None => json!({"active":false,"stopped":false}),
         };
-        Ok(json!({"settings":app.browser_settings()?.to_json(),"available":NativeTools::browsers_available(),"live":live}))
+        Ok(
+            json!({"settings":app.browser_settings()?.to_json(),"available":NativeTools::browsers_available(),"live":live}),
+        )
     };
     Ok(Some(match (method, path) {
         ("GET", "/api/browser") => (200, status(app)?),
@@ -279,7 +314,14 @@ pub(crate) fn route(
             let mut stored = settings.to_json();
             stored["id"] = json!(ID);
             let version = app.db.col_get(COLLECTION, ID)?.map_or(0, |row| row.version);
-            app.db.col_put(COLLECTION, ID, &stored, PutOptions { expected_version: Some(version) })?;
+            app.db.col_put(
+                COLLECTION,
+                ID,
+                &stored,
+                PutOptions {
+                    expected_version: Some(version),
+                },
+            )?;
             if !settings.enabled
                 && let Ok(mut grants) = app.browser_grants.lock()
             {

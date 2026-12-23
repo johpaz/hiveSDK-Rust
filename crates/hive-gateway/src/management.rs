@@ -40,18 +40,22 @@ pub(crate) fn patch(
 /// Why an agent's provider and model cannot be saved, if they cannot: they go together, and the
 /// model must be an enabled language model of that provider. Neither is fine (the agent keeps its own).
 fn engine_refused(app: &App, body: &Value) -> Result<Option<&'static str>> {
-    Ok(match (body["providerId"].as_str(), body["modelId"].as_str()) {
-        (Some(provider), Some(model)) => (!app.db.col_get("models", model)?.is_some_and(|row| {
-            row.doc["provider_id"] == provider
-                && row.doc["enabled"] == true
-                && row.doc["model_type"]
-                    .as_str()
-                    .is_none_or(|kind| kind == "llm")
-        }))
-        .then_some("Selecciona un modelo de lenguaje habilitado para el agente"),
-        (None, None) => None,
-        _ => Some("Selecciona proveedor y modelo de lenguaje"),
-    })
+    Ok(
+        match (body["providerId"].as_str(), body["modelId"].as_str()) {
+            (Some(provider), Some(model)) => {
+                (!app.db.col_get("models", model)?.is_some_and(|row| {
+                    row.doc["provider_id"] == provider
+                        && row.doc["enabled"] == true
+                        && row.doc["model_type"]
+                            .as_str()
+                            .is_none_or(|kind| kind == "llm")
+                }))
+                .then_some("Selecciona un modelo de lenguaje habilitado para el agente")
+            }
+            (None, None) => None,
+            _ => Some("Selecciona proveedor y modelo de lenguaje"),
+        },
+    )
 }
 fn parse(body: &[u8]) -> Result<Value> {
     if body.is_empty() {
@@ -134,23 +138,32 @@ pub(crate) fn route(
                 .trim_end_matches("/prepare"),
         )?;
         // The coordinator is the user's own selection; a specialist, the one asked for by id.
-        let coordinator = app.selection_for_user(acting_as).ok().filter(|s| s.agent["id"] == id.as_str());
-        let selection = match coordinator.map_or_else(|| app.selection_for_user_agent(acting_as, &id), Ok) {
-            Ok(selection) => selection,
-            Err(e) => return Ok(Some((400, json!({"ok":false,"error":e.to_string()})))),
-        };
+        let coordinator = app
+            .selection_for_user(acting_as)
+            .ok()
+            .filter(|s| s.agent["id"] == id.as_str());
+        let selection =
+            match coordinator.map_or_else(|| app.selection_for_user_agent(acting_as, &id), Ok) {
+                Ok(selection) => selection,
+                Err(e) => return Ok(Some((400, json!({"ok":false,"error":e.to_string()})))),
+            };
         let config: Value = serde_json::from_str(&selection.engine_config)?;
         let model = config["model"].as_str().unwrap_or_default().to_owned();
         let provider = selection.provider;
         let started = std::time::Instant::now();
-        let prepared = crate::integrations::blocking(async move {
-            Ok(provider.prepare_model(&model).await?)
-        });
+        let prepared =
+            crate::integrations::blocking(async move { Ok(provider.prepare_model(&model).await?) });
         return Ok(Some(match prepared {
-            Ok(mounted) => (200, json!({"ok":true,"mounted":mounted,"providerId":selection.provider_id,
-                "modelId":selection.model_id,"elapsedMs":started.elapsed().as_millis() as u64})),
-            Err(e) => (502, json!({"ok":false,"providerId":selection.provider_id,
-                "modelId":selection.model_id,"error":e.to_string()})),
+            Ok(mounted) => (
+                200,
+                json!({"ok":true,"mounted":mounted,"providerId":selection.provider_id,
+                "modelId":selection.model_id,"elapsedMs":started.elapsed().as_millis() as u64}),
+            ),
+            Err(e) => (
+                502,
+                json!({"ok":false,"providerId":selection.provider_id,
+                "modelId":selection.model_id,"error":e.to_string()}),
+            ),
         }));
     }
     // Reads (GET) run side by side; anything that changes configuration is exclusive.
@@ -485,8 +498,16 @@ pub(crate) fn route(
                     &[("active", "active"), ("enabled", "enabled")],
                 )?;
                 // How the coordinator uses its specialists: as a help («backup», what is usual) or always.
-                if id == "task_delegate" && matches!(body["mode"].as_str(), Some("backup" | "always")) {
-                    patch(app, col, &id, &json!({"mode":body["mode"]}), &[("mode", "mode")])?;
+                if id == "task_delegate"
+                    && matches!(body["mode"].as_str(), Some("backup" | "always"))
+                {
+                    patch(
+                        app,
+                        col,
+                        &id,
+                        &json!({"mode":body["mode"]}),
+                        &[("mode", "mode")],
+                    )?;
                 }
             }
             return ok(json!({"ok":true,"active":active}));

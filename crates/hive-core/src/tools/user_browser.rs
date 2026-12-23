@@ -101,19 +101,25 @@ impl UserBrowserPolicy {
         if !(1_000..=120_000).contains(&self.start_timeout_ms)
             || !(1_000..=120_000).contains(&self.call_timeout_ms)
         {
-            return Err(invalid("browser timeouts must be between 1000 and 120000 ms"));
+            return Err(invalid(
+                "browser timeouts must be between 1000 and 120000 ms",
+            ));
         }
         if !(500..=100_000).contains(&self.max_text_chars) {
-            return Err(invalid("browser.max_text_chars must be between 500 and 100000"));
+            return Err(invalid(
+                "browser.max_text_chars must be between 500 and 100000",
+            ));
         }
         for path in [&self.executable, &self.profile_dir].into_iter().flatten() {
             if !path.is_absolute() {
                 return Err(invalid("browser paths must be absolute"));
             }
         }
-        if self.allowed_hosts.iter().any(|h| {
-            h.is_empty() || h.len() > 253 || h.contains(['/', ':', ' ', '*'])
-        }) {
+        if self
+            .allowed_hosts
+            .iter()
+            .any(|h| h.is_empty() || h.len() > 253 || h.contains(['/', ':', ' ', '*']))
+        {
             return Err(invalid("browser.allowed_hosts must be plain host names"));
         }
         Ok(())
@@ -164,13 +170,28 @@ pub(crate) fn installs() -> Vec<Install> {
         #[cfg(target_os = "linux")]
         {
             let (bins, app): (&[&str], &'static str) = match kind {
-                BrowserKind::Brave => (&["brave-browser", "brave-browser-stable", "brave"], "com.brave.Browser"),
-                BrowserKind::Chrome => (&["google-chrome-stable", "google-chrome"], "com.google.Chrome"),
-                BrowserKind::Chromium => (&["chromium", "chromium-browser"], "org.chromium.Chromium"),
-                _ => (&["microsoft-edge-stable", "microsoft-edge"], "com.microsoft.Edge"),
+                BrowserKind::Brave => (
+                    &["brave-browser", "brave-browser-stable", "brave"],
+                    "com.brave.Browser",
+                ),
+                BrowserKind::Chrome => (
+                    &["google-chrome-stable", "google-chrome"],
+                    "com.google.Chrome",
+                ),
+                BrowserKind::Chromium => {
+                    (&["chromium", "chromium-browser"], "org.chromium.Chromium")
+                }
+                _ => (
+                    &["microsoft-edge-stable", "microsoft-edge"],
+                    "com.microsoft.Edge",
+                ),
             };
             if let Some(bin) = bins.iter().find_map(|b| in_path(b)) {
-                found.push(Install { kind, command: vec![bin.display().to_string()], flatpak: None });
+                found.push(Install {
+                    kind,
+                    command: vec![bin.display().to_string()],
+                    flatpak: None,
+                });
             } else {
                 let installed = [PathBuf::from("/var/lib/flatpak/app")]
                     .into_iter()
@@ -198,7 +219,11 @@ pub(crate) fn installs() -> Vec<Install> {
                 .chain(home().map(|h| h.join("Applications")))
                 .map(|dir| dir.join(format!("{app}.app/Contents/MacOS/{app}")));
             if let Some(bin) = candidates.into_iter().find(|p| p.is_file()) {
-                found.push(Install { kind, command: vec![bin.display().to_string()], flatpak: None });
+                found.push(Install {
+                    kind,
+                    command: vec![bin.display().to_string()],
+                    flatpak: None,
+                });
             }
         }
         #[cfg(windows)]
@@ -215,7 +240,11 @@ pub(crate) fn installs() -> Vec<Install> {
                 .map(|dir| PathBuf::from(dir).join(rel))
                 .find(|p| p.is_file());
             if let Some(bin) = bin {
-                found.push(Install { kind, command: vec![bin.display().to_string()], flatpak: None });
+                found.push(Install {
+                    kind,
+                    command: vec![bin.display().to_string()],
+                    flatpak: None,
+                });
             }
         }
         let _ = kind;
@@ -237,7 +266,11 @@ fn pick(policy: &UserBrowserPolicy) -> Result<Install> {
         } else {
             policy.browser
         };
-        return Ok(Install { kind, command: vec![bin.display().to_string()], flatpak: None });
+        return Ok(Install {
+            kind,
+            command: vec![bin.display().to_string()],
+            flatpak: None,
+        });
     }
     let all = installs();
     all.iter()
@@ -247,8 +280,16 @@ fn pick(policy: &UserBrowserPolicy) -> Result<Install> {
             let have: Vec<&str> = all.iter().map(|i| i.kind.label()).collect();
             Error::State(format!(
                 "BROWSER_NOT_FOUND: {} is not installed on this computer{}",
-                if policy.browser == BrowserKind::Auto { "no Chromium-based browser (Brave, Chrome, Chromium, Edge)".to_string() } else { policy.browser.label().to_string() },
-                if have.is_empty() { String::new() } else { format!("; found: {}", have.join(", ")) }
+                if policy.browser == BrowserKind::Auto {
+                    "no Chromium-based browser (Brave, Chrome, Chromium, Edge)".to_string()
+                } else {
+                    policy.browser.label().to_string()
+                },
+                if have.is_empty() {
+                    String::new()
+                } else {
+                    format!("; found: {}", have.join(", "))
+                }
             ))
         })
 }
@@ -258,10 +299,14 @@ fn profile_dir(policy: &UserBrowserPolicy, install: &Install) -> Result<PathBuf>
     if let Some(dir) = &policy.profile_dir {
         return Ok(dir.clone());
     }
-    let home = home().ok_or_else(|| Error::State("no home folder for the browser profile".into()))?;
+    let home =
+        home().ok_or_else(|| Error::State("no home folder for the browser profile".into()))?;
     Ok(match install.flatpak {
         // A Flatpak app only sees its own folder, which has the same path inside and outside.
-        Some(app) => home.join(".var/app").join(app).join("data/hive-browser-profile"),
+        Some(app) => home
+            .join(".var/app")
+            .join(app)
+            .join("data/hive-browser-profile"),
         None => home.join(".hive/browser-profile").join(install.kind.name()),
     })
 }
@@ -270,7 +315,10 @@ fn profile_dir(policy: &UserBrowserPolicy, install: &Install) -> Result<PathBuf>
 async fn running_port(profile: &Path) -> Option<u16> {
     let text = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
     let port: u16 = text.lines().next()?.trim().parse().ok()?;
-    let client = reqwest::Client::builder().timeout(Duration::from_millis(800)).build().ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(800))
+        .build()
+        .ok()?;
     client
         .get(format!("http://127.0.0.1:{port}/json/version"))
         .send()
@@ -304,7 +352,11 @@ async fn launch(policy: &UserBrowserPolicy) -> Result<(u16, Install)> {
         .arg("--remote-debugging-port=0")
         .arg("--remote-allow-origins=http://127.0.0.1")
         .arg(format!("--user-data-dir={}", profile.display()))
-        .args(["--no-first-run", "--no-default-browser-check", "about:blank"])
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "about:blank",
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -314,9 +366,12 @@ async fn launch(policy: &UserBrowserPolicy) -> Result<(u16, Install)> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| Error::State(format!("BROWSER_START_FAILED: {} ({e})", install.kind.label())))?;
+    let mut child = command.spawn().map_err(|e| {
+        Error::State(format!(
+            "BROWSER_START_FAILED: {} ({e})",
+            install.kind.label()
+        ))
+    })?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -436,27 +491,69 @@ pub(super) fn specs(
         "selector":{"type":"string","maxLength":512,"description":"A CSS selector, when there is no ref."}});
     let with = |extra: Value| {
         let mut props = target.clone();
-        props.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         props
     };
     vec![
-        ("browser_navigate", "Open an http(s) address in the person's browser (a visible window they are watching) and wait for it to load. Returns the final address and title.",
-            json!({"url":{"type":"string","minLength":1,"maxLength":4096}}), vec!["url"]),
-        ("browser_snapshot", "Read the current page: address, title, visible text and the interactive elements, each with a ref (e3) to use in browser_click and browser_type. Refs are valid until the page changes: take a new snapshot after navigating or clicking.",
-            json!({}), vec![]),
-        ("browser_click", "Click an element (by ref or selector) as a person would, then wait for the page to settle.",
-            target.clone(), vec![]),
-        ("browser_type", "Type into a field (by ref or selector): it is focused, emptied unless clear is false, and the text typed. With submit, Enter is pressed afterwards.",
-            with(json!({"text":{"type":"string","maxLength":5000},"clear":{"type":"boolean"},"submit":{"type":"boolean"}})), vec!["text"]),
-        ("browser_press_key", "Press one key on the focused element: Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home or End.",
-            json!({"key":{"type":"string","enum":["Enter","Tab","Escape","Backspace","Delete","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown","Home","End"]}}), vec!["key"]),
-        ("browser_scroll", "Scroll the page by pixels (positive dy: down).",
-            json!({"dy":{"type":"integer","minimum":-20000,"maximum":20000},"dx":{"type":"integer","minimum":-20000,"maximum":20000}}), vec![]),
-        ("browser_back", "Go back to the previous page.", json!({}), vec![]),
-        ("browser_screenshot", "See the visible part of the page as an image (for layouts, images, captchas or anything the text snapshot misses).",
-            json!({}), vec![]),
-        ("browser_wait", "Wait for the page (at most 10 seconds).",
-            json!({"ms":{"type":"integer","minimum":1,"maximum":10000}}), vec!["ms"]),
+        (
+            "browser_navigate",
+            "Open an http(s) address in the person's browser (a visible window they are watching) and wait for it to load. Returns the final address and title.",
+            json!({"url":{"type":"string","minLength":1,"maxLength":4096}}),
+            vec!["url"],
+        ),
+        (
+            "browser_snapshot",
+            "Read the current page: address, title, visible text and the interactive elements, each with a ref (e3) to use in browser_click and browser_type. Refs are valid until the page changes: take a new snapshot after navigating or clicking.",
+            json!({}),
+            vec![],
+        ),
+        (
+            "browser_click",
+            "Click an element (by ref or selector) as a person would, then wait for the page to settle.",
+            target.clone(),
+            vec![],
+        ),
+        (
+            "browser_type",
+            "Type into a field (by ref or selector): it is focused, emptied unless clear is false, and the text typed. With submit, Enter is pressed afterwards.",
+            with(
+                json!({"text":{"type":"string","maxLength":5000},"clear":{"type":"boolean"},"submit":{"type":"boolean"}}),
+            ),
+            vec!["text"],
+        ),
+        (
+            "browser_press_key",
+            "Press one key on the focused element: Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home or End.",
+            json!({"key":{"type":"string","enum":["Enter","Tab","Escape","Backspace","Delete","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown","Home","End"]}}),
+            vec!["key"],
+        ),
+        (
+            "browser_scroll",
+            "Scroll the page by pixels (positive dy: down).",
+            json!({"dy":{"type":"integer","minimum":-20000,"maximum":20000},"dx":{"type":"integer","minimum":-20000,"maximum":20000}}),
+            vec![],
+        ),
+        (
+            "browser_back",
+            "Go back to the previous page.",
+            json!({}),
+            vec![],
+        ),
+        (
+            "browser_screenshot",
+            "See the visible part of the page as an image (for layouts, images, captchas or anything the text snapshot misses).",
+            json!({}),
+            vec![],
+        ),
+        (
+            "browser_wait",
+            "Wait for the page (at most 10 seconds).",
+            json!({"ms":{"type":"integer","minimum":1,"maximum":10000}}),
+            vec!["ms"],
+        ),
     ]
 }
 
@@ -464,7 +561,10 @@ fn host_allowed(policy: &UserBrowserPolicy, url: &str) -> bool {
     if policy.allowed_hosts.is_empty() || url == "about:blank" {
         return true;
     }
-    let Some(host) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)) else {
+    let Some(host) = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
         return false;
     };
     policy.allowed_hosts.iter().any(|allowed| {
@@ -582,7 +682,12 @@ async fn settle(page: &Browser) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         // While a new document replaces the old one the call can fail: that is "not ready yet".
-        if page.evaluate("document.readyState").await.ok().as_ref().and_then(Value::as_str)
+        if page
+            .evaluate("document.readyState")
+            .await
+            .ok()
+            .as_ref()
+            .and_then(Value::as_str)
             == Some("complete")
         {
             return;
@@ -662,7 +767,9 @@ fn describe(name: &str, arguments: &Value) -> String {
         "browser_snapshot" => "Leyendo la página".into(),
         "browser_click" => format!("Haciendo clic en {target}"),
         "browser_type" => format!("Escribiendo en {target}"),
-        "browser_press_key" => format!("Pulsando {}", arguments["key"].as_str().unwrap_or_default()),
+        "browser_press_key" => {
+            format!("Pulsando {}", arguments["key"].as_str().unwrap_or_default())
+        }
         "browser_scroll" => "Desplazando la página".into(),
         "browser_back" => "Volviendo atrás".into(),
         "browser_screenshot" => "Mirando la página".into(),
@@ -674,7 +781,10 @@ async fn connect(policy: &UserBrowserPolicy) -> Result<Session> {
     let (port, install) = launch(policy).await?;
     let socket = page_socket(port).await?;
     let page = Browser::connect(&socket, policy.call_timeout_ms).await?;
-    Ok(Session { page, kind: install.kind })
+    Ok(Session {
+        page,
+        kind: install.kind,
+    })
 }
 
 /// For the host: open the window (for the person to sign in, say) without the agent doing anything.
@@ -710,7 +820,9 @@ fn signing_in(profile: &Path) -> bool {
             let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
             args.contains(&wanted.as_bytes())
                 && !args.iter().any(|a| a.starts_with(b"--type="))
-                && !args.iter().any(|a| a.starts_with(b"--remote-debugging-port"))
+                && !args
+                    .iter()
+                    .any(|a| a.starts_with(b"--remote-debugging-port"))
         })
     }
     #[cfg(not(target_os = "linux"))]
@@ -741,7 +853,9 @@ pub(crate) async fn login(inner: &Inner) -> Result<Value> {
         session.page.close().await;
     }
     if signing_in(&profile) {
-        return Ok(json!({"ok":true,"browser":install.kind.label(),"signing_in":true,"already_open":true}));
+        return Ok(
+            json!({"ok":true,"browser":install.kind.label(),"signing_in":true,"already_open":true}),
+        );
     }
     if let Some(port) = running_port(&profile).await {
         close_browser(port).await;
@@ -773,9 +887,12 @@ pub(crate) async fn login(inner: &Inner) -> Result<Value> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| Error::State(format!("BROWSER_START_FAILED: {} ({e})", install.kind.label())))?;
+    let mut child = command.spawn().map_err(|e| {
+        Error::State(format!(
+            "BROWSER_START_FAILED: {} ({e})",
+            install.kind.label()
+        ))
+    })?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -803,10 +920,17 @@ fn browser_running(profile: &Path) -> bool {
 
 /// Ask the browser on this DevTools port to close, as its own close button would.
 async fn close_browser(port: u16) {
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(2)).build() else {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
         return;
     };
-    let Ok(response) = client.get(format!("http://127.0.0.1:{port}/json/version")).send().await else {
+    let Ok(response) = client
+        .get(format!("http://127.0.0.1:{port}/json/version"))
+        .send()
+        .await
+    else {
         return;
     };
     let Ok(version) = response.json::<Value>().await else {
@@ -854,8 +978,13 @@ pub(super) async fn run(
     if name == "browser_navigate" {
         let url = arguments["url"].as_str().unwrap_or_default();
         let parsed = reqwest::Url::parse(url).map_err(|_| invalid("that is not a web address"))?;
-        if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(invalid("only http(s) addresses without credentials can be opened"));
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(invalid(
+                "only http(s) addresses without credentials can be opened",
+            ));
         }
         if !host_allowed(policy, url) {
             return Err(Error::State(format!(
@@ -906,11 +1035,17 @@ pub(super) async fn run(
     outcome
 }
 
-async fn act(policy: &UserBrowserPolicy, page: &Browser, name: &str, arguments: &Value) -> Result<Value> {
+async fn act(
+    policy: &UserBrowserPolicy,
+    page: &Browser,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value> {
     let _ = page.command("Page.bringToFront", json!({})).await;
     match name {
         "browser_navigate" => {
-            page.navigate(arguments["url"].as_str().unwrap_or_default()).await?;
+            page.navigate(arguments["url"].as_str().unwrap_or_default())
+                .await?;
             settle(page).await;
             let (url, title) = check_host(policy, page).await?;
             Ok(json!({"ok":true,"url":url,"title":title}))
@@ -936,7 +1071,8 @@ async fn act(policy: &UserBrowserPolicy, page: &Browser, name: &str, arguments: 
                 page.evaluate("(() => { const e = document.activeElement; if (e && 'select' in e) { e.select(); } else { document.execCommand('selectAll'); } return true; })()").await?;
             }
             let text = arguments["text"].as_str().unwrap_or_default();
-            page.command("Input.insertText", json!({"text":text})).await?;
+            page.command("Input.insertText", json!({"text":text}))
+                .await?;
             if arguments["submit"].as_bool() == Some(true) {
                 press(page, "Enter").await?;
                 settle(page).await;
@@ -951,7 +1087,10 @@ async fn act(policy: &UserBrowserPolicy, page: &Browser, name: &str, arguments: 
             Ok(json!({"ok":true,"url":url,"title":title}))
         }
         "browser_scroll" => {
-            let (dx, dy) = (arguments["dx"].as_i64().unwrap_or(0), arguments["dy"].as_i64().unwrap_or(0));
+            let (dx, dy) = (
+                arguments["dx"].as_i64().unwrap_or(0),
+                arguments["dy"].as_i64().unwrap_or(0),
+            );
             if dx == 0 && dy == 0 {
                 return Err(invalid("give dy or dx"));
             }
@@ -961,7 +1100,10 @@ async fn act(policy: &UserBrowserPolicy, page: &Browser, name: &str, arguments: 
             )
             .await?;
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let at = page.evaluate("({x: scrollX, y: scrollY})").await.unwrap_or_default();
+            let at = page
+                .evaluate("({x: scrollX, y: scrollY})")
+                .await
+                .unwrap_or_default();
             Ok(json!({"ok":true,"scroll":at}))
         }
         "browser_back" => {
@@ -972,14 +1114,19 @@ async fn act(policy: &UserBrowserPolicy, page: &Browser, name: &str, arguments: 
         }
         "browser_screenshot" => {
             let shot = page
-                .command("Page.captureScreenshot", json!({"format":"jpeg","quality":70}))
+                .command(
+                    "Page.captureScreenshot",
+                    json!({"format":"jpeg","quality":70}),
+                )
                 .await?;
             let data = shot["data"]
                 .as_str()
                 .ok_or_else(|| Error::State("BROWSER_ERROR: no image".into()))?;
             let (url, title) = location(page).await;
-            Ok(json!({"ok":true,"mime_type":"image/jpeg","data":data,"url":url,"title":title,
-                "bytes": media::decode_base64(data).map(|b| b.len()).unwrap_or(0)}))
+            Ok(
+                json!({"ok":true,"mime_type":"image/jpeg","data":data,"url":url,"title":title,
+                "bytes": media::decode_base64(data).map(|b| b.len()).unwrap_or(0)}),
+            )
         }
         _ => Err(invalid("unknown browser tool")),
     }
@@ -1001,7 +1148,10 @@ mod tests {
         assert!(!host_allowed(&policy, "https://notexample.com/"));
         assert!(!host_allowed(&policy, "https://example.com.evil.net/"));
         assert!(!host_allowed(&policy, "chrome://settings"));
-        assert!(host_allowed(&UserBrowserPolicy::default(), "https://anything.net"));
+        assert!(host_allowed(
+            &UserBrowserPolicy::default(),
+            "https://anything.net"
+        ));
     }
 
     #[test]
@@ -1022,8 +1172,16 @@ mod tests {
 
     #[test]
     fn a_target_is_a_ref_or_a_selector_and_refs_cannot_inject_script() {
-        assert!(locate_js(&json!({"ref":"e3"})).unwrap().contains(r#"[data-hive-ref=\"e3\"]"#));
-        assert!(locate_js(&json!({"selector":"#q"})).unwrap().contains(r##""#q""##));
+        assert!(
+            locate_js(&json!({"ref":"e3"}))
+                .unwrap()
+                .contains(r#"[data-hive-ref=\"e3\"]"#)
+        );
+        assert!(
+            locate_js(&json!({"selector":"#q"}))
+                .unwrap()
+                .contains(r##""#q""##)
+        );
         assert!(locate_js(&json!({"ref":"e3\"]; alert(1)//"})).is_err());
         assert!(locate_js(&json!({})).is_err());
     }
@@ -1042,7 +1200,10 @@ mod tests {
                 .spawn()
                 .unwrap()
         };
-        assert!(!signing_in(&profile) && !browser_running(&profile), "nothing open yet");
+        assert!(
+            !signing_in(&profile) && !browser_running(&profile),
+            "nothing open yet"
+        );
         let mut debugging = spawn(&["--remote-debugging-port=0"]);
         std::thread::sleep(Duration::from_millis(100));
         assert!(!signing_in(&profile), "the agent's window has debugging");
@@ -1060,10 +1221,21 @@ mod tests {
     #[test]
     fn the_profile_is_hives_own_and_a_flatpak_keeps_it_in_its_own_folder() {
         let policy = UserBrowserPolicy::default();
-        let native = Install { kind: BrowserKind::Brave, command: vec!["/usr/bin/brave".into()], flatpak: None };
-        let flat = Install { kind: BrowserKind::Brave, command: vec!["flatpak".into()], flatpak: Some("com.brave.Browser") };
+        let native = Install {
+            kind: BrowserKind::Brave,
+            command: vec!["/usr/bin/brave".into()],
+            flatpak: None,
+        };
+        let flat = Install {
+            kind: BrowserKind::Brave,
+            command: vec!["flatpak".into()],
+            flatpak: Some("com.brave.Browser"),
+        };
         let home = home().unwrap();
-        assert_eq!(profile_dir(&policy, &native).unwrap(), home.join(".hive/browser-profile/brave"));
+        assert_eq!(
+            profile_dir(&policy, &native).unwrap(),
+            home.join(".hive/browser-profile/brave")
+        );
         assert_eq!(
             profile_dir(&policy, &flat).unwrap(),
             home.join(".var/app/com.brave.Browser/data/hive-browser-profile")

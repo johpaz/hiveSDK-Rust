@@ -25,7 +25,9 @@ fn run_tool(call: &ToolCall) -> Value {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let prompt = std::env::args().nth(1).unwrap_or("Add 2 and 3 using the tool".into());
+    let prompt = std::env::args()
+        .nth(1)
+        .unwrap_or("Add 2 and 3 using the tool".into());
     let provider = NativeProvider::from_json(
         &json!({"kind":"openai_compatible","base_url":std::env::var("HIVE_BASE_URL")?,
             "api_key":std::env::var("HIVE_API_KEY").ok()})
@@ -38,7 +40,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "properties":{"a":{"type":"number"},"b":{"type":"number"}}}),
         allow_repeated_results: false,
     };
-    let policy = LoopPolicy { max_output_tokens: Some(1024), ..Default::default() };
+    let policy = LoopPolicy {
+        max_output_tokens: Some(1024),
+        ..Default::default()
+    };
     let mut engine = Engine::with_policy(
         std::env::var("HIVE_MODEL")?,
         Some("You are a concise assistant.".into()),
@@ -73,7 +78,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Arguments that do not match the schema: the model is told, and nothing runs.
             Action::ToolRejected { .. } => engine.accept_rejection()?,
             Action::Complete { stats, .. } => {
-                println!("\n[{} model calls, {} tool calls]", stats.model_calls, stats.tool_calls);
+                println!(
+                    "\n[{} model calls, {} tool calls]",
+                    stats.model_calls, stats.tool_calls
+                );
                 return Ok(());
             }
             Action::Stopped { reason, .. } => return Err(format!("stopped: {reason:?}").into()),

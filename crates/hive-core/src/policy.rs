@@ -6,6 +6,12 @@
 //! arguments and nothing else, calls no model and has no side effects. A condition on
 //! an argument that is missing never holds, so a rule that restricts by path cannot be
 //! sidestepped by omitting the path (put a catch-all `deny` or `ask` after it).
+//!
+//! Path arguments (`path`, `cwd` and any `*_path`) are compared as the tools resolve them, so
+//! `./secret/k` cannot dodge a rule about `secret/`: `deny` and `ask` apply if the path as
+//! written or as resolved matches, `allow` only if both do. The one exception to "a missing
+//! argument never holds" is `fs_grep`, which reads a whole tree: `deny` and `ask` rules about a
+//! path also apply to a search that starts above it (no `path` means the root).
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,7 +127,105 @@ fn glob(pattern: &str, text: &str) -> bool {
     true
 }
 
+/// A path as the tools resolve it, by text alone: no `.` or empty segments, and `..` folded.
+/// Symlinks are not followed. A trailing `/` is kept.
+fn lexical(path: &str) -> String {
+    #[cfg(windows)]
+    let path = &path.replace('\\', "/");
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = vec![];
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            _ => parts.push(part),
+        }
+    }
+    let root = if absolute { "/" } else { "" };
+    let tail = if path.ends_with('/') && !parts.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    let clean = format!("{root}{}{tail}", parts.join("/"));
+    if clean.is_empty() { ".".into() } else { clean }
+}
+
+/// The start of a path: only its complete segments are cleaned (`./a/.e` is `a/.e`, `./` is ``).
+fn lexical_prefix(prefix: &str) -> String {
+    match prefix.rfind('/') {
+        Some(at) => {
+            let (folder, rest) = prefix.split_at(at + 1);
+            let folder = lexical(folder);
+            format!("{}{rest}", if folder == "." { "" } else { &folder })
+        }
+        None => prefix.into(),
+    }
+}
+
 impl Condition {
+    fn is_path(&self) -> bool {
+        let name = self.arg.rsplit('/').next().unwrap_or_default();
+        matches!(name, "path" | "cwd") || name.ends_with("_path")
+    }
+
+    /// Whether the condition holds for a rule with this decision; see the module's note on paths.
+    fn applies(&self, decision: Decision, tool: &str, arguments: &Value) -> bool {
+        let raw = self.holds(arguments);
+        if !self.is_path() || self.op == Operator::Exists {
+            return raw;
+        }
+        let restricts = decision != Decision::Allow;
+        if restricts && tool == "fs_grep" && self.arg == "/path" && self.below_search(arguments) {
+            return true;
+        }
+        let Some(text) = arguments.pointer(&self.arg).and_then(Value::as_str) else {
+            return raw;
+        };
+        let clean = |value: &Value| value.as_str().map_or(value.clone(), |v| lexical(v).into());
+        let resolved = Self {
+            arg: String::new(),
+            op: self.op.clone(),
+            value: match (&self.op, &self.value) {
+                (Operator::Prefix, Value::String(value)) => lexical_prefix(value).into(),
+                (Operator::Equals | Operator::NotEquals, value) => clean(value),
+                (Operator::OneOf, Value::Array(values)) => values.iter().map(clean).collect(),
+                (_, value) => value.clone(),
+            },
+        };
+        let path = lexical(text);
+        // `secret` is the folder a rule about `secret/` names.
+        let folder = restricts
+            && self.op == Operator::Prefix
+            && resolved.value.as_str() == Some(&format!("{path}/"));
+        let resolved = folder || resolved.holds(&Value::String(path));
+        if restricts {
+            raw || resolved
+        } else {
+            raw && resolved
+        }
+    }
+
+    /// Whether a tree search with these arguments would read what this condition names.
+    fn below_search(&self, arguments: &Value) -> bool {
+        let start = lexical(arguments["path"].as_str().unwrap_or("."));
+        let start = start.trim_end_matches('/');
+        let covers = |value: &Value| {
+            value.as_str().is_some_and(|value| {
+                let value = lexical_prefix(value);
+                !value.starts_with('/') && (start == "." || value.starts_with(&format!("{start}/")))
+            })
+        };
+        match (&self.op, &self.value) {
+            (Operator::Prefix | Operator::Equals, value) => covers(value),
+            (Operator::OneOf, Value::Array(values)) => values.iter().any(covers),
+            _ => false,
+        }
+    }
+
     fn holds(&self, arguments: &Value) -> bool {
         let found = arguments
             .pointer(&self.arg)
@@ -211,7 +315,10 @@ impl ToolPolicy {
     pub fn evaluate(&self, tool: &str, arguments: &Value) -> Verdict {
         for (index, rule) in self.rules.iter().enumerate() {
             if rule.tools.iter().any(|pattern| glob(pattern, tool))
-                && rule.when.iter().all(|condition| condition.holds(arguments))
+                && rule
+                    .when
+                    .iter()
+                    .all(|condition| condition.applies(rule.decision, tool, arguments))
             {
                 return Verdict {
                     decision: rule.decision,
@@ -367,6 +474,86 @@ mod tests {
         assert_eq!(
             decide(&policy, "fs_edit", json!({"options":["risky"]})),
             (Decision::Deny, Some(5))
+        );
+    }
+
+    #[test]
+    fn a_path_is_judged_as_the_tools_resolve_it() {
+        let deny = policy(json!({"rules":[
+            {"tools":["fs_*"],"decision":"deny","when":[{"arg":"/path","op":"prefix","value":"secret/"}]}]}));
+        for path in [
+            "secret/k",
+            "./secret/k",
+            ".//secret/./k",
+            "a/../secret/k",
+            "secret",
+            "./secret/",
+        ] {
+            assert_eq!(
+                decide(&deny, "fs_read", json!({"path":path})).0,
+                Decision::Deny,
+                "{path}"
+            );
+        }
+        for path in ["secrets/k", "a/secret/k", "public.txt", "."] {
+            assert_eq!(
+                decide(&deny, "fs_read", json!({"path":path})).0,
+                Decision::Allow,
+                "{path}"
+            );
+        }
+        // A search reads everything below where it starts.
+        for (arguments, expected) in [
+            (json!({"pattern":"x"}), Decision::Deny),
+            (json!({"pattern":"x","path":"./"}), Decision::Deny),
+            (json!({"pattern":"x","path":"secret"}), Decision::Deny),
+            (json!({"pattern":"x","path":"public"}), Decision::Allow),
+        ] {
+            assert_eq!(
+                decide(&deny, "fs_grep", arguments.clone()).0,
+                expected,
+                "{arguments}"
+            );
+        }
+        // Allowing is the opposite: the resolved path has to match too.
+        let allow = policy(json!({"default":"deny","rules":[
+            {"tools":["save"],"decision":"allow","when":[{"arg":"/output_path","op":"prefix","value":"./reports/"}]},
+            {"tools":["load"],"decision":"allow","when":[{"arg":"/path","op":"not_equals","value":"key"}]}]}));
+        for (tool, arguments, expected) in [
+            (
+                "save",
+                json!({"output_path":"./reports/a"}),
+                Decision::Allow,
+            ),
+            (
+                "save",
+                json!({"output_path":"./reports/../key"}),
+                Decision::Deny,
+            ),
+            ("load", json!({"path":"other"}), Decision::Allow),
+            ("load", json!({"path":"./key"}), Decision::Deny),
+        ] {
+            assert_eq!(
+                decide(&allow, tool, arguments.clone()).0,
+                expected,
+                "{arguments}"
+            );
+        }
+        // Hidden files, and arguments that are not paths, keep their literal meaning.
+        let hidden = policy(json!({"rules":[
+            {"tools":["*"],"decision":"deny","when":[{"arg":"/path","op":"prefix","value":"."}]},
+            {"tools":["*"],"decision":"deny","when":[{"arg":"/url","op":"prefix","value":"x/"}]}]}));
+        assert_eq!(
+            decide(&hidden, "fs_read", json!({"path":"./.env"})).0,
+            Decision::Deny
+        );
+        assert_eq!(
+            decide(&hidden, "fs_read", json!({"path":"a.txt"})).0,
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&hidden, "get", json!({"url":"./x/"})).0,
+            Decision::Allow
         );
     }
 

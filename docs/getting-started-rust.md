@@ -18,7 +18,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-`SessionStore::reconfigure_to` (cambiar los ajustes de una conversación guardada) es posterior a la 0.1.2 publicada: hasta la próxima versión, usa el repositorio como dependencia `path`.
+`SessionStore::reconfigure_to` (cambiar los ajustes de una conversación guardada) necesita `hive-agent-core` 0.1.3 o posterior.
 
 | Feature | Qué añade |
 |---|---|

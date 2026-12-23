@@ -1155,7 +1155,10 @@ async fn the_coordinator_is_offered_the_connected_tools_and_google_agents_need_a
     let groups = e.app.selection_for_user("u1").unwrap().groups;
     let (found, _) = crate::capabilities::search(&e.app, &groups, "correo").unwrap();
     assert!(
-        found["instructions"].as_str().unwrap().contains("confirmed=true"),
+        found["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("confirmed=true"),
         "the model is told how confirmation works"
     );
     // One the person switched off in the tools list is not offered.

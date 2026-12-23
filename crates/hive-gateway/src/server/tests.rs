@@ -253,7 +253,8 @@ async fn durable_driver_streams_context_and_reopens_without_network() {
 }
 
 #[tokio::test]
-async fn durable_driver_cancellation_repeats_nothing_and_keeps_the_conversation_open_without_network() {
+async fn durable_driver_cancellation_repeats_nothing_and_keeps_the_conversation_open_without_network()
+ {
     let home = tempfile::tempdir().unwrap();
     seed(home.path(), "http://127.0.0.1:9/v1");
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
@@ -935,7 +936,7 @@ async fn only_the_studio_routes_take_a_body_over_one_megabyte() {
             connection(app, server).await.unwrap();
         });
         let raw = format!(
-            "POST {path} HTTP/1.1\r\nHost: fixture\r\nContent-Length: {}\r\n\r\n{big}",
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{big}",
             big.len()
         );
         // The refused request closes early: ignore a broken pipe while writing, then read the answer.
@@ -959,23 +960,23 @@ async fn http_parser_and_websocket_handshake_work_over_memory_transport() {
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
     for (raw, expected) in [
         (
-            "GET /health HTTP/1.1\r\nHost: fixture\r\n\r\n",
+            "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n",
             "HTTP/1.1 200",
         ),
         (
-            "GET /health HTTP/1.1\r\nHost: fixture\r\nOrigin: https://example.com\r\n\r\n",
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nOrigin: https://example.com\r\n\r\n",
             "HTTP/1.1 403",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 2\r\n\r\n{}",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}",
             "HTTP/1.1 201",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
             "HTTP/1.1 400",
         ),
         (
-            "POST /api/conversations HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1048577\r\n\r\n",
+            "POST /api/conversations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n",
             "HTTP/1.1 400",
         ),
     ] {
@@ -995,7 +996,7 @@ async fn http_parser_and_websocket_handshake_work_over_memory_transport() {
     let task = tokio::spawn(async move {
         connection(host, server).await.unwrap();
     });
-    let (mut ws, _) = tokio_tungstenite::client_async("ws://fixture/ws?session=u1", client)
+    let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/ws?session=u1", client)
         .await
         .unwrap();
     assert_eq!(frame(&mut ws).await["type"], "welcome");
@@ -2260,51 +2261,98 @@ fn offered(app: &App) -> Vec<String> {
 async fn the_person_takes_the_computer_back_and_the_agent_waits_without_losing_the_approval() {
     let (app, _home, desktop) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
     let cancel = hive_agent_core::provider::CancellationToken::new();
-    let get = |app: &App| call(app, Some(&app.token), "GET", "/api/computer/control", json!({})).1;
+    let get = |app: &App| {
+        call(
+            app,
+            Some(&app.token),
+            "GET",
+            "/api/computer/control",
+            json!({}),
+        )
+        .1
+    };
     assert_eq!(get(&app)["holder"], "none");
-    let moved = crate::computer::execute(&app, "computer_mouse_move", json!({"x":1,"y":1}), &cancel).await;
+    let moved =
+        crate::computer::execute(&app, "computer_mouse_move", json!({"x":1,"y":1}), &cancel).await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(get(&app)["holder"], "agent", "Hive has control");
 
-    let (status, taken) = call(&app, Some(&app.token), "POST", "/api/computer/take", json!({}));
-    assert_eq!((status, taken["holder"].as_str(), taken["reason"].as_str()), (200, Some("person"), Some("manual")));
-    let refused = crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
+    let (status, taken) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/computer/take",
+        json!({}),
+    );
+    assert_eq!(
+        (status, taken["holder"].as_str(), taken["reason"].as_str()),
+        (200, Some("person"), Some("manual"))
+    );
+    let refused =
+        crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
     assert_eq!(refused["ok"], false);
-    assert!(refused["error"].as_str().unwrap().contains("CONTROL_TAKEN"), "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("CONTROL_TAKEN"),
+        "{refused}"
+    );
     assert_eq!(desktop.events().len(), 1, "nothing more reached the screen");
     // Taking control is not stopping: settings, budget and the stop switch are untouched.
-    assert_eq!(call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1["stopped"], false);
+    assert_eq!(
+        call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1["stopped"],
+        false
+    );
 
-    let (status, given) = call(&app, Some(&app.token), "POST", "/api/computer/give", json!({}));
-    assert_eq!((status, given["holder"].as_str()), (200, Some("agent")), "back to the agent");
-    let clicked = crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
+    let (status, given) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/computer/give",
+        json!({}),
+    );
+    assert_eq!(
+        (status, given["holder"].as_str()),
+        (200, Some("agent")),
+        "back to the agent"
+    );
+    let clicked =
+        crate::computer::execute(&app, "computer_click", json!({"x":1,"y":1}), &cancel).await;
     assert_eq!(clicked["ok"], true, "{clicked}");
     assert_eq!(get(&app)["holder"], "agent");
     // With desktop control off there is nobody to take it from.
-    call(&app, Some(&app.token), "PUT", "/api/computer", json!({"enabled":false}));
+    call(
+        &app,
+        Some(&app.token),
+        "PUT",
+        "/api/computer",
+        json!({"enabled":false}),
+    );
     assert_eq!(get(&app)["holder"], "none");
 }
 
 #[tokio::test]
 async fn the_person_picks_the_monitor_and_the_settings_list_the_detected_ones() {
     let (app, _home, desktop) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
-    let monitor = |id: &str, x: u32, w: u32, h: u32, primary: bool| hive_agent_core::tools::Monitor {
-        id: id.into(),
-        name: id.into(),
-        x,
-        y: 0,
-        width: w,
-        height: h,
-        pixel_width: w,
-        pixel_height: h,
-        primary,
-    };
+    let monitor =
+        |id: &str, x: u32, w: u32, h: u32, primary: bool| hive_agent_core::tools::Monitor {
+            id: id.into(),
+            name: id.into(),
+            x,
+            y: 0,
+            width: w,
+            height: h,
+            pixel_width: w,
+            pixel_height: h,
+            primary,
+        };
     desktop.set_monitors(vec![
         monitor("DP-1", 0, 1600, 900, false),
         monitor("HDMI-1", 1600, 1360, 768, true),
     ]);
     let got = call(&app, Some(&app.token), "GET", "/api/computer", json!({})).1;
-    assert_eq!(got["settings"]["screen"], "", "the primary monitor unless the person picks one");
+    assert_eq!(
+        got["settings"]["screen"], "",
+        "the primary monitor unless the person picks one"
+    );
     assert_eq!(got["monitors"]["selected"], "HDMI-1");
     let ids: Vec<&str> = got["monitors"]["screens"]
         .as_array()
@@ -2324,7 +2372,11 @@ async fn the_person_picks_the_monitor_and_the_settings_list_the_detected_ones() 
     );
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["settings"]["screen"], "DP-1");
-    let desktop = app.computer_tools().unwrap().unwrap().attach_scripted_desktop(1, 1);
+    let desktop = app
+        .computer_tools()
+        .unwrap()
+        .unwrap()
+        .attach_scripted_desktop(1, 1);
     desktop.set_monitors(vec![
         monitor("DP-1", 0, 1600, 900, false),
         monitor("HDMI-1", 1600, 1360, 768, true),
@@ -2333,11 +2385,16 @@ async fn the_person_picks_the_monitor_and_the_settings_list_the_detected_ones() 
     assert_eq!(got["monitors"]["selected"], "DP-1");
     // The agent's clicks land on that monitor only.
     let cancel = hive_agent_core::provider::CancellationToken::new();
-    let moved = crate::computer::execute(&app, "computer_mouse_move", json!({"x":0,"y":0}), &cancel).await;
+    let moved =
+        crate::computer::execute(&app, "computer_mouse_move", json!({"x":0,"y":0}), &cancel).await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(desktop.events(), ["move 0 0"]);
     for bad in [json!({"screen":5}), json!({"screen":"x\u{0}y"})] {
-        assert_eq!(call(&app, Some(&app.token), "PUT", "/api/computer", bad.clone()).0, 400, "{bad}");
+        assert_eq!(
+            call(&app, Some(&app.token), "PUT", "/api/computer", bad.clone()).0,
+            400,
+            "{bad}"
+        );
     }
 }
 
@@ -2346,15 +2403,41 @@ async fn preparing_an_agents_model_answers_at_once_when_there_is_nothing_to_load
     let (app, _home, _) = desktop_app(json!({"enabled":false}), true);
     let agents = call(&app, Some(&app.token), "GET", "/api/agents", json!({})).1;
     let id = agents["agents"][0]["id"].as_str().unwrap().to_owned();
-    let (status, got) = call(&app, Some(&app.token), "POST", &format!("/api/agents/{id}/prepare"), json!({}));
+    let (status, got) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        &format!("/api/agents/{id}/prepare"),
+        json!({}),
+    );
     assert_eq!(status, 200, "{got}");
-    assert_eq!((got["ok"].clone(), got["mounted"].clone()), (json!(true), json!(false)), "{got}");
+    assert_eq!(
+        (got["ok"].clone(), got["mounted"].clone()),
+        (json!(true), json!(false)),
+        "{got}"
+    );
     assert!(got["modelId"].is_string(), "it says which model: {got}");
-    let (status, got) = call(&app, Some(&app.token), "POST", "/api/agents/nobody/prepare", json!({}));
+    let (status, got) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/agents/nobody/prepare",
+        json!({}),
+    );
     assert_eq!((status, got["ok"].clone()), (400, json!(false)), "{got}");
     // Once the gateway has a password, it needs a session like any other route.
     app.db.col_put("users", "u1", &json!({"id":"u1","name":"Uno","email":"uno@example.com","password_hash":"$2b$04$abcdefghijklmnopqrstuuxDugxrpcpW3csMl3JkYMLtX7yxJF.2."}), PutOptions::default()).unwrap();
-    assert_eq!(call(&app, None, "POST", &format!("/api/agents/{id}/prepare"), json!({})).0, 401);
+    assert_eq!(
+        call(
+            &app,
+            None,
+            "POST",
+            &format!("/api/agents/{id}/prepare"),
+            json!({})
+        )
+        .0,
+        401
+    );
 }
 
 #[tokio::test]
@@ -2362,29 +2445,66 @@ async fn the_persons_browser_is_off_by_default_and_its_page_changing_actions_nee
     let (app, _home, _) = desktop_app(json!({"enabled":false}), true);
     let browser_tools = |app: &App| -> Vec<String> {
         let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
-        config["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str())
-            .filter(|n| n.starts_with("browser_")).map(str::to_owned).collect()
+        config["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .filter(|n| n.starts_with("browser_"))
+            .map(str::to_owned)
+            .collect()
     };
     assert!(browser_tools(&app).is_empty(), "off by default");
     let got = call(&app, Some(&app.token), "GET", "/api/browser", json!({})).1;
     assert_eq!(got["settings"]["enabled"], false);
-    assert!(got["available"].is_array(), "the installed browsers are listed: {got}");
-    let (status, _) = call(&app, Some(&app.token), "POST", "/api/browser/login", json!({}));
-    assert_eq!(status, 409, "no sign-in window while the browser is off (and nothing is opened)");
+    assert!(
+        got["available"].is_array(),
+        "the installed browsers are listed: {got}"
+    );
+    let (status, _) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/browser/login",
+        json!({}),
+    );
+    assert_eq!(
+        status, 409,
+        "no sign-in window while the browser is off (and nothing is opened)"
+    );
 
-    let (status, got) = call(&app, Some(&app.token), "PUT", "/api/browser",
-        json!({"enabled":true,"browser":"brave","allowed_hosts":["www.Example.com","example.com","wikipedia.org"]}));
+    let (status, got) = call(
+        &app,
+        Some(&app.token),
+        "PUT",
+        "/api/browser",
+        json!({"enabled":true,"browser":"brave","allowed_hosts":["www.Example.com","example.com","wikipedia.org"]}),
+    );
     assert_eq!(status, 200, "{got}");
-    assert_eq!(got["settings"]["allowed_hosts"], json!(["example.com","wikipedia.org"]), "normalized, once each");
+    assert_eq!(
+        got["settings"]["allowed_hosts"],
+        json!(["example.com", "wikipedia.org"]),
+        "normalized, once each"
+    );
     let offered_now = browser_tools(&app);
     assert_eq!(offered_now.len(), 9, "{offered_now:?}");
     let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
-    assert_eq!(config["policy"]["image_tools"], json!(["browser_screenshot"]));
+    assert_eq!(
+        config["policy"]["image_tools"],
+        json!(["browser_screenshot"])
+    );
     // Reading the page needs no approval; changing it does, once per conversation.
     for tool in ["browser_snapshot", "browser_screenshot", "browser_wait"] {
         assert!(!crate::browser::is_action(tool), "{tool}");
     }
-    for tool in ["browser_navigate", "browser_click", "browser_type", "browser_press_key", "browser_back", "browser_scroll"] {
+    for tool in [
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_press_key",
+        "browser_back",
+        "browser_scroll",
+    ] {
         assert!(crate::browser::is_action(tool), "{tool}");
     }
     assert!(!crate::browser::is_action("computer_click"));
@@ -2395,35 +2515,119 @@ async fn the_persons_browser_is_off_by_default_and_its_page_changing_actions_nee
     assert_eq!(blind.len(), 8);
     assert!(!blind.contains(&"browser_screenshot".to_string()));
     // ...and the turn is not refused for naming, as an image tool, a screenshot it was not given.
-    let config: Value = serde_json::from_str(&app.selection().expect("a model without vision still chats").engine_config).unwrap();
+    let config: Value = serde_json::from_str(
+        &app.selection()
+            .expect("a model without vision still chats")
+            .engine_config,
+    )
+    .unwrap();
     assert!(
-        !config["policy"]["image_tools"].as_array().is_some_and(|t| t.contains(&json!("browser_screenshot"))),
-        "{}", config["policy"]
+        !config["policy"]["image_tools"]
+            .as_array()
+            .is_some_and(|t| t.contains(&json!("browser_screenshot"))),
+        "{}",
+        config["policy"]
     );
 
     // Stopping refuses every later action, without touching the browser.
     let cancel = hive_agent_core::provider::CancellationToken::new();
-    call(&app, Some(&app.token), "POST", "/api/browser/stop", json!({}));
-    let refused = crate::browser::execute(&app, "browser_navigate", json!({"url":"https://example.com"}), &cancel).await;
+    call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/browser/stop",
+        json!({}),
+    );
+    let refused = crate::browser::execute(
+        &app,
+        "browser_navigate",
+        json!({"url":"https://example.com"}),
+        &cancel,
+    )
+    .await;
     assert_eq!(refused["ok"], false);
-    assert!(refused["error"].as_str().unwrap().contains("stopped"), "{refused}");
-    assert_eq!(call(&app, Some(&app.token), "GET", "/api/browser/live", json!({})).1["stopped"], true);
-    call(&app, Some(&app.token), "POST", "/api/browser/resume", json!({}));
+    assert!(
+        refused["error"].as_str().unwrap().contains("stopped"),
+        "{refused}"
+    );
+    assert_eq!(
+        call(
+            &app,
+            Some(&app.token),
+            "GET",
+            "/api/browser/live",
+            json!({})
+        )
+        .1["stopped"],
+        true
+    );
+    call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/browser/resume",
+        json!({}),
+    );
     // A host outside the list is refused before the browser is even opened.
-    let elsewhere = crate::browser::execute(&app, "browser_navigate", json!({"url":"https://evil.net"}), &cancel).await;
-    assert!(elsewhere["error"].as_str().unwrap().contains("BROWSER_HOST_NOT_ALLOWED"), "{elsewhere}");
+    let elsewhere = crate::browser::execute(
+        &app,
+        "browser_navigate",
+        json!({"url":"https://evil.net"}),
+        &cancel,
+    )
+    .await;
+    assert!(
+        elsewhere["error"]
+            .as_str()
+            .unwrap()
+            .contains("BROWSER_HOST_NOT_ALLOWED"),
+        "{elsewhere}"
+    );
 
-    for bad in [json!({"browser":"firefox"}), json!({"allowed_hosts":["https://x.com"]}), json!({"surprise":1}), json!({"max_actions":0})] {
-        assert_eq!(call(&app, Some(&app.token), "PUT", "/api/browser", bad.clone()).0, 400, "{bad}");
+    for bad in [
+        json!({"browser":"firefox"}),
+        json!({"allowed_hosts":["https://x.com"]}),
+        json!({"surprise":1}),
+        json!({"max_actions":0}),
+    ] {
+        assert_eq!(
+            call(&app, Some(&app.token), "PUT", "/api/browser", bad.clone()).0,
+            400,
+            "{bad}"
+        );
     }
     // With a password configured the gateway is no longer open: a user's token is not an administrator's.
     app.db.col_put("users", "u1", &json!({"id":"u1","name":"Uno","email":"uno@example.com","password_hash":"$2b$04$abcdefghijklmnopqrstuuxDugxrpcpW3csMl3JkYMLtX7yxJF.2."}), PutOptions::default()).unwrap();
-    app.db.col_put("users", "u2", &json!({"id":"u2","name":"Otra","email":null,"password_hash":null}), PutOptions::default()).unwrap();
+    app.db
+        .col_put(
+            "users",
+            "u2",
+            &json!({"id":"u2","name":"Otra","email":null,"password_hash":null}),
+            PutOptions::default(),
+        )
+        .unwrap();
     let user = issue(&app, "u2");
-    for (method, path) in [("GET", "/api/browser"), ("PUT", "/api/browser"), ("GET", "/api/browser/live"), ("POST", "/api/browser/stop"), ("POST", "/api/browser/open"), ("POST", "/api/browser/login")] {
-        assert_eq!(call(&app, Some(&user), method, path, json!({"enabled":true})).0, 403, "{method} {path}");
+    for (method, path) in [
+        ("GET", "/api/browser"),
+        ("PUT", "/api/browser"),
+        ("GET", "/api/browser/live"),
+        ("POST", "/api/browser/stop"),
+        ("POST", "/api/browser/open"),
+        ("POST", "/api/browser/login"),
+    ] {
+        assert_eq!(
+            call(&app, Some(&user), method, path, json!({"enabled":true})).0,
+            403,
+            "{method} {path}"
+        );
     }
-    call(&app, Some(&app.token), "PUT", "/api/browser", json!({"enabled":false}));
+    call(
+        &app,
+        Some(&app.token),
+        "PUT",
+        "/api/browser",
+        json!({"enabled":false}),
+    );
     assert!(browser_tools(&app).is_empty());
 }
 
@@ -6620,7 +6824,11 @@ fn desktop_views_read_and_write_canonical_settings_without_exposing_secrets() {
         json!({"providerId":"openrouter","modelId":"no-such-model"}),
         json!({"providerId":"other","modelId":"openrouter/vendor/model"}),
     ] {
-        assert_eq!(edit("PUT", &format!("/api/agents/{id}"), refused.clone()).0, 400, "{refused}");
+        assert_eq!(
+            edit("PUT", &format!("/api/agents/{id}"), refused.clone()).0,
+            400,
+            "{refused}"
+        );
     }
     assert_eq!(
         edit(
@@ -13898,12 +14106,23 @@ async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable()
             };
             async move {
                 let _rx = rx;
-                drive_turn(app, handle, provider, &id, text, output, CancellationToken::new()).await
+                drive_turn(
+                    app,
+                    handle,
+                    provider,
+                    &id,
+                    text,
+                    output,
+                    CancellationToken::new(),
+                )
+                .await
             }
         };
         let history = || {
             let query = format!("/api/chat/history?threadId={}", id.replace('/', "%2F"));
-            route(&app, Request::get(query).body(vec![]).unwrap()).unwrap().1
+            route(&app, Request::get(query).body(vec![]).unwrap())
+                .unwrap()
+                .1
         };
         let error = turn("hola").await.unwrap_err().to_string();
         assert!(error.starts_with("PROVIDER_ERROR: HTTP"), "{error}");
@@ -13968,7 +14187,16 @@ async fn a_turn_stopped_by_a_limit_says_why_and_the_next_message_goes_on() {
         tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let (app, id, text) = (app.clone(), id.clone(), text.to_owned());
         async move {
-            drive_turn(app, handle, LoopingProvider, &id, text, output, CancellationToken::new()).await
+            drive_turn(
+                app,
+                handle,
+                LoopingProvider,
+                &id,
+                text,
+                output,
+                CancellationToken::new(),
+            )
+            .await
         }
     };
     let error = turn("empieza").await.unwrap_err().to_string();
@@ -14045,15 +14273,28 @@ async fn stopping_while_the_model_answers_or_losing_the_process_leaves_the_conve
 #[tokio::test]
 async fn a_turn_brings_from_hivedb_only_the_old_message_it_needs_and_no_old_tool_results() {
     let (app, _home, _) = desktop_app(json!({"enabled":true}), true);
-    let created = call(&app, Some(&app.token), "POST", "/api/conversations", json!({})).1;
+    let created = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/conversations",
+        json!({}),
+    )
+    .1;
     let id = created["conversation"]["id"].as_str().unwrap().to_owned();
     let mut said = vec![(
         "user",
         "La clave del portón de la finca es girasol amarillo".to_owned(),
     )];
     for n in 0..12 {
-        said.push(("assistant", format!("Respuesta de relleno número {n} sobre facturas")));
-        said.push(("user", format!("Pregunta de relleno número {n} sobre inventario")));
+        said.push((
+            "assistant",
+            format!("Respuesta de relleno número {n} sobre facturas"),
+        ));
+        said.push((
+            "user",
+            format!("Pregunta de relleno número {n} sobre inventario"),
+        ));
     }
     said.push(("assistant", "Anotado todo".into()));
     for (n, (role, text)) in said.into_iter().enumerate() {
@@ -14067,9 +14308,17 @@ async fn a_turn_brings_from_hivedb_only_the_old_message_it_needs_and_no_old_tool
         tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let (app, id) = (app.clone(), id.clone());
         async move {
-            drive_turn(app, handle, fixture.clone(), &id, text.into(), output, CancellationToken::new())
-                .await
-                .unwrap();
+            drive_turn(
+                app,
+                handle,
+                fixture.clone(),
+                &id,
+                text.into(),
+                output,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
             fixture.seen.lock().unwrap().clone()
         }
     };
@@ -14080,7 +14329,10 @@ async fn a_turn_brings_from_hivedb_only_the_old_message_it_needs_and_no_old_tool
     .await;
     assert_eq!(seen.len(), 2);
     for request in &seen {
-        assert!(request.contains("MENSAJES ANTERIORES RELEVANTES"), "{request}");
+        assert!(
+            request.contains("MENSAJES ANTERIORES RELEVANTES"),
+            "{request}"
+        );
         assert!(request.contains("girasol amarillo"));
         assert!(!request.contains("Pregunta de relleno número 0 "));
         assert!(request.contains("Pregunta de relleno número 11 "));
@@ -14096,15 +14348,33 @@ async fn a_turn_brings_from_hivedb_only_the_old_message_it_needs_and_no_old_tool
 #[test]
 fn searching_brings_the_tools_of_what_was_asked_for_with_how_to_use_them() {
     let (app, _home, _) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
-    call(&app, Some(&app.token), "PUT", "/api/browser", json!({"enabled":true}));
+    call(
+        &app,
+        Some(&app.token),
+        "PUT",
+        "/api/browser",
+        json!({"enabled":true}),
+    );
     let groups = app.selection().unwrap().groups;
     let search = |query: &str| crate::capabilities::search(&app, &groups, query).unwrap();
     for (query, tool, other) in [
         ("navegador", "browser_click", "computer_click"),
-        ("abrir una página y hacer clic", "browser_navigate", "computer_key"),
+        (
+            "abrir una página y hacer clic",
+            "browser_navigate",
+            "computer_key",
+        ),
         ("buscar en internet", "web_search", "computer_click"),
-        ("captura de pantalla del escritorio", "computer_screenshot", "web_fetch"),
-        ("formulario en el panel", "a2ui_create_surface", "computer_click"),
+        (
+            "captura de pantalla del escritorio",
+            "computer_screenshot",
+            "web_fetch",
+        ),
+        (
+            "formulario en el panel",
+            "a2ui_create_surface",
+            "computer_click",
+        ),
         ("web_fetch", "web_fetch", "computer_click"),
     ] {
         let (result, names) = search(query);
@@ -14121,21 +14391,34 @@ fn searching_brings_the_tools_of_what_was_asked_for_with_how_to_use_them() {
 async fn the_coordinator_starts_with_the_basic_tools_and_gets_the_rest_by_searching() {
     let (app, _home, _) = desktop_app(json!({"enabled":true,"allow_input":true}), true);
     let steps = vec![
-        ("search_knowledge", json!({"query":"captura de pantalla del escritorio"})),
+        (
+            "search_knowledge",
+            json!({"query":"captura de pantalla del escritorio"}),
+        ),
         ("computer_screenshot", json!({})),
     ];
     let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
     result.unwrap();
     let shown = fixture.shown.lock().unwrap().clone();
     assert_eq!(shown[0], ["save_note", "calculate", "search_knowledge"]);
-    assert!(shown[1].contains(&"computer_screenshot".to_owned()), "{:?}", shown[1]);
+    assert!(
+        shown[1].contains(&"computer_screenshot".to_owned()),
+        "{:?}",
+        shown[1]
+    );
     assert!(!shown[1].contains(&"web_search".to_owned()));
     assert_eq!(shown[2], shown[1]);
     // The next turn starts again with the basics.
     let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
     let system = config["system"].as_str().unwrap();
-    assert!(system.contains("CAPACIDADES QUE PUEDES DESCUBRIR") && system.contains("no hay especialistas"));
-    assert!(!system.contains("computer_wait"), "the guides come with the search");
+    assert!(
+        system.contains("CAPACIDADES QUE PUEDES DESCUBRIR")
+            && system.contains("no hay especialistas")
+    );
+    assert!(
+        !system.contains("computer_wait"),
+        "the guides come with the search"
+    );
 }
 
 #[test]
@@ -14146,26 +14429,51 @@ fn a_specialist_has_the_fixed_tools_of_its_list_and_does_not_search() {
     let app = Arc::new(App::open(home.path().to_owned()).unwrap());
     seed_worker(&app);
     let names = |agent: &str| -> Vec<String> {
-        let config: Value = serde_json::from_str(&app.selection_for_agent(agent).unwrap().engine_config).unwrap();
-        config["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+        let config: Value =
+            serde_json::from_str(&app.selection_for_agent(agent).unwrap().engine_config).unwrap();
+        config["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
     };
     let change = |id: &str, field: &str, value: Value| {
         let mut row = app.db.col_get("agents", id).unwrap().unwrap().doc;
         row[field] = value;
-        app.db.col_put("agents", id, &row, PutOptions::default()).unwrap();
+        app.db
+            .col_put("agents", id, &row, PutOptions::default())
+            .unwrap();
     };
-    let coordinator = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
-    let worker = config::docs(&app.db, "agents").unwrap().iter()
-        .find(|a| a["role"] == "worker").unwrap()["id"].as_str().unwrap().to_owned();
+    let coordinator = app.selection().unwrap().agent["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let worker = config::docs(&app.db, "agents")
+        .unwrap()
+        .iter()
+        .find(|a| a["role"] == "worker")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(names(&worker).is_empty());
-    change(&worker, "tool_allowlist_json", json!("[\"web_search\",\"web_fetch\"]"));
+    change(
+        &worker,
+        "tool_allowlist_json",
+        json!("[\"web_search\",\"web_fetch\"]"),
+    );
     let mut web = names(&worker);
     web.sort();
     assert_eq!(web, ["calculate", "web_fetch", "web_search"]);
     change(&worker, "tool_allowlist_json", json!("[\"fs_*\"]"));
     assert!(names(&worker).is_empty(), "nobody has a folder");
     change(&coordinator, "workspace", json!(folder.path()));
-    assert_eq!(names(&worker).len(), 9, "it works in the coordinator's folder");
+    assert_eq!(
+        names(&worker).len(),
+        9,
+        "it works in the coordinator's folder"
+    );
 }
 
 /// An app whose coordinator has a folder, many tools and the specialist `w1`, who works with files.
@@ -14177,9 +14485,14 @@ fn helped_app() -> (Arc<App>, tempfile::TempDir, tempfile::TempDir) {
     let change = |id: &str, field: &str, value: Value| {
         let mut row = app.db.col_get("agents", id).unwrap().unwrap().doc;
         row[field] = value;
-        app.db.col_put("agents", id, &row, PutOptions::default()).unwrap();
+        app.db
+            .col_put("agents", id, &row, PutOptions::default())
+            .unwrap();
     };
-    let coordinator = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
+    let coordinator = app.selection().unwrap().agent["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     change(&coordinator, "workspace", json!(folder.path()));
     change("w1", "tool_allowlist_json", json!("[\"fs_*\"]"));
     (app, home, folder)
@@ -14190,9 +14503,15 @@ fn system_of(app: &App) -> String {
 }
 
 #[tokio::test]
-async fn a_specialist_is_offered_only_when_the_coordinator_is_stuck_and_takes_over_once_knowing_what_was_done() {
+async fn a_specialist_is_offered_only_when_the_coordinator_is_stuck_and_takes_over_once_knowing_what_was_done()
+ {
     let (app, _home, _folder) = helped_app();
-    let delegate = || ("task_delegate", json!({"worker_id":"w1","task_description":"Lee el archivo bueno"}));
+    let delegate = || {
+        (
+            "task_delegate",
+            json!({"worker_id":"w1","task_description":"Lee el archivo bueno"}),
+        )
+    };
     let steps = vec![
         ("fs_read", json!({"path":"x1.txt"})),
         ("fs_read", json!({"path":"x2.txt"})),
@@ -14209,27 +14528,53 @@ async fn a_specialist_is_offered_only_when_the_coordinator_is_stuck_and_takes_ov
     let shown = fixture.shown.lock().unwrap().clone();
     let seen = fixture.seen.lock().unwrap().clone();
     let has = |i: usize| shown[i].iter().any(|name| name == "task_delegate");
-    assert_eq!((0..shown.len()).map(has).collect::<Vec<_>>(), [false, false, false, true, false, false, false, false]);
+    assert_eq!(
+        (0..shown.len()).map(has).collect::<Vec<_>>(),
+        [false, false, false, true, false, false, false, false]
+    );
     assert!(seen[3].contains("TE HAS ATASCADO") && seen[3].contains("w1: Analista"));
     // The specialist: its fixed tools and what was already tried.
     assert_eq!(shown[4].len(), 9);
-    assert!(seen[4].contains("Lee el archivo bueno") && seen[4].contains("RELEVO: lo que") && seen[4].contains("x3.txt"));
+    assert!(
+        seen[4].contains("Lee el archivo bueno")
+            && seen[4].contains("RELEVO: lo que")
+            && seen[4].contains("x3.txt")
+    );
     assert!(seen[7].contains("RELEVO HECHO") && seen[7].contains("El archivo dice hola"));
 }
 
 #[tokio::test]
-async fn a_second_handover_is_refused_and_a_specialist_that_runs_out_of_steps_does_not_end_the_turn() {
+async fn a_second_handover_is_refused_and_a_specialist_that_runs_out_of_steps_does_not_end_the_turn()
+ {
     let (app, _home, _folder) = helped_app();
-    let delegate = || ("task_delegate", json!({"worker_id":"w1","task_description":"Lee a.txt"}));
+    let delegate = || {
+        (
+            "task_delegate",
+            json!({"worker_id":"w1","task_description":"Lee a.txt"}),
+        )
+    };
     let read = || ("fs_read", json!({"path":"a.txt"}));
     // The specialist repeats itself until its limit; the coordinator insists on delegating and then ends.
-    let steps = vec![("search_knowledge", json!({"query":"especialista"})), delegate(), read(), read(), delegate()];
+    let steps = vec![
+        ("search_knowledge", json!({"query":"especialista"})),
+        delegate(),
+        read(),
+        read(),
+        delegate(),
+    ];
     let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
     result.unwrap();
     let shown = fixture.shown.lock().unwrap().clone();
     let seen = fixture.seen.lock().unwrap().clone();
-    assert!(!shown[0].iter().any(|n| n == "task_delegate") && shown[1].iter().any(|n| n == "task_delegate"));
-    assert!(seen[4].contains("no terminó") && seen[4].contains("repetía la misma acción"), "{}", seen[4]);
+    assert!(
+        !shown[0].iter().any(|n| n == "task_delegate")
+            && shown[1].iter().any(|n| n == "task_delegate")
+    );
+    assert!(
+        seen[4].contains("no terminó") && seen[4].contains("repetía la misma acción"),
+        "{}",
+        seen[4]
+    );
     assert!(seen[5].contains("RELAY_USED"));
 }
 
@@ -14240,13 +14585,30 @@ async fn the_person_can_ask_for_specialists_or_have_them_always_first() {
     let asks = |text: &str| crate::capabilities::asks_for_help(&groups, &["Analista".into()], text);
     assert!(asks("Pásaselo a un especialista") && asks("que lo mire el analista") && !asks("hola"));
     assert!(system_of(&app).contains("CÓMO TRABAJAS AHORA"));
-    let (status, _) = call(&app, Some(&app.token), "POST", "/api/tools/task_delegate/toggle", json!({"active":true,"mode":"always"}));
+    let (status, _) = call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/tools/task_delegate/toggle",
+        json!({"active":true,"mode":"always"}),
+    );
     if status == 404 {
-        app.db.col_put("tools", "task_delegate", &json!({"id":"task_delegate","enabled":true,"active":true,"mode":"always"}), PutOptions::default()).unwrap();
+        app.db
+            .col_put(
+                "tools",
+                "task_delegate",
+                &json!({"id":"task_delegate","enabled":true,"active":true,"mode":"always"}),
+                PutOptions::default(),
+            )
+            .unwrap();
     }
     let (result, fixture, _) = script_turn(&app, vec![], vec![]).await;
     result.unwrap();
-    assert!(fixture.shown.lock().unwrap()[0].iter().any(|name| name == "task_delegate"));
+    assert!(
+        fixture.shown.lock().unwrap()[0]
+            .iter()
+            .any(|name| name == "task_delegate")
+    );
     assert!(system_of(&app).contains("Especialistas disponibles en HiveDB"));
 }
 
@@ -14255,12 +14617,18 @@ fn a_specialist_without_any_of_its_tools_is_not_offered() {
     let (app, _home, _folder) = helped_app();
     let offered = || {
         let config: Value = serde_json::from_str(&app.selection().unwrap().engine_config).unwrap();
-        config["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "task_delegate")
+        config["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "task_delegate")
     };
     assert!(offered());
     let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
     row["tool_allowlist_json"] = json!("[\"api_request\"]");
-    app.db.col_put("agents", "w1", &row, PutOptions::default()).unwrap();
+    app.db
+        .col_put("agents", "w1", &row, PutOptions::default())
+        .unwrap();
     assert!(!offered());
     assert!(system_of(&app).contains("no hay especialistas"));
 }
@@ -14272,7 +14640,10 @@ async fn sums_are_made_by_tools_that_are_at_hand_or_come_with_files_and_document
     let steps = vec![
         ("calculate", json!({"expressions":["0.1+0.2"]})),
         ("search_knowledge", json!({"query":"excel"})),
-        ("fs_query_table", json!({"files":["v.csv"],"group_by":["zona"],"totals":[{"op":"sum","column":"n"}]})),
+        (
+            "fs_query_table",
+            json!({"files":["v.csv"],"group_by":["zona"],"totals":[{"op":"sum","column":"n"}]}),
+        ),
     ];
     let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
     result.unwrap();
@@ -14281,26 +14652,50 @@ async fn sums_are_made_by_tools_that_are_at_hand_or_come_with_files_and_document
     let has = |i: usize, tool: &str| shown[i].iter().any(|name| name == tool);
     assert!(has(0, "calculate") && !has(0, "fs_query_table"));
     assert!(has(2, "fs_query_table") && has(2, "fs_extract_text") && has(2, "office_write_xlsx"));
-    assert!(seen[1].contains("0.3") && seen[3].contains("3.75"), "{}", seen[3]);
+    assert!(
+        seen[1].contains("0.3") && seen[3].contains("3.75"),
+        "{}",
+        seen[3]
+    );
     // A specialist that may read files may add them up.
     let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
     row["tool_allowlist_json"] = json!("[\"fs_read\"]");
-    app.db.col_put("agents", "w1", &row, PutOptions::default()).unwrap();
+    app.db
+        .col_put("agents", "w1", &row, PutOptions::default())
+        .unwrap();
     let user = app.selection().unwrap().user;
-    let config: Value = serde_json::from_str(&app.selection_for_user_agent(&user, "w1").unwrap().engine_config).unwrap();
-    let names: Vec<&str> = config["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, ["fs_read", "fs_query_table", "fs_extract_text", "calculate"]);
+    let config: Value = serde_json::from_str(
+        &app.selection_for_user_agent(&user, "w1")
+            .unwrap()
+            .engine_config,
+    )
+    .unwrap();
+    let names: Vec<&str> = config["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["fs_read", "fs_query_table", "fs_extract_text", "calculate"]
+    );
 }
 
 #[test]
 fn the_coordinator_gets_the_current_instructions_unless_the_person_wrote_theirs() {
     let (app, _home, _folder) = helped_app();
-    let id = app.selection().unwrap().agent["id"].as_str().unwrap().to_owned();
+    let id = app.selection().unwrap().agent["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let prompt = |text: Option<&str>| {
         let mut row = app.db.col_get("agents", &id).unwrap().unwrap().doc;
         if let Some(text) = text {
             row["system_prompt"] = json!(text);
-            app.db.col_put("agents", &id, &row, PutOptions::default()).unwrap();
+            app.db
+                .col_put("agents", &id, &row, PutOptions::default())
+                .unwrap();
             crate::coordinator::update_prompts(&app).unwrap();
             row = app.db.col_get("agents", &id).unwrap().unwrap().doc;
         }
@@ -14328,5 +14723,69 @@ async fn a_saved_note_is_in_front_of_the_model_on_later_turns_of_that_conversati
     assert_eq!(notes["notes"][0]["value"], "girasol-7");
 }
 fn conversation_of(app: &Arc<App>) -> String {
-    call(app, Some(&app.token), "POST", "/api/conversations", json!({})).1["conversation"]["id"].as_str().unwrap().to_owned()
+    call(
+        app,
+        Some(&app.token),
+        "POST",
+        "/api/conversations",
+        json!({}),
+    )
+    .1["conversation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn without_a_password_only_this_computer_is_served() {
+    let home = tempfile::tempdir().unwrap();
+    seed(home.path(), "http://127.0.0.1:9/v1");
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    let ask = |head: &str| {
+        let (app, raw) = (app.clone(), format!("GET {head}\r\n\r\n"));
+        async move {
+            let (mut client, server) = tokio::io::duplex(65536);
+            let task = tokio::spawn(async move { connection(app, server).await.unwrap() });
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).await.unwrap();
+            task.await.unwrap();
+            reply[9..12].to_owned()
+        }
+    };
+    for (head, expected) in [
+        ("/api/users HTTP/1.1\r\nHost: 127.0.0.1:18790", "200"),
+        ("/api/users HTTP/1.1\r\nHost: LocalHost:18790", "200"),
+        ("/api/users HTTP/1.1\r\nHost: [::1]:18790", "200"),
+        ("/api/users HTTP/1.1", "200"),
+        ("/api/users HTTP/1.1\r\nHost: evil.example:18790", "403"),
+        ("/api/users HTTP/1.1\r\nHost: 127.0.0.1.evil.example", "403"),
+        (
+            "/api/users HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-For: 203.0.113.9",
+            "403",
+        ),
+        ("/health HTTP/1.1\r\nHost: evil.example", "403"),
+        ("/ws?session=u1 HTTP/1.1\r\nHost: evil.example", "403"),
+    ] {
+        assert_eq!(ask(head).await, expected, "{head}");
+    }
+    // The webhooks keep their own protection: refused, but not for where they come from.
+    let webhook = ask("/webhook/whatsapp/none HTTP/1.1\r\nHost: tunnel.example").await;
+    assert_ne!(webhook, "403");
+    // With a password it is the token that protects, whatever name a proxy uses.
+    let mut user = app.db.col_get("users", "u1").unwrap().unwrap().doc;
+    user["email"] = json!("ana@example.com");
+    user["password_hash"] = json!("fixture");
+    app.db
+        .col_put("users", "u1", &user, PutOptions::default())
+        .unwrap();
+    assert_eq!(
+        ask("/api/users HTTP/1.1\r\nHost: hive.example").await,
+        "401"
+    );
+    let token = format!(
+        "/api/users HTTP/1.1\r\nHost: hive.example\r\nAuthorization: Bearer {}",
+        app.token
+    );
+    assert_eq!(ask(&token).await, "200");
 }

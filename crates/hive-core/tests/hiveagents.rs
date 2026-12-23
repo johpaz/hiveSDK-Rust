@@ -116,10 +116,16 @@ async fn wire_a_refused_inference_carries_the_backends_reason() {
             let mut body = vec![0; len];
             socket.read_exact(&mut body).await.unwrap();
             let (status, response) = if step % 2 == 0 {
-                ("200 OK", json!({"loaded":true,"model":{"name":"Qwen.gguf"}}))
+                (
+                    "200 OK",
+                    json!({"loaded":true,"model":{"name":"Qwen.gguf"}}),
+                )
             } else {
                 assert!(header.starts_with("post /v1/chat/completions "));
-                ("400 Bad Request", json!({"error":{"code":400,"message":"tools param requires\n--jinja flag","type":"invalid_request_error"}}))
+                (
+                    "400 Bad Request",
+                    json!({"error":{"code":400,"message":"tools param requires\n--jinja flag","type":"invalid_request_error"}}),
+                )
             };
             let mut response = response.to_string();
             let mut status = status;
@@ -141,20 +147,43 @@ async fn wire_a_refused_inference_carries_the_backends_reason() {
         context: None,
         structured_output: None,
     };
-    let error = provider.start(request.clone(), false).next().await.unwrap_err();
+    let error = provider
+        .start(request.clone(), false)
+        .next()
+        .await
+        .unwrap_err();
     assert!(matches!(error, hive_agent_core::Error::ProviderRefused(_)));
     let error = error.to_string();
     assert!(error.contains("HTTP 400 (the model was loaded without its chat template (jinja), which tool calls need);"), "{error}");
-    assert!(!error.contains("--jinja flag"), "the server's own text is not echoed: {error}");
+    assert!(
+        !error.contains("--jinja flag"),
+        "the server's own text is not echoed: {error}"
+    );
     // ...but the host's own log keeps it, to find out what the server refused.
     let logged = std::fs::read_to_string(&log).unwrap();
     let line: serde_json::Value = serde_json::from_str(logged.lines().last().unwrap()).unwrap();
-    assert_eq!((line["status"].as_u64(), line["model"].as_str(), line["route"].as_str()), (Some(400), Some("Qwen.gguf"), Some("chat/completions")));
-    assert!(line["body"].as_str().unwrap().contains("tools param requires\\n--jinja flag"), "{line}");
+    assert_eq!(
+        (
+            line["status"].as_u64(),
+            line["model"].as_str(),
+            line["route"].as_str()
+        ),
+        (Some(400), Some("Qwen.gguf"), Some("chat/completions"))
+    );
+    assert!(
+        line["body"]
+            .as_str()
+            .unwrap()
+            .contains("tools param requires\\n--jinja flag"),
+        "{line}"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
     let stream = provider.start(request, true);
     let error = loop {
@@ -163,7 +192,10 @@ async fn wire_a_refused_inference_carries_the_backends_reason() {
             Err(error) => break error.to_string(),
         }
     };
-    assert_eq!(error, "PROVIDER_ERROR: provider returned a stream error (the conversation is longer than the context the model was loaded with)");
+    assert_eq!(
+        error,
+        "PROVIDER_ERROR: provider returned a stream error (the conversation is longer than the context the model was loaded with)"
+    );
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(logged.lines().last().unwrap().contains("slot 7"));
     server.await.unwrap();
@@ -205,9 +237,26 @@ async fn wire_preparing_a_model_loads_it_without_asking_it_anything() {
         routes
     });
     let provider = NativeProvider::from_json(&json!({"kind":"hiveagents","base_url":format!("http://127.0.0.1:{port}/v1"),"api_key":"test-only","context_window":32768,"timeout_ms":5000}).to_string()).unwrap();
-    assert!(provider.prepare_model("Qwen.gguf").await.unwrap(), "a managed backend loads it");
+    assert!(
+        provider.prepare_model("Qwen.gguf").await.unwrap(),
+        "a managed backend loads it"
+    );
     let routes = server.await.unwrap();
-    assert_eq!(routes, ["get /api/status http/1.1", "post /api/load http/1.1", "get /api/status http/1.1"]);
-    let plain = NativeProvider::from_json(&json!({"kind":"openai_compatible","base_url":"https://fixture.invalid/v1","api_key":"k"}).to_string()).unwrap();
-    assert!(!plain.prepare_model("gpt").await.unwrap(), "nothing to load elsewhere, and nothing is sent");
+    assert_eq!(
+        routes,
+        [
+            "get /api/status http/1.1",
+            "post /api/load http/1.1",
+            "get /api/status http/1.1"
+        ]
+    );
+    let plain = NativeProvider::from_json(
+        &json!({"kind":"openai_compatible","base_url":"https://fixture.invalid/v1","api_key":"k"})
+            .to_string(),
+    )
+    .unwrap();
+    assert!(
+        !plain.prepare_model("gpt").await.unwrap(),
+        "nothing to load elsewhere, and nothing is sent"
+    );
 }

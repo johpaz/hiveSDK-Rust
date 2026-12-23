@@ -9,7 +9,7 @@ Antes el gateway tenía un único token y actuaba siempre como «el primer usuar
 | El compartido (`HIVE_AUTH_TOKEN` / `.auth_token`) | El primer usuario (propietario) | **Administrador**: todo lo que ya podía, sin cambios |
 | Uno por usuario (`hvu_…`) | Solo ese usuario | Solo su superficie propia (abajo) |
 
-Sin credenciales configuradas (ningún usuario con correo y contraseña) el gateway sigue abierto y actúa como propietario, igual que antes.
+Sin credenciales configuradas (ningún usuario con correo y contraseña) el gateway sigue abierto y actúa como propietario, pero solo para este equipo: una petición con un `Host` que no sea loopback, o que llegue por un proxy (`X-Forwarded-*`), recibe 403, salvo los webhooks y los retornos de OAuth. Para publicarlo tras un proxy hay que configurar antes una contraseña.
 
 **Tokens por usuario** (solo el administrador): `POST /api/users/{id}/token` devuelve `{"token":"hvu_…"}` **una sola vez**; en la base solo se guarda su SHA-256 (`users.api_token_hash`). Emitir otro **sustituye** el anterior; `DELETE /api/users/{id}/token` lo revoca. La comprobación compara el hash de todos los usuarios en tiempo constante y sin cortar en el primero. Ninguna respuesta incluye hashes de tokens ni de contraseñas.
 

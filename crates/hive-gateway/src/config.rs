@@ -542,7 +542,8 @@ impl App {
     /// A specialist as the coordinator sees it, with what it can really do; `None` if none of the tools on its
     /// list exists here, since it could only waste time. Without a list it answers with text.
     fn able_worker(&self, worker: &Value, groups: &[crate::capabilities::Group]) -> Option<Value> {
-        let mut seen = json!({"id":worker["id"],"name":worker["name"],"description":worker["description"]});
+        let mut seen =
+            json!({"id":worker["id"],"name":worker["name"],"description":worker["description"]});
         if worker["source"] != "catalog" && worker["tool_allowlist_json"].is_null() {
             seen["own"] = json!(true);
         }
@@ -563,7 +564,10 @@ impl App {
             .map(|group| group.title)
             .collect();
         // One with a folder of its own, when the coordinator has none.
-        if can.is_empty() && crate::work::folder_for(self, worker).is_some() && (allows("fs_read") || allows("office_read_docx")) {
+        if can.is_empty()
+            && crate::work::folder_for(self, worker).is_some()
+            && (allows("fs_read") || allows("office_read_docx"))
+        {
             can.push("Archivos y documentos de su carpeta");
         }
         seen["can"] = json!(can);
@@ -731,7 +735,11 @@ impl App {
             offered.push(("mcp", format!("Tienes {} herramientas de servidores MCP externos (prefijo mcp_). Úsalas cuando la petición lo requiera. Las que envían, crean, modifican o cancelan algo actúan sobre cuentas reales: antes de usarlas confirma con la persona los datos importantes (destinatario, fechas, contenido) y no repitas una acción cuyo resultado sea incierto.", mcp_tools.len()), mcp_tools));
             let connector_tools = crate::connectors::tool_specs(self);
             if !connector_tools.is_empty() {
-                offered.push(("connectors", crate::connectors::prompt_section(self), connector_tools));
+                offered.push((
+                    "connectors",
+                    crate::connectors::prompt_section(self),
+                    connector_tools,
+                ));
             }
             if let Some(offer) = crate::ocr::offer(self) {
                 offered.push(("ocr", offer.guidance, vec![offer.tool]));
@@ -752,10 +760,18 @@ impl App {
         } else {
             "Trabajas sobre la cuenta de Google que la persona conectó, solo con las herramientas que tienes. Enviar, responder, reenviar, borrar o invitar a otras personas actúa en su cuenta real: la primera llamada devuelve una vista previa (needs_confirmation); no repitas con confirmed=true por tu cuenta. Entrega esa vista previa al agente principal con status=needs_input y repite con confirmed=true solo cuando él indique que la persona aprobó."
         };
-        for (id, prefix) in [("gmail", "gmail_"), ("calendar", "gcal_"), ("drive", "gdrive_")] {
+        for (id, prefix) in [
+            ("gmail", "gmail_"),
+            ("calendar", "gcal_"),
+            ("drive", "gdrive_"),
+        ] {
             let some = google_tools
                 .iter()
-                .filter(|tool| tool["name"].as_str().is_some_and(|name| name.starts_with(prefix)))
+                .filter(|tool| {
+                    tool["name"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with(prefix))
+                })
                 .cloned()
                 .collect();
             offered.push((id, google_guide.into(), some));
@@ -765,8 +781,16 @@ impl App {
         if let Some(offer) = folder.as_deref().and_then(crate::documents::offer) {
             offered.push(("documents", offer.guidance, offer.tools));
         }
-        offered.push(("files", crate::work::FILES_GUIDE.into(), crate::work::file_tools(self, &agent)));
-        offered.push(("web", crate::work::WEB_GUIDE.into(), crate::work::web_tools(self)));
+        offered.push((
+            "files",
+            crate::work::FILES_GUIDE.into(),
+            crate::work::file_tools(self, &agent),
+        ));
+        offered.push((
+            "web",
+            crate::work::WEB_GUIDE.into(),
+            crate::work::web_tools(self),
+        ));
         if coordinator && let Some(offer) = crate::computer::offer(self, model)? {
             offered.push(("computer", offer.guidance, offer.tools));
         }
@@ -774,10 +798,10 @@ impl App {
             offered.push(("browser", offer.guidance, offer.tools));
         }
         let switched_on = |name: &str| -> Result<bool> {
-            Ok(self
-                .db
-                .col_get("tools", name)?
-                .is_none_or(|row| row.doc["enabled"] != false && (row.doc["active"] != false || crate::google::is_tool(name))))
+            Ok(self.db.col_get("tools", name)?.is_none_or(|row| {
+                row.doc["enabled"] != false
+                    && (row.doc["active"] != false || crate::google::is_tool(name))
+            }))
         };
         let mut groups: Vec<crate::capabilities::Group> = vec![];
         for (id, guide, some) in offered {
@@ -786,7 +810,11 @@ impl App {
                 let name = string(&tool, "name")?;
                 // Who may read files may also add them up.
                 let allows = |name: &str| crate::google::agent_allows(&agent, name);
-                if (coordinator || allows(name) || (crate::exact::is_tool(name) && allows("fs_read"))) && switched_on(name)? {
+                if (coordinator
+                    || allows(name)
+                    || (crate::exact::is_tool(name) && allows("fs_read")))
+                    && switched_on(name)?
+                {
                     allowed.push(tool);
                 }
             }
@@ -811,7 +839,8 @@ impl App {
         let delegates = coordinator && !workers.is_empty() && self.delegation_enabled()?;
         // The coordinator works on its own and the specialists are a help it finds or Hive offers when it is
         // stuck, unless the person prefers to delegate always.
-        let backup = delegates && !self.delegates_always()? && crate::capabilities::worth_searching(&groups);
+        let backup =
+            delegates && !self.delegates_always()? && crate::capabilities::worth_searching(&groups);
         if delegates {
             let others = std::mem::take(&mut tools);
             tools.push(json!({"name":"task_delegate","description":"Encarga una tarea a un especialista habilitado y espera su resultado antes de responder al usuario. El especialista usa sus propias herramientas y no ve esta conversación: dale todo lo que necesita.",
@@ -829,15 +858,26 @@ impl App {
             }
             if backup {
                 let guide = crate::capabilities::specialists_guide(&workers);
-                groups.extend(crate::capabilities::Group::new("specialists", guide, &tools));
+                groups.extend(crate::capabilities::Group::new(
+                    "specialists",
+                    guide,
+                    &tools,
+                ));
             }
             tools.extend(others);
         }
         if backup {
             system.push_str("\n\n# CÓMO TRABAJAS AHORA\nEsto manda sobre cualquier otra instrucción acerca de repartir trabajo: haz tú el encargo entero con tus herramientas, que es lo más rápido. No delegues de entrada. Los especialistas son un relevo: para cuando te atasques (Hive te avisará), para partes grandes e independientes en paralelo o cuando la persona los pida.");
-            let own: Vec<&str> = workers.iter().filter(|w| w["own"] == true).filter_map(|w| w["name"].as_str()).collect();
+            let own: Vec<&str> = workers
+                .iter()
+                .filter(|w| w["own"] == true)
+                .filter_map(|w| w["name"].as_str())
+                .collect();
             if !own.is_empty() {
-                system.push_str(&format!(" La persona creó estos, para lo suyo: {}.", own.join(", ")));
+                system.push_str(&format!(
+                    " La persona creó estos, para lo suyo: {}.",
+                    own.join(", ")
+                ));
             }
         } else if delegates {
             system.push_str(&format!("\nEspecialistas disponibles en HiveDB: {}. La persona prefiere que delegues: si uno puede hacer entero el encargo, o una parte independiente, encárgaselo antes de hacerlo tú. Para encargarles algo usa task_delegate con worker_id y task_description. La delegación espera resultados durables. Usa task_delegate_group para encargos independientes en paralelo. Sin comprobaciones, sus resultados no están verificados.", serde_json::to_string(&workers)?));
@@ -881,7 +921,8 @@ impl App {
         }
         if works {
             let calls = engine_policy["max_tool_calls"].as_u64().unwrap_or(0);
-            engine_policy["max_tool_calls"] = json!(calls.saturating_add(u64::from(crate::work::EXTRA_CALLS)));
+            engine_policy["max_tool_calls"] =
+                json!(calls.saturating_add(u64::from(crate::work::EXTRA_CALLS)));
             max_turns = max_turns.saturating_add(crate::work::EXTRA_CALLS);
         }
         if browser {
@@ -890,8 +931,14 @@ impl App {
             engine_policy["max_tool_calls"] = json!(calls.saturating_add(u64::from(extra)));
             // A model without vision is offered the browser without its screenshot: naming a tool the
             // engine doesn't have refuses the whole turn ("image_tools must name tools of this engine").
-            if tools.iter().any(|tool| tool["name"] == "browser_screenshot") {
-                let mut images: Vec<Value> = engine_policy["image_tools"].as_array().cloned().unwrap_or_default();
+            if tools
+                .iter()
+                .any(|tool| tool["name"] == "browser_screenshot")
+            {
+                let mut images: Vec<Value> = engine_policy["image_tools"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
                 images.push(json!("browser_screenshot"));
                 engine_policy["image_tools"] = json!(images);
                 engine_policy["max_tool_images"] = json!(2);
@@ -1043,15 +1090,17 @@ impl App {
                         return Err(E::SessionInterrupted.into());
                     }
                 }
-                Err(E::SessionConfigMismatch) => match stored()?.reconfigure_to(&agent, thread, &to) {
-                    Ok(()) => {}
-                    Err(E::SessionInterrupted) => {
-                        if stored()?.settle_run(&agent, thread).is_err() {
-                            return Err(E::SessionInterrupted.into());
+                Err(E::SessionConfigMismatch) => {
+                    match stored()?.reconfigure_to(&agent, thread, &to) {
+                        Ok(()) => {}
+                        Err(E::SessionInterrupted) => {
+                            if stored()?.settle_run(&agent, thread).is_err() {
+                                return Err(E::SessionInterrupted.into());
+                            }
                         }
+                        Err(error) => return Err(error.into()),
                     }
-                    Err(error) => return Err(error.into()),
-                },
+                }
                 _ => break,
             }
             opened = open();
@@ -1173,7 +1222,9 @@ fn model_context(provider: &Value, model: &Value) -> Option<u64> {
 /// The context window requests to this model must fit in, when it is known.
 pub(crate) fn window_of(db: &HiveDB, provider_id: &str, model_id: &str) -> Result<Option<u64>> {
     let doc = |collection: &str, id: &str| -> Result<Value> {
-        Ok(db.col_get(collection, id)?.map_or(Value::Null, |row| row.doc))
+        Ok(db
+            .col_get(collection, id)?
+            .map_or(Value::Null, |row| row.doc))
     };
     let (provider, model) = (doc("providers", provider_id)?, doc("models", model_id)?);
     Ok(if provider_id == "hiveagents" {

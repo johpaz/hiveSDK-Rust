@@ -2,7 +2,7 @@ THIRD-PARTY NOTICES — Hive SDK Rust
 
 Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.
 This mechanical inventory is not a legal compliance certification. Pending items are listed below.
-Cargo.lock SHA-256: a8b07c0f6aba8f3d0b5e79bab438160a2fe6c84d62f973a452cd3c92a5b98aa2
+Cargo.lock SHA-256: d19354973931f67847062a9f8efe9e10278a18c31762ae4e868e666f9bcc5f74
 Status: notice_sources_collected
 
 PENDING REVIEW
@@ -50,6 +50,11 @@ arc-swap@1.9.4 — MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2: LICENSE-APACHE
   SHA-256 ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5: LICENSE-MIT
+
+arrayvec@0.7.9 — MIT OR Apache-2.0
+Source: registry+https://github.com/rust-lang/crates.io-index
+  SHA-256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2: LICENSE-APACHE
+  SHA-256 4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871: LICENSE-MIT
 
 async-broadcast@0.7.2 — MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
@@ -949,7 +954,7 @@ Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d: LICENSE-MIT.md
   SHA-256 0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39: LICENSE-ZLIB.md
 
-mio@1.2.4 — MIT
+mio@1.2.6 — MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b: LICENSE
 
@@ -1349,6 +1354,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 ea2879fe94b4b2e6b3c6fb18b3bf265f9ff162637e5e1ac21fabc43d8cf34961: algorithms/LICENSE
   SHA-256 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903: test_data/LICENSE
 
+rust_decimal@1.43.0 — MIT
+Source: registry+https://github.com/rust-lang/crates.io-index
+  SHA-256 f8218253704e32441cafea1b9b3bcb2c6a3c51c5553cd8513d179290202bccb2: LICENSE
+
 rustc-hash@1.1.0 — Apache-2.0/MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2: LICENSE-APACHE
@@ -1711,7 +1720,7 @@ Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 1dd8eca0f83669e75fa119e34fb9e1be9d16e3e9b6368962b8019db6e8ae5f7b: LICENSE-MIT.md
   SHA-256 41ace205715d9f19a3214218cc1c01d57c533e02cd0fef7c8e51a49a7fce5ac5: LICENSE-ZLIB.md
 
-tokio@1.54.1 — MIT
+tokio@1.55.0 — MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552: LICENSE
 
@@ -1972,6 +1981,11 @@ Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383: license-mit
 
 windows-interface@0.59.3 — MIT OR Apache-2.0
+Source: registry+https://github.com/rust-lang/crates.io-index
+  SHA-256 c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b: license-apache-2.0
+  SHA-256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383: license-mit
+
+windows-link@0.101.0 — MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
   SHA-256 c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b: license-apache-2.0
   SHA-256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383: license-mit
@@ -8319,6 +8333,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 DOCUMENT SHA-256 4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f
 ========================================================================
 Copyright (c) 2019 The CryptoCorrosion Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
+DOCUMENT SHA-256 4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871
+========================================================================
+Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -22197,6 +22241,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
+DOCUMENT SHA-256 f8218253704e32441cafea1b9b3bcb2c6a3c51c5553cd8513d179290202bccb2
+========================================================================
+MIT License
+
+Copyright (c) 2016 Paul Mason
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 
 ========================================================================

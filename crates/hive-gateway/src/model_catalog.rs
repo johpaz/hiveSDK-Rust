@@ -999,17 +999,27 @@ mod tests {
     }
     #[test]
     fn a_new_hive_agents_gguf_is_a_language_model_unless_its_name_says_otherwise() {
-        let rows = discovered("hiveagents", &json!({"data":[
+        let rows = discovered(
+            "hiveagents",
+            &json!({"data":[
             {"id":"Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"},
             {"id":"qwen3-tts-1.7b-base-q4_k_m.gguf"},
             {"id":"MiniMax-Music3-vocoder-F32.gguf"},
-            {"id":"local"}]})).unwrap();
+            {"id":"local"}]}),
+        )
+        .unwrap();
         assert_eq!(
-            (rows[0]["model_type"].as_str(), rows[0]["context_window"].as_u64()),
+            (
+                rows[0]["model_type"].as_str(),
+                rows[0]["context_window"].as_u64()
+            ),
             (Some("llm"), Some(crate::config::HIVEAGENTS_DEFAULT_CONTEXT))
         );
         assert_eq!(rows[1]["model_type"], "tts");
-        assert_eq!(rows[2]["model_type"], "unknown", "a part of a music pipeline is not offered to agents");
+        assert_eq!(
+            rows[2]["model_type"], "unknown",
+            "a part of a music pipeline is not offered to agents"
+        );
         assert_eq!(rows[3]["model_type"], "unknown", "not a GGUF file");
     }
 }

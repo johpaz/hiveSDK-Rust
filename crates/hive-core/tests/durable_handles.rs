@@ -213,9 +213,18 @@ fn a_refused_model_call_frees_the_conversation_unless_a_tool_was_claimed() {
     let after: Value = serde_json::from_str(&abandon(&frame).unwrap()).unwrap();
     assert_eq!(after["action"]["type"], "complete");
     // What was committed stays, here and after opening the session again; the next message goes through.
-    assert_eq!(call(&h, json!({"op":"messages"})).as_array().unwrap().len(), 2);
+    assert_eq!(
+        call(&h, json!({"op":"messages"})).as_array().unwrap().len(),
+        2
+    );
     let again = open(&store, false);
-    assert_eq!(call(&again, json!({"op":"messages"})).as_array().unwrap().len(), 2);
+    assert_eq!(
+        call(&again, json!({"op":"messages"}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     drop(again);
     call(&h, json!({"op":"begin_run","prompt":"Next"}));
     let frame = call(&h, json!({"op":"claim"}));
@@ -288,14 +297,18 @@ fn a_failed_turn_is_closed_with_what_it_did_unless_a_tool_was_half_done() {
     settle().unwrap();
     let again = open(&store, false);
     assert_eq!(
-        call(&again, json!({"op":"messages"})).as_array().unwrap().len(),
+        call(&again, json!({"op":"messages"}))
+            .as_array()
+            .unwrap()
+            .len(),
         4
     );
     call(&again, json!({"op":"begin_run","prompt":"Still here"}));
 }
 
 #[test]
-fn a_conversation_moves_to_a_new_configuration_with_its_messages_but_never_in_the_middle_of_a_turn() {
+fn a_conversation_moves_to_a_new_configuration_with_its_messages_but_never_in_the_middle_of_a_turn()
+{
     let dir = tempfile::tempdir().unwrap();
     let store = shared(dir.path());
     let h = open(&store, false);
@@ -303,18 +316,31 @@ fn a_conversation_moves_to_a_new_configuration_with_its_messages_but_never_in_th
         {"name":"write","description":"w","parameters":{"type":"object"}}]})
     .to_string();
     call(&h, json!({"op":"begin_run","prompt":"Hello"}));
-    assert!(matches!(h.reconfigure(&other), Err(Error::SessionInterrupted)));
+    assert!(matches!(
+        h.reconfigure(&other),
+        Err(Error::SessionInterrupted)
+    ));
     let frame = call(&h, json!({"op":"claim"}));
-    advance(&h, &frame, json!({"content":"Hi","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1}}));
+    advance(
+        &h,
+        &frame,
+        json!({"content":"Hi","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1}}),
+    );
     call(&h, json!({"op":"commit"}));
     h.reconfigure(&other).unwrap();
     h.reconfigure(&other).unwrap();
     let messages = call(&h, json!({"op":"messages"}));
-    let said: Vec<_> = messages.as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap()).collect();
+    let said: Vec<_> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
     assert_eq!(said, ["New rules", "Hello", "Hi"]);
     drop(h);
     // It is what is stored: the old configuration no longer opens it and the new one does.
-    let again = DurableEngineHandle::open(store.clone(), "a".into(), "s".into(), &other, false).unwrap();
+    let again =
+        DurableEngineHandle::open(store.clone(), "a".into(), "s".into(), &other, false).unwrap();
     let frame = call(&again, json!({"op":"begin_run","prompt":"Go on"}));
     assert_eq!(frame["action"]["request"]["model"], "another");
     assert_eq!(frame["action"]["request"]["tools"][0]["name"], "write");

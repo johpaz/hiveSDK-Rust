@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## Crates hive-agent-core 0.1.4 and hive-gateway-rust 0.1.5 (2026-12-23)
+
+## npm and Python 0.1.3 (2026-12-23)
+
+### Security
+
+- **Tool policy: paths are compared as the tools resolve them.** A `deny` or `ask` rule about `secret/` could be dodged with `./secret/k`. It now also covers `fs_grep` searches that start above the path. See `docs/policy.md`.
+- **Gateway without a password: only this computer is served.** Requests with a non-loopback `Host` or through a proxy get a 403 (DNS rebinding); webhooks and OAuth callbacks are not affected. Set a password before publishing it behind a proxy.
+
+### Fixed
+
+- **The gateway no longer exits when it cannot accept a connection** (for example, with no file descriptors left), and serves at most 512 at once.
+- **`fs_write`, `fs_edit` and the other tools that replace files keep their permissions** (Unix).
+- **`command_run` keeps the output already read** when a descendant holds the pipes open; before, it came back empty. On Unix, a timeout or cancellation ends the program's whole process group.
+
+## npm and Python 0.1.2 (2026-12-23)
+
+- **Engine 0.1.3.** The packages carry `hive-agent-core` 0.1.3; its changes are in the next section. The gateway binaries attached to this release are `hive-gateway-rust` 0.1.4.
+- **Third-party notices** brought up to date with the new dependencies.
+
+## Crates hive-agent-core 0.1.3 and hive-gateway-rust 0.1.4 (2026-12-23)
+
+**When upgrading from 0.1.2:** `ToolsConfig` has a new `browser` field and `ComputerPolicy` a new `screen` field, so code that builds them listing every field must add them. `ScriptedDesktop` (test desktop) replaces `size` and `screenshot` with `monitors` and `capture`. `hive-gateway-rust` 0.1.3 compiles unchanged with this engine.
+
 ### Agents that find their tools, and specialists as a relay
 
 See `docs/gateway-agents.md`.

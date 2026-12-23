@@ -2,7 +2,12 @@ use super::{Inner, fs::resolve, invalid};
 use crate::{Error, Result, provider::CancellationToken};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, process::Stdio, time::Duration};
+use std::{
+    collections::BTreeMap,
+    process::Stdio,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -55,18 +60,42 @@ impl CommandPolicy {
     }
 }
 
+/// The child leads its own process group, so what it started can be ended with it.
+/// Armed until the child has been waited for: its id cannot have been reused before that.
+#[cfg(unix)]
+struct Group(Option<i32>);
+#[cfg(unix)]
+impl Group {
+    fn kill(&mut self) {
+        if let Some(id) = self.0.take().filter(|id| *id > 1) {
+            // SAFETY: plain system call without pointers; the group is the one created above.
+            unsafe { libc::kill(-id, libc::SIGKILL) };
+        }
+    }
+}
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// What a pipe has given so far and whether some was left out. Shared, so that it survives a
+/// reader that has to be abandoned.
+type Captured = Arc<Mutex<(Vec<u8>, bool)>>;
+
 /// Keep draining after the cap so a chatty child never blocks on a full pipe.
-async fn capped(mut stream: impl AsyncRead + Unpin, max: usize) -> (Vec<u8>, bool) {
-    let (mut kept, mut truncated, mut buffer) = (Vec::new(), false, [0u8; 8192]);
+async fn capped(mut stream: impl AsyncRead + Unpin, max: usize, captured: Captured) {
+    let mut buffer = [0u8; 8192];
     while let Ok(read) = stream.read(&mut buffer).await {
         if read == 0 {
             break;
         }
-        let room = max.saturating_sub(kept.len());
-        truncated |= read > room;
-        kept.extend_from_slice(&buffer[..read.min(room)]);
+        let mut captured = captured.lock().unwrap_or_else(PoisonError::into_inner);
+        let room = max.saturating_sub(captured.0.len());
+        captured.1 |= read > room;
+        captured.0.extend_from_slice(&buffer[..read.min(room)]);
     }
-    (kept, truncated)
 }
 
 pub(super) async fn run(
@@ -117,9 +146,13 @@ pub(super) async fn run(
     {
         command.env("PATH", path);
     }
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .spawn()
         .map_err(|error| Error::State(format!("could not start program: {}", error.kind())))?;
+    #[cfg(unix)]
+    let mut group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
     let _input = if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let text = text.to_owned();
         Some(PipeTask(tokio::spawn(async move {
@@ -129,13 +162,16 @@ pub(super) async fn run(
         None
     };
     let max = inner.max_output;
+    let (stdout, stderr) = (Captured::default(), Captured::default());
     let out = PipeTask(tokio::spawn(capped(
         child.stdout.take().expect("piped stdout"),
         max,
+        stdout.clone(),
     )));
     let err = PipeTask(tokio::spawn(capped(
         child.stderr.take().expect("piped stderr"),
         max,
+        stderr.clone(),
     )));
 
     let outcome = tokio::select! {
@@ -145,29 +181,36 @@ pub(super) async fn run(
     };
     let (exit_code, timed_out) = match outcome {
         None => {
+            #[cfg(unix)]
+            group.kill();
             let _ = child.kill().await;
             return Err(Error::Cancelled);
         }
-        Some(Ok(status)) => (
-            status
-                .map_err(|e| Error::State(format!("wait failed: {}", e.kind())))?
-                .code(),
-            false,
-        ),
+        Some(Ok(status)) => {
+            // It ended by itself: what it left running in the background is its own business.
+            #[cfg(unix)]
+            {
+                group.0 = None;
+            }
+            let status = status.map_err(|e| Error::State(format!("wait failed: {}", e.kind())))?;
+            (status.code(), false)
+        }
         Some(Err(_)) => {
+            #[cfg(unix)]
+            group.kill();
             let _ = child.kill().await;
             (None, true)
         }
     };
-    // A grandchild holding the pipes must not hang the tool after the kill.
-    let drain = |mut handle: PipeTask<(Vec<u8>, bool)>| async move {
-        tokio::time::timeout(Duration::from_secs(2), &mut handle.0)
-            .await
-            .ok()
-            .and_then(|joined| joined.ok())
-            .unwrap_or_else(|| (Vec::new(), true))
+    // A descendant holding the pipes must not hang the tool; what was read until then is kept.
+    let drain = |mut handle: PipeTask<()>, captured: Captured| async move {
+        let ended = tokio::time::timeout(Duration::from_secs(2), &mut handle.0).await;
+        let mut captured = captured.lock().unwrap_or_else(PoisonError::into_inner);
+        let (bytes, cut) = std::mem::take(&mut *captured);
+        (bytes, cut || !matches!(ended, Ok(Ok(()))))
     };
-    let ((stdout, out_cut), (stderr, err_cut)) = (drain(out).await, drain(err).await);
+    let ((stdout, out_cut), (stderr, err_cut)) =
+        tokio::join!(drain(out, stdout), drain(err, stderr));
     Ok(json!({
         "exit_code":exit_code,"timed_out":timed_out,
         "stdout":String::from_utf8_lossy(&stdout),"stderr":String::from_utf8_lossy(&stderr),

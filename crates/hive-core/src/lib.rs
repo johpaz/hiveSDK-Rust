@@ -947,8 +947,7 @@ impl Engine {
         for index in shown.iter().take(shown.len().saturating_sub(keep)) {
             let message = &mut self.messages[*index];
             message.attachments.clear();
-            message.content =
-                Some(TOOL_IMAGE_GONE.into());
+            message.content = Some(TOOL_IMAGE_GONE.into());
         }
     }
 

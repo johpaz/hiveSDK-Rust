@@ -17,7 +17,9 @@ use std::sync::{Arc, Mutex};
 
 /// One command to the conversation. It writes to disk: on a busy async server use `spawn_blocking`.
 fn send(conversation: &DurableEngineHandle, command: Value) -> Result<Value, Error> {
-    Ok(serde_json::from_str(&conversation.dispatch(&command.to_string())?)?)
+    Ok(serde_json::from_str(
+        &conversation.dispatch(&command.to_string())?,
+    )?)
 }
 
 fn run_tool(name: &str, _arguments: &Value) -> Value {
@@ -45,15 +47,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .to_string();
 
     // One store per folder and process, shared by all its conversations.
-    let store = Arc::new(Mutex::new(Some(SessionStore::open(&folder, "my-company".into())?)));
+    let store = Arc::new(Mutex::new(Some(SessionStore::open(
+        &folder,
+        "my-company".into(),
+    )?)));
     let open = || {
-        DurableEngineHandle::open(store.clone(), "assistant".into(), "conversation-1".into(), &settings, false)
+        DurableEngineHandle::open(
+            store.clone(),
+            "assistant".into(),
+            "conversation-1".into(),
+            &settings,
+            false,
+        )
     };
     let conversation = match open() {
         // The model, the prompt or the tools changed since last time: keep the messages, use the new ones.
         Err(Error::SessionConfigMismatch) => {
             let guard = store.lock().map_err(|_| "store lock")?;
-            guard.as_ref().ok_or("store closed")?.reconfigure_to("assistant", "conversation-1", &settings)?;
+            guard.as_ref().ok_or("store closed")?.reconfigure_to(
+                "assistant",
+                "conversation-1",
+                &settings,
+            )?;
             drop(guard);
             open()?
         }
@@ -86,7 +101,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     _ => unreachable!("claim keeps the action"),
                 };
-                frame = send(&conversation, json!({"op":"advance","execution_id":execution,"outcome":outcome}))?;
+                frame = send(
+                    &conversation,
+                    json!({"op":"advance","execution_id":execution,"outcome":outcome}),
+                )?;
             }
             Action::ToolRejected { .. } => frame = send(&conversation, json!({"op":"reject"}))?,
             Action::Complete { content, .. } => {

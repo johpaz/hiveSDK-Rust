@@ -97,12 +97,17 @@ fn plain(value: Decimal) -> String {
 }
 
 fn evaluate(text: &str) -> Said<Decimal> {
-    let mut parser = Parser { rest: text, depth: 0 };
+    let mut parser = Parser {
+        rest: text,
+        depth: 0,
+    };
     let value = parser.sum()?;
     parser.space();
     match parser.rest.chars().next() {
         None => Ok(value),
-        Some(',') => Err("coma inesperada: usa punto para los decimales y ningún separador de miles".into()),
+        Some(',') => {
+            Err("coma inesperada: usa punto para los decimales y ningún separador de miles".into())
+        }
         Some(other) => Err(format!("no entiendo «{other}»")),
     }
 }
@@ -128,7 +133,11 @@ impl Parser<'_> {
         let mut value = self.product()?;
         while let Some(op) = self.eat(&['+', '-', '−']) {
             let other = self.product()?;
-            let done = if op == '+' { value.checked_add(other) } else { value.checked_sub(other) };
+            let done = if op == '+' {
+                value.checked_add(other)
+            } else {
+                value.checked_sub(other)
+            };
             value = done.ok_or(TOO_BIG)?;
         }
         Ok(value)
@@ -170,16 +179,25 @@ impl Parser<'_> {
     fn atom(&mut self) -> Said<Decimal> {
         if self.eat(&['(']).is_some() {
             let value = self.nested(Self::sum)?;
-            return self.eat(&[')']).map(|_| value).ok_or_else(|| "falta cerrar un paréntesis".into());
+            return self
+                .eat(&[')'])
+                .map(|_| value)
+                .ok_or_else(|| "falta cerrar un paréntesis".into());
         }
         self.space();
-        let end = self.rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(self.rest.len());
+        let end = self
+            .rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(self.rest.len());
         if end > 0 {
             let (number, rest) = self.rest.split_at(end);
             self.rest = rest;
             return Decimal::from_str(number).map_err(|_| format!("«{number}» no es un número"));
         }
-        let end = self.rest.find(|c: char| !c.is_alphabetic()).unwrap_or(self.rest.len());
+        let end = self
+            .rest
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(self.rest.len());
         let (name, rest) = self.rest.split_at(end);
         if name.is_empty() {
             return Err(match self.rest.chars().next() {
@@ -190,7 +208,9 @@ impl Parser<'_> {
         let name = name.to_lowercase();
         self.rest = rest;
         if self.eat(&['(']).is_none() {
-            return Err(format!("no conozco «{name}»: escribe los números, no nombres"));
+            return Err(format!(
+                "no conozco «{name}»: escribe los números, no nombres"
+            ));
         }
         let mut values = vec![];
         if self.eat(&[')']).is_none() {
@@ -229,9 +249,14 @@ fn function(name: &str, values: &[Decimal]) -> Said<Decimal> {
         ("min", _) => values.iter().min().copied().ok_or_else(empty),
         ("max", _) => values.iter().max().copied().ok_or_else(empty),
         ("abs", [value]) => Ok(value.abs()),
-        ("round", [value]) => Ok(value.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)),
+        ("round", [value]) => {
+            Ok(value.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero))
+        }
         ("round", [value, places]) => {
-            let places = u32::try_from(*places).ok().filter(|p| *p <= 20).ok_or("round admite de 0 a 20 decimales")?;
+            let places = u32::try_from(*places)
+                .ok()
+                .filter(|p| *p <= 20)
+                .ok_or("round admite de 0 a 20 decimales")?;
             Ok(value.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
         }
         ("abs" | "round", _) => Err(format!("{name} no lleva esa cantidad de números")),
@@ -242,7 +267,12 @@ fn function(name: &str, values: &[Decimal]) -> Said<Decimal> {
 // ---------------------------------------------------------------- files
 
 /// Runs one of the file tools. `tools` is confined to the agent's folder.
-pub(crate) async fn execute(tools: &NativeTools, name: &str, arguments: Value, cancel: &CancellationToken) -> Value {
+pub(crate) async fn execute(
+    tools: &NativeTools,
+    name: &str,
+    arguments: Value,
+    cancel: &CancellationToken,
+) -> Value {
     let done = if name == EXTRACT {
         extract(tools, &arguments, cancel).await
     } else {
@@ -251,18 +281,46 @@ pub(crate) async fn execute(tools: &NativeTools, name: &str, arguments: Value, c
     done.unwrap_or_else(|error| json!({"ok":false,"error":error}))
 }
 
-async fn run(tools: &NativeTools, name: &str, arguments: Value, cancel: &CancellationToken) -> Said<Value> {
-    tools.execute_tool(name, arguments, cancel).await.map_err(|error| error.to_string())
+async fn run(
+    tools: &NativeTools,
+    name: &str,
+    arguments: Value,
+    cancel: &CancellationToken,
+) -> Said<Value> {
+    tools
+        .execute_tool(name, arguments, cancel)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// The files asked for, in order and once each, with the patterns expanded.
-async fn files(tools: &NativeTools, arguments: &Value, cancel: &CancellationToken) -> Said<Vec<String>> {
+async fn files(
+    tools: &NativeTools,
+    arguments: &Value,
+    cancel: &CancellationToken,
+) -> Said<Vec<String>> {
     let mut all: Vec<String> = vec![];
-    for wanted in arguments["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for wanted in arguments["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         if wanted.contains(['*', '?']) {
-            let found = run(tools, "fs_glob", json!({"pattern":wanted.trim_start_matches("./"),"limit":1000}), cancel).await?;
-            let mut names: Vec<String> =
-                found["matches"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+            let found = run(
+                tools,
+                "fs_glob",
+                json!({"pattern":wanted.trim_start_matches("./"),"limit":1000}),
+                cancel,
+            )
+            .await?;
+            let mut names: Vec<String> = found["matches"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
             if names.is_empty() {
                 return Err(format!("ningún archivo coincide con «{wanted}»"));
             }
@@ -278,7 +336,10 @@ async fn files(tools: &NativeTools, arguments: &Value, cancel: &CancellationToke
     let mut seen = HashSet::new();
     all.retain(|name| seen.insert(name.clone()));
     if all.len() > MAX_FILES {
-        return Err(format!("son {} archivos y el máximo es {MAX_FILES}", all.len()));
+        return Err(format!(
+            "son {} archivos y el máximo es {MAX_FILES}",
+            all.len()
+        ));
     }
     Ok(all)
 }
@@ -287,9 +348,14 @@ async fn read_text(tools: &NativeTools, path: &str, cancel: &CancellationToken) 
     let mut text = String::new();
     let mut offset = 0;
     loop {
-        let part = run(tools, "fs_read", json!({"path":path,"offset":offset,"limit":10_000}), cancel)
-            .await
-            .map_err(|error| format!("{path}: {error}"))?;
+        let part = run(
+            tools,
+            "fs_read",
+            json!({"path":path,"offset":offset,"limit":10_000}),
+            cancel,
+        )
+        .await
+        .map_err(|error| format!("{path}: {error}"))?;
         text.push_str(part["content"].as_str().unwrap_or_default());
         let lines = part["lines"].as_u64().unwrap_or(0);
         offset += lines;
@@ -297,12 +363,18 @@ async fn read_text(tools: &NativeTools, path: &str, cancel: &CancellationToken) 
             return Ok(text);
         }
         if lines < 10_000 {
-            return Err(format!("{path}: el archivo es demasiado grande para leerlo entero"));
+            return Err(format!(
+                "{path}: el archivo es demasiado grande para leerlo entero"
+            ));
         }
     }
 }
 
-async fn extract(tools: &NativeTools, arguments: &Value, cancel: &CancellationToken) -> Said<Value> {
+async fn extract(
+    tools: &NativeTools,
+    arguments: &Value,
+    cancel: &CancellationToken,
+) -> Said<Value> {
     let pattern = arguments["pattern"].as_str().unwrap_or_default();
     let pattern = regex::RegexBuilder::new(pattern)
         .multi_line(true)
@@ -325,7 +397,10 @@ async fn extract(tools: &NativeTools, arguments: &Value, cancel: &CancellationTo
         }
     }
     if taken.is_empty() {
-        return Err("ningún archivo tiene texto que coincida; mira uno con fs_read y ajusta la expresión".into());
+        return Err(
+            "ningún archivo tiene texto que coincida; mira uno con fs_read y ajusta la expresión"
+                .into(),
+        );
     }
     let joined = taken.join(separator);
     if joined.len() > MAX_JOINED {
@@ -392,18 +467,30 @@ fn records(text: &str, separator: char) -> Vec<Vec<String>> {
 
 fn separated(path: &str, text: &str) -> Said<(Vec<String>, Vec<Row>)> {
     let text = text.trim_start_matches('\u{feff}');
-    let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
+    let first = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
     let separator = [';', '\t', ',', '|']
         .into_iter()
         .max_by_key(|c| (first.matches(*c).count(), *c == ';'))
         .filter(|c| first.contains(*c))
         .unwrap_or(',');
     let mut all = records(text, separator).into_iter();
-    let header: Vec<String> = all.next().unwrap_or_default().iter().map(|cell| cell.trim().to_owned()).collect();
+    let header: Vec<String> = all
+        .next()
+        .unwrap_or_default()
+        .iter()
+        .map(|cell| cell.trim().to_owned())
+        .collect();
     let mut rows = vec![];
     for (index, record) in all.enumerate() {
         // More cells than headers: the values would land in the wrong column.
-        if record.len() > header.len() && record[header.len()..].iter().any(|cell| !cell.trim().is_empty()) {
+        if record.len() > header.len()
+            && record[header.len()..]
+                .iter()
+                .any(|cell| !cell.trim().is_empty())
+        {
             return Err(format!(
                 "{path}: la fila {} tiene {} celdas y el encabezado {}; revisa el archivo",
                 index + 2,
@@ -411,7 +498,13 @@ fn separated(path: &str, text: &str) -> Said<(Vec<String>, Vec<Row>)> {
                 header.len()
             ));
         }
-        rows.push(header.iter().cloned().zip(record.into_iter().map(Value::String)).collect());
+        rows.push(
+            header
+                .iter()
+                .cloned()
+                .zip(record.into_iter().map(Value::String))
+                .collect(),
+        );
     }
     Ok((header, rows))
 }
@@ -423,13 +516,23 @@ async fn load(
     notes: &mut Vec<String>,
     cancel: &CancellationToken,
 ) -> Said<(Vec<String>, Vec<Row>)> {
-    let kind = path.rsplit_once('.').map(|(_, end)| end.to_lowercase()).unwrap_or_default();
+    let kind = path
+        .rsplit_once('.')
+        .map(|(_, end)| end.to_lowercase())
+        .unwrap_or_default();
     let objects = |list: &[Value]| -> Said<(Vec<String>, Vec<Row>)> {
         let mut columns: Vec<String> = vec![];
         let mut rows = vec![];
         for item in list {
-            let row = item.as_object().ok_or_else(|| format!("{path}: hace falta una lista de objetos"))?;
-            for key in row.keys().filter(|key| !columns.contains(key)).cloned().collect::<Vec<_>>() {
+            let row = item
+                .as_object()
+                .ok_or_else(|| format!("{path}: hace falta una lista de objetos"))?;
+            for key in row
+                .keys()
+                .filter(|key| !columns.contains(key))
+                .cloned()
+                .collect::<Vec<_>>()
+            {
                 columns.push(key);
             }
             rows.push(row.clone());
@@ -442,20 +545,42 @@ async fn load(
             if let Some(sheet) = sheet {
                 arguments["sheet"] = json!(sheet);
             }
-            let book = run(tools, "office_read_xlsx", arguments, cancel).await.map_err(|error| format!("{path}: {error}"))?;
-            let sheets: Vec<&str> = book["sheets"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            let name = sheet.or_else(|| sheets.first().copied()).unwrap_or_default();
+            let book = run(tools, "office_read_xlsx", arguments, cancel)
+                .await
+                .map_err(|error| format!("{path}: {error}"))?;
+            let sheets: Vec<&str> = book["sheets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let name = sheet
+                .or_else(|| sheets.first().copied())
+                .unwrap_or_default();
             if sheet.is_none() && sheets.len() > 1 {
-                notes.push(format!("{path} tiene varias hojas ({}); se usó «{name}». Pide otra con sheet.", sheets.join(", ")));
+                notes.push(format!(
+                    "{path} tiene varias hojas ({}); se usó «{name}». Pide otra con sheet.",
+                    sheets.join(", ")
+                ));
             }
-            objects(book["data"][name].as_array().ok_or_else(|| format!("{path}: no existe la hoja «{name}»"))?)
+            objects(
+                book["data"][name]
+                    .as_array()
+                    .ok_or_else(|| format!("{path}: no existe la hoja «{name}»"))?,
+            )
         }
         "json" => {
             let value: Value = serde_json::from_str(&read_text(tools, path, cancel).await?)
                 .map_err(|_| format!("{path}: no es un JSON válido"))?;
-            objects(value.as_array().ok_or_else(|| format!("{path}: hace falta una lista de objetos"))?)
+            objects(
+                value
+                    .as_array()
+                    .ok_or_else(|| format!("{path}: hace falta una lista de objetos"))?,
+            )
         }
-        "xls" | "ods" | "pdf" | "docx" | "pptx" => Err(format!("{path}: solo leo tablas CSV, TSV, XLSX o JSON")),
+        "xls" | "ods" | "pdf" | "docx" | "pptx" => {
+            Err(format!("{path}: solo leo tablas CSV, TSV, XLSX o JSON"))
+        }
         _ => separated(path, &read_text(tools, path, cancel).await?),
     }
 }
@@ -466,9 +591,18 @@ fn column(columns: &[String], wanted: &str) -> Said<String> {
     columns
         .iter()
         .find(|name| *name == wanted)
-        .or_else(|| columns.iter().find(|name| name.trim().to_lowercase() == wanted.to_lowercase()))
+        .or_else(|| {
+            columns
+                .iter()
+                .find(|name| name.trim().to_lowercase() == wanted.to_lowercase())
+        })
         .cloned()
-        .ok_or_else(|| format!("no hay columna «{wanted}». Columnas: {}", columns.join(", ")))
+        .ok_or_else(|| {
+            format!(
+                "no hay columna «{wanted}». Columnas: {}",
+                columns.join(", ")
+            )
+        })
 }
 
 /// The digits of an amount: without currency, percent sign or spaces. `None` if it is not an amount.
@@ -484,11 +618,23 @@ fn digits(text: &str) -> Option<String> {
         .map(|c| if c == '−' { '-' } else { c })
         .collect();
     for code in ["EUR", "USD", "COP", "MXN", "GBP"] {
-        kept = kept.trim_start_matches(code).trim_end_matches(code).to_owned();
+        kept = kept
+            .trim_start_matches(code)
+            .trim_end_matches(code)
+            .to_owned();
     }
     let body = kept.trim_start_matches(['-', '+']);
-    (body.chars().any(|c| c.is_ascii_digit()) && body.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',')))
-        .then(|| if negative { format!("-{kept}") } else { kept.clone() })
+    (body.chars().any(|c| c.is_ascii_digit())
+        && body
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',')))
+    .then(|| {
+        if negative {
+            format!("-{kept}")
+        } else {
+            kept.clone()
+        }
+    })
 }
 
 /// How the numbers of a column of a file are written.
@@ -507,10 +653,14 @@ fn style(cells: &[String]) -> Style {
             (Some(dot), Some(comma)) => return Style::Decimal(if dot > comma { '.' } else { ',' }),
             (None, None) => {}
             (dot, comma) => {
-                let (mark, at) = dot.map(|at| ('.', at)).or(comma.map(|at| (',', at))).unwrap_or(('.', 0));
+                let (mark, at) = dot
+                    .map(|at| ('.', at))
+                    .or(comma.map(|at| (',', at)))
+                    .unwrap_or(('.', 0));
                 if cell.matches(mark).count() > 1 {
                     thousands = Some(mark);
-                } else if cell.len() - at - 1 != 3 || cell.trim_start_matches('-').starts_with("0") {
+                } else if cell.len() - at - 1 != 3 || cell.trim_start_matches('-').starts_with("0")
+                {
                     return Style::Decimal(mark);
                 } else {
                     doubtful = Some(mark);
@@ -527,7 +677,9 @@ fn style(cells: &[String]) -> Style {
 
 fn number(text: &str, decimal: char) -> Option<Decimal> {
     let thousands = if decimal == '.' { ',' } else { '.' };
-    let (whole, part) = text.split_once(decimal).map_or((text, None), |(whole, part)| (whole, Some(part)));
+    let (whole, part) = text
+        .split_once(decimal)
+        .map_or((text, None), |(whole, part)| (whole, Some(part)));
     if part.is_some_and(|part| part.contains(['.', ','])) {
         return None;
     }
@@ -535,7 +687,9 @@ fn number(text: &str, decimal: char) -> Option<Decimal> {
     let mut groups = whole.trim_start_matches(['-', '+']).split(thousands);
     let first = groups.next().unwrap_or_default();
     let rest: Vec<&str> = groups.collect();
-    if !rest.is_empty() && (first.is_empty() || first.len() > 3 || rest.iter().any(|group| group.len() != 3)) {
+    if !rest.is_empty()
+        && (first.is_empty() || first.len() > 3 || rest.iter().any(|group| group.len() != 3))
+    {
         return None;
     }
     Decimal::from_str(&match part {
@@ -560,12 +714,22 @@ impl Numbers {
                 cells.entry(*file).or_default().push(text);
             }
         }
-        let styles: Vec<(usize, Style)> = cells.iter().map(|(file, cells)| (*file, style(cells))).collect();
+        let styles: Vec<(usize, Style)> = cells
+            .iter()
+            .map(|(file, cells)| (*file, style(cells)))
+            .collect();
         // A doubtful file is read like the others, if they agree.
-        let mut known: Vec<char> = styles.iter().filter_map(|(file, s)| match s {
-            Style::Decimal(mark) if cells[file].iter().any(|cell| cell.contains(['.', ','])) => Some(*mark),
-            _ => None,
-        }).collect();
+        let mut known: Vec<char> = styles
+            .iter()
+            .filter_map(|(file, s)| match s {
+                Style::Decimal(mark)
+                    if cells[file].iter().any(|cell| cell.contains(['.', ','])) =>
+                {
+                    Some(*mark)
+                }
+                _ => None,
+            })
+            .collect();
         known.sort_unstable();
         known.dedup();
         let mut doubt = None;
@@ -587,7 +751,11 @@ impl Numbers {
             })
             .collect();
         if let Some(mark) = doubt {
-            let (example, read) = if mark == '.' { ("1.234", "1,234 (uno y pico)") } else { ("1,234", "mil doscientos treinta y cuatro") };
+            let (example, read) = if mark == '.' {
+                ("1.234", "1,234 (uno y pico)")
+            } else {
+                ("1,234", "mil doscientos treinta y cuatro")
+            };
             notes.push(format!("DUDOSO: en «{column}» no se sabe si {example} lleva decimales o miles; se leyó como {read}. Si no es así, repite con decimal=«,»."));
         }
         Self { by_file }
@@ -597,16 +765,24 @@ impl Numbers {
         match cell? {
             Value::Number(number) => {
                 let text = number.to_string();
-                Decimal::from_str(&text).or_else(|_| Decimal::from_scientific(&text)).ok()
+                Decimal::from_str(&text)
+                    .or_else(|_| Decimal::from_scientific(&text))
+                    .ok()
             }
-            Value::String(text) => number(&digits(text)?, self.by_file.get(&file).copied().unwrap_or('.')),
+            Value::String(text) => number(
+                &digits(text)?,
+                self.by_file.get(&file).copied().unwrap_or('.'),
+            ),
             _ => None,
         }
     }
 }
 
 fn cells(row: &Row, columns: &[String]) -> Vec<String> {
-    columns.iter().map(|name| row.get(name).map(show).unwrap_or_default()).collect()
+    columns
+        .iter()
+        .map(|name| row.get(name).map(show).unwrap_or_default())
+        .collect()
 }
 
 async fn query(tools: &NativeTools, arguments: &Value, cancel: &CancellationToken) -> Said<Value> {
@@ -615,13 +791,22 @@ async fn query(tools: &NativeTools, arguments: &Value, cancel: &CancellationToke
     let mut table = Table::default();
     let mut first_columns: Vec<String> = vec![];
     for (index, path) in paths.iter().enumerate() {
-        let (columns, rows) = load(tools, path, arguments["sheet"].as_str(), &mut notes, cancel).await?;
+        let (columns, rows) =
+            load(tools, path, arguments["sheet"].as_str(), &mut notes, cancel).await?;
         if index == 0 {
             first_columns.clone_from(&columns);
         } else {
-            let missing: Vec<&str> = first_columns.iter().filter(|c| !columns.contains(c)).map(String::as_str).collect();
+            let missing: Vec<&str> = first_columns
+                .iter()
+                .filter(|c| !columns.contains(c))
+                .map(String::as_str)
+                .collect();
             if !missing.is_empty() {
-                notes.push(format!("{path} no tiene las columnas {} de {}", missing.join(", "), paths[0]));
+                notes.push(format!(
+                    "{path} no tiene las columnas {} de {}",
+                    missing.join(", "),
+                    paths[0]
+                ));
             }
         }
         for name in columns {
@@ -640,12 +825,25 @@ async fn query(tools: &NativeTools, arguments: &Value, cancel: &CancellationToke
         .map_err(|_| "no se pudo calcular".to_owned())?
 }
 
-fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: usize) -> Said<Value> {
+fn compute(
+    mut table: Table,
+    arguments: &Value,
+    mut notes: Vec<String>,
+    files: usize,
+) -> Said<Value> {
     let list = |field: &str| -> Said<Vec<String>> {
-        arguments[field].as_array().into_iter().flatten().filter_map(Value::as_str).map(|name| column(&table.columns, name)).collect()
+        arguments[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|name| column(&table.columns, name))
+            .collect()
     };
     let (unique, group) = (list("unique_by")?, list("group_by")?);
-    let forced = arguments["decimal"].as_str().and_then(|mark| mark.chars().next());
+    let forced = arguments["decimal"]
+        .as_str()
+        .and_then(|mark| mark.chars().next());
     let read = table.rows.len();
 
     // The numbers of each column that needs them, read from every row before any goes away.
@@ -653,15 +851,23 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
     let mut totals: Vec<(String, Option<String>, String)> = vec![];
     for wanted in arguments["totals"].as_array().into_iter().flatten() {
         let op = wanted["op"].as_str().unwrap_or_default().to_owned();
-        let name = match wanted["column"].as_str().filter(|name| !name.trim().is_empty()) {
+        let name = match wanted["column"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+        {
             Some(name) => Some(column(&table.columns, name)?),
             None if op == "count" => None,
             None => return Err(format!("{op} necesita column")),
         };
-        if op != "count" && let Some(name) = &name && !numbers.contains_key(name) {
+        if op != "count"
+            && let Some(name) = &name
+            && !numbers.contains_key(name)
+        {
             numbers.insert(name.clone(), Numbers::of(&table, name, forced, &mut notes));
         }
-        let title = name.as_ref().map_or(op.clone(), |name| format!("{op}({name})"));
+        let title = name
+            .as_ref()
+            .map_or(op.clone(), |name| format!("{op}({name})"));
         totals.push((op, name, title));
     }
     if totals.is_empty() && !group.is_empty() {
@@ -700,22 +906,39 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
     }
 
     for condition in arguments["where"].as_array().into_iter().flatten() {
-        let name = column(&table.columns, condition["column"].as_str().unwrap_or_default())?;
+        let name = column(
+            &table.columns,
+            condition["column"].as_str().unwrap_or_default(),
+        )?;
         let op = condition["op"].as_str().unwrap_or_default();
-        let value = condition["value"].as_str().unwrap_or_default().trim().to_lowercase();
+        let value = condition["value"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
         let orders = matches!(op, "gt" | "gte" | "lt" | "lte");
         if orders && value.is_empty() {
             return Err(format!("{op} necesita value"));
         }
-        let limit = digits(&value).and_then(|text| number(&text, match style(std::slice::from_ref(&text)) {
-            Style::Decimal(mark) => mark,
-            Style::Doubtful(_) => '.',
-        }));
-        let amounts = limit.is_some().then(|| Numbers::of(&table, &name, forced, &mut notes));
+        let limit = digits(&value).and_then(|text| {
+            number(
+                &text,
+                match style(std::slice::from_ref(&text)) {
+                    Style::Decimal(mark) => mark,
+                    Style::Doubtful(_) => '.',
+                },
+            )
+        });
+        let amounts = limit
+            .is_some()
+            .then(|| Numbers::of(&table, &name, forced, &mut notes));
         table.rows.retain(|(file, row)| {
             let cell = row.get(&name);
             let text = cell.map(show).unwrap_or_default().to_lowercase();
-            let both = amounts.as_ref().and_then(|amounts| amounts.get(*file, cell)).zip(limit);
+            let both = amounts
+                .as_ref()
+                .and_then(|amounts| amounts.get(*file, cell))
+                .zip(limit);
             let same = text == value || both.is_some_and(|(cell, limit)| cell == limit);
             // Without numbers, text order: right for ISO dates.
             let order = both.map_or_else(|| text.cmp(&value), |(cell, limit)| cell.cmp(&limit));
@@ -736,7 +959,9 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
     let matching = table.rows.len();
     if !unique.is_empty() {
         let mut seen = HashSet::new();
-        table.rows.retain(|(_, row)| seen.insert(cells(row, &unique)));
+        table
+            .rows
+            .retain(|(_, row)| seen.insert(cells(row, &unique)));
     }
     let used = table.rows.len();
 
@@ -749,10 +974,13 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
         let mut groups: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
         for (index, (_, row)) in table.rows.iter().enumerate() {
             let key = cells(row, &group);
-            groups.entry(key.clone()).or_insert_with(|| {
-                order.push(key);
-                vec![]
-            }).push(index);
+            groups
+                .entry(key.clone())
+                .or_insert_with(|| {
+                    order.push(key);
+                    vec![]
+                })
+                .push(index);
         }
         if group.is_empty() && order.is_empty() {
             order.push(vec![]);
@@ -760,12 +988,20 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
         let mut unread: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for key in order {
             let members = groups.remove(&key).unwrap_or_default();
-            let mut row: Row = group.iter().cloned().zip(key.into_iter().map(Value::String)).collect();
+            let mut row: Row = group
+                .iter()
+                .cloned()
+                .zip(key.into_iter().map(Value::String))
+                .collect();
             for (op, name, title) in &totals {
                 let Some(name) = name.as_ref().filter(|_| op != "count") else {
                     let count = members
                         .iter()
-                        .filter(|i| name.as_ref().is_none_or(|name| !cells(&table.rows[**i].1, std::slice::from_ref(name))[0].is_empty()))
+                        .filter(|i| {
+                            name.as_ref().is_none_or(|name| {
+                                !cells(&table.rows[**i].1, std::slice::from_ref(name))[0].is_empty()
+                            })
+                        })
                         .count();
                     row.insert(title.clone(), json!(count));
                     continue;
@@ -777,7 +1013,11 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
                         Some(value) => values.push(value),
                         None => {
                             let cell = cells.get(name).map(show).unwrap_or_default();
-                            unread.entry(title).or_default().push(if cell.is_empty() { "(vacía)".into() } else { cell });
+                            unread.entry(title).or_default().push(if cell.is_empty() {
+                                "(vacía)".into()
+                            } else {
+                                cell
+                            });
                         }
                     }
                 }
@@ -793,29 +1033,60 @@ fn compute(mut table: Table, arguments: &Value, mut notes: Vec<String>, files: u
             result.push(row);
         }
         for (title, cells) in unread {
-            let some: Vec<String> = cells.iter().take(5).map(|cell| format!("«{}»", cell.chars().take(40).collect::<String>())).collect();
-            notes.push(format!("ATENCIÓN: {title} no incluye {} celdas que no son números: {}", cells.len(), some.join(", ")));
+            let some: Vec<String> = cells
+                .iter()
+                .take(5)
+                .map(|cell| format!("«{}»", cell.chars().take(40).collect::<String>()))
+                .collect();
+            notes.push(format!(
+                "ATENCIÓN: {title} no incluye {} celdas que no son números: {}",
+                cells.len(),
+                some.join(", ")
+            ));
         }
     }
 
-    if let Some(by) = arguments["sort_by"].as_str().filter(|by| !by.trim().is_empty()) {
+    if let Some(by) = arguments["sort_by"]
+        .as_str()
+        .filter(|by| !by.trim().is_empty())
+    {
         let columns: Vec<String> = if totals.is_empty() {
             table.columns.clone()
         } else {
-            group.iter().cloned().chain(totals.iter().map(|total| total.2.clone())).collect()
+            group
+                .iter()
+                .cloned()
+                .chain(totals.iter().map(|total| total.2.clone()))
+                .collect()
         };
         let by = column(&columns, by)?;
-        let view = Table { columns: vec![], rows: result.iter().map(|row| (0, row.clone())).collect() };
+        let view = Table {
+            columns: vec![],
+            rows: result.iter().map(|row| (0, row.clone())).collect(),
+        };
         let amounts = Numbers::of(&view, &by, forced, &mut vec![]);
-        result.sort_by_cached_key(|row| (amounts.get(0, row.get(&by)), row.get(&by).map(show).unwrap_or_default()));
+        result.sort_by_cached_key(|row| {
+            (
+                amounts.get(0, row.get(&by)),
+                row.get(&by).map(show).unwrap_or_default(),
+            )
+        });
         if arguments["descending"] == true {
             result.reverse();
         }
     }
     let count = result.len();
-    let limit = arguments["limit"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(SHOWN_ROWS).min(MAX_SHOWN_ROWS);
+    let limit = arguments["limit"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(SHOWN_ROWS)
+        .min(MAX_SHOWN_ROWS);
     // Totals are not cut unless asked: a missing group would look like one that does not exist.
-    let limit = if totals.is_empty() || !arguments["limit"].is_null() { limit } else { MAX_SHOWN_ROWS };
+    let limit = if totals.is_empty() || !arguments["limit"].is_null() {
+        limit
+    } else {
+        MAX_SHOWN_ROWS
+    };
     result.truncate(limit);
     if count > limit {
         notes.push(format!("se muestran {limit} de {count} filas"));
@@ -860,7 +1131,18 @@ mod tests {
         ] {
             assert_eq!(result(expression).as_deref(), Ok(expected), "{expression}");
         }
-        for wrong in ["1/0", "1.234,56 + 1", "2 +", "(1", "total * 2", "raiz(4)", "1.2.3", "2 3", &"(".repeat(500), "avg()"] {
+        for wrong in [
+            "1/0",
+            "1.234,56 + 1",
+            "2 +",
+            "(1",
+            "total * 2",
+            "raiz(4)",
+            "1.2.3",
+            "2 3",
+            &"(".repeat(500),
+            "avg()",
+        ] {
             assert!(result(wrong).is_err(), "{wrong}");
         }
         assert!(result("99999999999999999999999999 * 99999999999999").is_err());
@@ -871,11 +1153,23 @@ mod tests {
     fn amounts_are_read_as_their_column_writes_them() {
         let read = |cells: &[&str]| -> Vec<Option<String>> {
             let digits: Vec<String> = cells.iter().filter_map(|cell| digits(cell)).collect();
-            let Style::Decimal(mark) = style(&digits) else { return vec![] };
-            digits.iter().map(|text| number(text, mark).map(plain)).collect()
+            let Style::Decimal(mark) = style(&digits) else {
+                return vec![];
+            };
+            digits
+                .iter()
+                .map(|text| number(text, mark).map(plain))
+                .collect()
         };
-        let some = |list: &[&str]| list.iter().map(|text| Some((*text).to_owned())).collect::<Vec<_>>();
-        assert_eq!(read(&["1.234,50 €", "12", "3,5"]), some(&["1234.5", "12", "3.5"]));
+        let some = |list: &[&str]| {
+            list.iter()
+                .map(|text| Some((*text).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read(&["1.234,50 €", "12", "3,5"]),
+            some(&["1234.5", "12", "3.5"])
+        );
         assert_eq!(read(&["$1,234.50", "1,000"]), some(&["1234.5", "1000"]));
         assert_eq!(read(&["1.234.567", "1.234"]), some(&["1234567", "1234"]));
         assert_eq!(read(&["(40.25)", "0.125"]), some(&["-40.25", "0.125"]));
@@ -889,7 +1183,10 @@ mod tests {
         for (name, text) in files {
             std::fs::write(folder.path().join(name), text).unwrap();
         }
-        let tools = NativeTools::from_json(json!({"root":folder.path(),"max_read_bytes":MAX_READ,"office":{}})).unwrap();
+        let tools = NativeTools::from_json(
+            json!({"root":folder.path(),"max_read_bytes":MAX_READ,"office":{}}),
+        )
+        .unwrap();
         (folder, tools)
     }
     async fn ask(tools: &NativeTools, name: &str, arguments: Value) -> Value {
@@ -899,54 +1196,133 @@ mod tests {
     #[tokio::test]
     async fn several_tables_are_filtered_without_repeats_and_totalled_by_group() {
         let (_folder, tools) = folder(&[
-            ("a.csv", "id;zona;importe;estado\n1;Norte;10,50;pagado\n2;Sur;5,25;cancelado\n3;Norte;1.000,10;Pagado\n"),
-            ("b.csv", "id,zona,importe,estado\n1,Norte,10.50,pagado\n4,\"Sur, bajo\",7.25,pagado\n5,Norte,pendiente,pagado\n"),
+            (
+                "a.csv",
+                "id;zona;importe;estado\n1;Norte;10,50;pagado\n2;Sur;5,25;cancelado\n3;Norte;1.000,10;Pagado\n",
+            ),
+            (
+                "b.csv",
+                "id,zona,importe,estado\n1,Norte,10.50,pagado\n4,\"Sur, bajo\",7.25,pagado\n5,Norte,pendiente,pagado\n",
+            ),
         ]);
         let answer = ask(&tools, TABLE, json!({"files":["*.csv"],"where":[{"column":"Estado","op":"eq","value":"pagado"}],
             "unique_by":["id"],"group_by":["zona"],"totals":[{"op":"sum","column":"importe"},{"op":"count"}],"sort_by":"sum(importe)"})).await;
-        assert_eq!(answer["rows"], json!([{"zona":"Sur, bajo","sum(importe)":7.25,"count":1},{"zona":"Norte","sum(importe)":1010.6,"count":3}]), "{answer}");
-        assert_eq!(answer["counted"], json!({"files":2,"rows_read":6,"rows_matching":5,"duplicates_removed":1,"rows_used":4}));
+        assert_eq!(
+            answer["rows"],
+            json!([{"zona":"Sur, bajo","sum(importe)":7.25,"count":1},{"zona":"Norte","sum(importe)":1010.6,"count":3}]),
+            "{answer}"
+        );
+        assert_eq!(
+            answer["counted"],
+            json!({"files":2,"rows_read":6,"rows_matching":5,"duplicates_removed":1,"rows_used":4})
+        );
         let notes = answer["notes"].to_string();
         // The cell that is not a number, and the order written in two ways.
-        assert!(notes.contains("«pendiente»") && notes.contains("datos distintos (1)"), "{notes}");
+        assert!(
+            notes.contains("«pendiente»") && notes.contains("datos distintos (1)"),
+            "{notes}"
+        );
     }
 
     #[tokio::test]
     async fn doubts_and_mistakes_are_said_and_nothing_outside_the_folder_is_read() {
-        let (_folder, tools) = folder(&[("a.csv", "k;n\nx;1.234\ny;2.500\n"), ("roto.csv", "a,b\n1,2,3\n"), ("l.json", "[{\"k\":\"x\",\"n\":0.1},{\"k\":\"x\",\"n\":0.2}]")]);
+        let (_folder, tools) = folder(&[
+            ("a.csv", "k;n\nx;1.234\ny;2.500\n"),
+            ("roto.csv", "a,b\n1,2,3\n"),
+            (
+                "l.json",
+                "[{\"k\":\"x\",\"n\":0.1},{\"k\":\"x\",\"n\":0.2}]",
+            ),
+        ]);
         let sum = |extra: Value| {
             let mut arguments = json!({"files":["a.csv"],"totals":[{"op":"sum","column":"n"}]});
-            arguments.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            arguments
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
             arguments
         };
         let doubtful = ask(&tools, TABLE, sum(json!({}))).await;
-        assert!(doubtful["notes"][0].as_str().unwrap().starts_with("DUDOSO"), "{doubtful}");
+        assert!(
+            doubtful["notes"][0].as_str().unwrap().starts_with("DUDOSO"),
+            "{doubtful}"
+        );
         assert_eq!(doubtful["rows"][0]["sum(n)"], 3.734);
         let sure = ask(&tools, TABLE, sum(json!({"decimal":","}))).await;
-        assert_eq!((&sure["rows"][0]["sum(n)"], &sure["notes"]), (&json!(3734), &Value::Null));
-        assert_eq!(ask(&tools, TABLE, sum(json!({"files":["l.json"]}))).await["rows"][0]["sum(n)"], 0.3);
+        assert_eq!(
+            (&sure["rows"][0]["sum(n)"], &sure["notes"]),
+            (&json!(3734), &Value::Null)
+        );
+        assert_eq!(
+            ask(&tools, TABLE, sum(json!({"files":["l.json"]}))).await["rows"][0]["sum(n)"],
+            0.3
+        );
         let error = |answer: Value| answer["error"].as_str().unwrap_or_default().to_owned();
-        assert!(error(ask(&tools, TABLE, sum(json!({"group_by":["zona"]}))).await).contains("Columnas: k, n"));
-        assert!(error(ask(&tools, TABLE, json!({"files":["roto.csv"]})).await).contains("fila 2 tiene 3 celdas"));
+        assert!(
+            error(ask(&tools, TABLE, sum(json!({"group_by":["zona"]}))).await)
+                .contains("Columnas: k, n")
+        );
+        assert!(
+            error(ask(&tools, TABLE, json!({"files":["roto.csv"]})).await)
+                .contains("fila 2 tiene 3 celdas")
+        );
         assert!(!error(ask(&tools, TABLE, json!({"files":["../a.csv"]})).await).is_empty());
-        assert!(error(ask(&tools, TABLE, json!({"files":["*.txt"]})).await).contains("ningún archivo"));
+        assert!(
+            error(ask(&tools, TABLE, json!({"files":["*.txt"]})).await).contains("ningún archivo")
+        );
         // Greater and lower also for dates.
         let (_folder, tools) = folder(&[("f.csv", "dia,n\n2026-01-31,1\n2026-02-01,2\n")]);
-        let later = ask(&tools, TABLE, json!({"files":["f.csv"],"where":[{"column":"dia","op":"gte","value":"2026-02-01"}]})).await;
+        let later = ask(
+            &tools,
+            TABLE,
+            json!({"files":["f.csv"],"where":[{"column":"dia","op":"gte","value":"2026-02-01"}]}),
+        )
+        .await;
         assert_eq!(later["rows"], json!([{"dia":"2026-02-01","n":"2"}]));
     }
 
     #[tokio::test]
     async fn an_excel_is_read_and_pieces_are_joined_in_the_order_given() {
-        let (_folder, tools) = folder(&[("b.txt", "Letra 1: Q\nsigue"), ("a.txt", "Letra 2: R"), ("c.txt", "nada")]);
+        let (_folder, tools) = folder(&[
+            ("b.txt", "Letra 1: Q\nsigue"),
+            ("a.txt", "Letra 2: R"),
+            ("c.txt", "nada"),
+        ]);
         let sheets = json!({"path":"v.xlsx","sheets":[{"name":"V","data":[{"r":"E","n":1.1},{"r":"E","n":2.2}]},{"name":"Otra","data":[{"r":"E","n":9}]}]});
-        tools.execute_tool("office_write_xlsx", sheets, &CancellationToken::new()).await.unwrap();
-        let answer = ask(&tools, TABLE, json!({"files":["v.xlsx"],"group_by":["r"],"totals":[{"op":"sum","column":"n"}]})).await;
+        tools
+            .execute_tool("office_write_xlsx", sheets, &CancellationToken::new())
+            .await
+            .unwrap();
+        let answer = ask(
+            &tools,
+            TABLE,
+            json!({"files":["v.xlsx"],"group_by":["r"],"totals":[{"op":"sum","column":"n"}]}),
+        )
+        .await;
         assert_eq!(answer["rows"], json!([{"r":"E","sum(n)":3.3}]));
-        assert!(answer["notes"][0].as_str().unwrap().contains("varias hojas"));
-        let joined = ask(&tools, EXTRACT, json!({"files":["b.txt","a.txt","c.txt"],"pattern":"Letra \\d+: (\\w)"})).await;
-        assert_eq!((&joined["joined"], &joined["files_without_match"]), (&json!("QR"), &json!(["c.txt"])));
-        assert_eq!(ask(&tools, EXTRACT, json!({"files":["c.txt"],"pattern":"("})).await["ok"], false);
-        assert_eq!(ask(&tools, EXTRACT, json!({"files":["c.txt"],"pattern":"zzz"})).await["ok"], false);
+        assert!(
+            answer["notes"][0]
+                .as_str()
+                .unwrap()
+                .contains("varias hojas")
+        );
+        let joined = ask(
+            &tools,
+            EXTRACT,
+            json!({"files":["b.txt","a.txt","c.txt"],"pattern":"Letra \\d+: (\\w)"}),
+        )
+        .await;
+        assert_eq!(
+            (&joined["joined"], &joined["files_without_match"]),
+            (&json!("QR"), &json!(["c.txt"]))
+        );
+        assert_eq!(
+            ask(&tools, EXTRACT, json!({"files":["c.txt"],"pattern":"("})).await["ok"],
+            false
+        );
+        assert_eq!(
+            ask(&tools, EXTRACT, json!({"files":["c.txt"],"pattern":"zzz"})).await["ok"],
+            false
+        );
     }
 }

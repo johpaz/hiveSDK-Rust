@@ -23,7 +23,12 @@ pub(crate) fn wire_schema(schema: &Value) -> Value {
 
 /// What llama.cpp would compile into repetitions and regular expressions of a grammar.
 const GRAMMAR_LIMITS: [&str; 6] = [
-    "minLength", "maxLength", "minItems", "maxItems", "pattern", "format",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "pattern",
+    "format",
 ];
 
 /// The same schema without the limits a llama.cpp server compiles into its grammar. It builds one grammar
@@ -154,15 +159,18 @@ mod tests {
             },
             "$defs": {"date": {"type": "string", "x-google-enum-descriptions": ["d"]}}
         });
-        assert_eq!(wire_schema(&schema), json!({
-            "type": "object",
-            "properties": {
-                "x-rate": {"type": "number"},
-                "when": {"type": "string", "description": "the day"},
-                "tags": {"type": "array", "items": {}},
-                "mode": {"enum": ["x-a", "b"], "default": {"$ref": "kept as data"}}
-            }
-        }));
+        assert_eq!(
+            wire_schema(&schema),
+            json!({
+                "type": "object",
+                "properties": {
+                    "x-rate": {"type": "number"},
+                    "when": {"type": "string", "description": "the day"},
+                    "tags": {"type": "array", "items": {}},
+                    "mode": {"enum": ["x-a", "b"], "default": {"$ref": "kept as data"}}
+                }
+            })
+        );
     }
 
     #[test]
@@ -194,13 +202,16 @@ mod tests {
             "tasks":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object",
                 "properties":{"n":{"type":"integer","minimum":1,"maximum":9}}}},
             "either":{"anyOf":[{"type":"string","maxLength":5000},{"type":"null"}],"default":{"maxLength":1}}}});
-        assert_eq!(without_grammar_limits(&schema), json!({
+        assert_eq!(
+            without_grammar_limits(&schema),
+            json!({
             "type":"object","required":["pattern"],"additionalProperties":false,"properties":{
             "pattern":{"type":"string"},
             "format":{"type":"string","enum":["a","b"]},
             "tasks":{"type":"array","items":{"type":"object",
                 "properties":{"n":{"type":"integer","minimum":1,"maximum":9}}}},
-            "either":{"anyOf":[{"type":"string"},{"type":"null"}],"default":{"maxLength":1}}}}));
+            "either":{"anyOf":[{"type":"string"},{"type":"null"}],"default":{"maxLength":1}}}})
+        );
     }
 
     #[test]

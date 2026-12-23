@@ -82,8 +82,9 @@ impl Mac {
 
     pub(super) fn idle_ms(&self) -> Option<u64> {
         // SAFETY: plain values in, a number out; no pointers.
-        let seconds =
-            unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) };
+        let seconds = unsafe {
+            CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT)
+        };
         (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1000.0) as u64)
     }
 
