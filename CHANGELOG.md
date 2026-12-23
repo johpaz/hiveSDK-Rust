@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## npm and Python 0.1.2 (2026-12-23)
+
+- **Engine 0.1.3.** The packages carry `hive-agent-core` 0.1.3; its changes are in the next section. The gateway binaries attached to this release are `hive-gateway-rust` 0.1.4.
+- **Third-party notices** brought up to date with the new dependencies.
+
 ## Crates hive-agent-core 0.1.3 and hive-gateway-rust 0.1.4 (2026-12-23)
 
 **When upgrading from 0.1.2:** `ToolsConfig` has a new `browser` field and `ComputerPolicy` a new `screen` field, so code that builds them listing every field must add them. `ScriptedDesktop` (test desktop) replaces `size` and `screenshot` with `monitors` and `capture`. `hive-gateway-rust` 0.1.3 compiles unchanged with this engine.
