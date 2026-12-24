@@ -393,7 +393,17 @@ async fn provider() -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<
                     body["messages"].as_array().unwrap().last().unwrap()["content"] == "stall";
                 let fail =
                     body["messages"].as_array().unwrap().last().unwrap()["content"] == "fail";
+                let last = body["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+                let again = requests.lock().unwrap().iter().any(|b: &Value| {
+                    b["messages"].as_array().unwrap().last().unwrap()["content"] == last
+                });
                 requests.lock().unwrap().push(body);
+                if last == "down" || (last == "flaky" && !again) {
+                    respond(&mut socket, 503, json!({"error":"fixture"}))
+                        .await
+                        .unwrap();
+                    return;
+                }
                 if fail {
                     respond(&mut socket, 429, json!({"error":"fixture"}))
                         .await
@@ -596,7 +606,32 @@ async fn cancellation_and_provider_failure_are_not_retried() {
             .iter()
             .any(|v| v["error"].as_str().is_some_and(|s| s.contains("HTTP 429")))
     );
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert_eq!(seen.lock().unwrap().len(), 5, "tried three times");
+    // A provider that is down for a moment: tried again, and the person only sees the answer.
+    let other = conversation(&base).await;
+    let events = message(&mut ws, &other, "flaky").await;
+    assert_eq!(
+        events.last().unwrap()["processStatus"],
+        "done",
+        "{events:?}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 7);
+    // Down for longer: said in plain words, without the output limit, and the conversation goes on.
+    let other = conversation(&base).await;
+    let events = message(&mut ws, &other, "down").await;
+    assert!(
+        events.iter().any(|v| v["error"].as_str().is_some_and(|s| s
+            .contains("no está disponible en este momento (HTTP 503)")
+            && !s.contains("max_output_tokens"))),
+        "{events:?}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 10);
+    let events = message(&mut ws, &other, "hola").await;
+    assert_eq!(
+        events.last().unwrap()["processStatus"],
+        "done",
+        "{events:?}"
+    );
     app.shutdown.cancel();
     server.abort();
     provider_task.abort();
@@ -6505,7 +6540,10 @@ async fn failed_specialist_keeps_error_identity_and_does_not_repeat_inference() 
         error.contains("Analista (w1)") && error.contains("HiveAgents") && error.contains("503"),
         "{error}"
     );
-    assert!(error.contains("max_output_tokens=4096"), "{error}");
+    assert!(
+        !error.contains("max_output_tokens"),
+        "the output limit has nothing to do with it: {error}"
+    );
     assert_eq!(
         requests.lock().unwrap().len(),
         2,
@@ -14224,9 +14262,9 @@ impl TurnProvider for FailsFirst {
 #[tokio::test]
 async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable() {
     use hive_agent_core::Error;
-    for failure in [
-        Error::ProviderRefused("HTTP 400".into()),
-        Error::Provider("HTTP 502".into()),
+    for (failure, limit_named) in [
+        (Error::ProviderRefused("HTTP 400".into()), true),
+        (Error::Provider("HTTP 502".into()), false),
     ] {
         let home = tempfile::tempdir().unwrap();
         seed(home.path(), "http://127.0.0.1:9/v1");
@@ -14272,7 +14310,8 @@ async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable()
                 .1
         };
         let error = turn("hola").await.unwrap_err().to_string();
-        assert!(error.starts_with("PROVIDER_ERROR: HTTP"), "{error}");
+        assert!(error.contains("HTTP"), "{error}");
+        assert_eq!(error.contains("max_output_tokens"), limit_named, "{error}");
         let after = history();
         assert_eq!(after["canContinue"], true, "{after}");
         assert!(after["lastFailure"].as_str().unwrap().contains("HTTP"));

@@ -1330,6 +1330,37 @@ struct RunContext {
     groups: Arc<Vec<crate::capabilities::Group>>,
 }
 
+/// What the person reads when the model's provider fails. A provider that is down or asks to slow down is said in
+/// plain words; the output limit is named only when the request itself was refused, where it may be the reason.
+fn provider_failure(app: &App, provider_id: &str, error: &str, max_output_tokens: u64) -> String {
+    let status = error
+        .split_once("HTTP ")
+        .and_then(|(_, rest)| rest.get(..3)?.parse::<u16>().ok());
+    if matches!(status, Some(400 | 413 | 422)) {
+        return format!("{error} (max_output_tokens={max_output_tokens})");
+    }
+    // Only the bare status: HiveAgents already says which model and what to check.
+    if !error.starts_with("PROVIDER_ERROR: HTTP ") {
+        return error.to_owned();
+    }
+    let name = app
+        .db
+        .col_get("providers", provider_id)
+        .ok()
+        .flatten()
+        .and_then(|row| row.doc["name"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| provider_id.to_owned());
+    match status {
+        Some(429) => format!(
+            "{name} no admite más peticiones por ahora (HTTP 429). Espera un poco y vuelve a enviar el mensaje, o elige otro modelo."
+        ),
+        Some(status @ 500..=599) => format!(
+            "{name} no está disponible en este momento (HTTP {status}). Vuelve a enviar el mensaje en un rato o elige otro modelo."
+        ),
+        _ => error.to_owned(),
+    }
+}
+
 /// What the activity line says while a document tool runs, when it worked and when it did not.
 fn document_labels(tool: &str) -> (&'static str, &'static str, &'static str) {
     match tool {
@@ -2213,7 +2244,7 @@ async fn run_loop<P: TurnProvider>(
                                 if matches!(error.downcast_ref(), Some(hive_agent_core::Error::ProviderRefused(_))) {
                                     let _ = dispatch(&handle, json!({"op":"abandon_refused","execution_id":execution_id})).await;
                                 }
-                                return Err(format!("{error} (max_output_tokens={max_output_tokens})").into());
+                                return Err(provider_failure(&app, &context.provider_id, &error.to_string(), max_output_tokens).into());
                             }
                         },
                     };

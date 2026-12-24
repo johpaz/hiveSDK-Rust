@@ -995,6 +995,12 @@ impl App {
         // gets three minutes, including managed backend preparation.
         let mut transport = json!({"kind":kind, "base_url":base, "api_key":transport_key,
             "timeout_ms":180000});
+        if kind != "hiveagents" {
+            // A provider that is down for a moment or asks to slow down (503, 429, or no connection at all) ran
+            // nothing: try twice more before telling the person. HiveAgents looks after its own model loading.
+            transport["resilience"] =
+                json!({"retry":{"max_attempts":3,"base_delay_ms":1000,"max_delay_ms":8000}});
+        }
         if kind == "hiveagents" {
             transport["context_window"] = json!(hiveagents_context(provider, model));
         } else if let Some(context) = model_context(provider, model) {
