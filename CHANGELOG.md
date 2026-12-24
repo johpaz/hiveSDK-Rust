@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gateway: pictures attached in the app's chat are seen.** They were only saved as a file with no reader; now they go to the chat model if it can see, or are described by the channel's vision model (`vision_model_id`), as in the other channels. Up to 5 MB, and with no need for a work folder.
+
 ## Crates hive-agent-core 0.1.5 and hive-gateway-rust 0.1.6 (2026-12-23)
 
 The rules of the relay to a specialist move from the gateway to `hive-agent-core` (`relay`), so that other hosts can use them. The gateway behaves as before.

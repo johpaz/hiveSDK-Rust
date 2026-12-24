@@ -1110,9 +1110,12 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let thread = value["threadId"].as_str().unwrap_or_default().to_owned();
                         let mut prompt = value["content"].as_str().unwrap_or_default().to_owned();
                         // A document attached in the app: saved in the agent's folder, and the agent is told where.
+                        // A picture also goes with the turn, and does not need the folder.
+                        let picture = crate::documents::inline_picture(&value["document"]);
                         if value["document"].is_object() {
                             match crate::documents::receive_inline(&app, &user, &value["document"]).await {
                                 Ok(manifest) => prompt = crate::channels::with_manifest(&manifest, &prompt),
+                                Err(_) if picture.is_some() => if prompt.trim().is_empty() { prompt = "Revisa la imagen adjunta.".into(); },
                                 Err(reason) => { send_thread_error(&output, &reason, Some(&thread)).await; continue; }
                             }
                         }
@@ -1126,7 +1129,11 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let app = app.clone(); let output = output.clone(); let user = user.clone();
                         tokio::spawn(async move {
                             let _guard = ActiveTurn { app: app.clone(), thread:thread.clone() };
-                            if let Err(e) = turn(app, &user, &thread, prompt, output.clone(), turn_cancel).await { send_thread_error(&output,&e.to_string(),Some(&thread)).await; }
+                            if let Some(picture) = picture && let Ok(mut waiting) = app.turn_attachments.lock() { waiting.insert(thread.clone(), vec![picture]); }
+                            let result = turn(app.clone(), &user, &thread, prompt, output.clone(), turn_cancel).await;
+                            // A turn that did not start leaves no picture for the next one.
+                            if let Ok(mut waiting) = app.turn_attachments.lock() { waiting.remove(&thread); }
+                            if let Err(e) = result { send_thread_error(&output,&e.to_string(),Some(&thread)).await; }
                         });
                     }
                     Some("stop") => {

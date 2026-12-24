@@ -185,17 +185,21 @@ fn reader_for(name: &str) -> Option<&'static str> {
 
 /// What the agent reads in place of the file: where it is and how to open it.
 pub(crate) fn manifest(name: &str, mime: &str, saved: &Saved) -> String {
-    let size = if saved.size < 1_048_576 {
-        format!("{} KB", saved.size.div_ceil(1024).max(1))
-    } else {
-        format!("{:.1} MB", saved.size as f64 / 1_048_576.0)
-    };
     let how = match reader_for(&saved.relative) {
         Some(tool) => format!("Para leerlo usa {tool} con esa ruta."),
         None if mime.starts_with("text/") => {
             "Es texto: puedes leerlo con la herramienta de archivos si la tienes.".to_owned()
         }
         None => "Formato sin lector nativo.".to_owned(),
+    };
+    manifest_with(name, mime, saved, &how)
+}
+
+fn manifest_with(name: &str, mime: &str, saved: &Saved, how: &str) -> String {
+    let size = if saved.size < 1_048_576 {
+        format!("{} KB", saved.size.div_ceil(1024).max(1))
+    } else {
+        format!("{:.1} MB", saved.size as f64 / 1_048_576.0)
     };
     format!(
         "[Archivo adjunto: {name} · {mime} · {size}]\nRuta: {}\n{how}",
@@ -306,6 +310,35 @@ pub(crate) async fn folder_for_user(
     .flatten()
 }
 
+/// The picture attached to a message of the app's own chat, as an attachment object for the turn: the model sees it,
+/// or the channel's analyzer describes it, as with the pictures of any other channel. The bytes decide, not the name
+/// or the declared type. `None` when it is not a picture or it is too big for a model.
+pub(crate) fn inline_picture(document: &Value) -> Option<Value> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let data = document["base64"].as_str()?;
+    if data.len() / 4 * 3 > crate::channels::MAX_IMAGE_BYTES + 3 {
+        return None;
+    }
+    let bytes = STANDARD.decode(data).ok()?;
+    if bytes.len() > crate::channels::MAX_IMAGE_BYTES {
+        return None;
+    }
+    let mut picture =
+        json!({"kind":"image","media_type":picture_type(&bytes)?,"data":STANDARD.encode(&bytes)});
+    if let Some(name) = document["fileName"]
+        .as_str()
+        .filter(|n| !n.is_empty() && n.len() <= 128 && !n.chars().any(char::is_control))
+    {
+        picture["name"] = json!(name);
+    }
+    Some(picture)
+}
+
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    hive_agent_core::image::detect_mime(bytes)
+        .filter(|mime| crate::channels::IMAGE_TYPES.contains(mime))
+}
+
 /// A document attached to a message of the app's own chat (`{base64, fileName, mimeType}`): saved in the agent's
 /// folder, and what the agent reads in its place is returned. Or the reason, in words for the person.
 pub(crate) async fn receive_inline(
@@ -340,7 +373,24 @@ pub(crate) async fn receive_inline(
         .map_err(|_| format!("«{name}» llegó dañado."))?;
     let saved = save_incoming(&folder, name, &bytes)
         .map_err(|reason| format!("No pude guardar «{name}»: {reason}."))?;
-    Ok(manifest(name, mime, &saved))
+    Ok(match picture_type(&bytes) {
+        None => manifest(name, mime, &saved),
+        Some(mime) if bytes.len() > crate::channels::MAX_IMAGE_BYTES => manifest_with(
+            name,
+            mime,
+            &saved,
+            &format!(
+                "Es una imagen de más de {} MB: no se puede mirar. Pide una más pequeña si hace falta verla.",
+                crate::channels::MAX_IMAGE_BYTES / 1_048_576
+            ),
+        ),
+        Some(mime) => manifest_with(
+            name,
+            mime,
+            &saved,
+            "Es una imagen y acompaña a este mensaje: no hay que abrirla con herramientas.",
+        ),
+    })
 }
 
 /// Largest file the download route serves: the answer is JSON with the bytes in base64.
