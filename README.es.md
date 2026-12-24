@@ -1,7 +1,7 @@
 # Hive SDK Rust
 
 <!-- release:start -->
-**Publicado:** npm `@johpaz/hive-sdk-rust` 0.1.1 · PyPI `johpaz-hive-sdk-rust` 0.1.1 · crates `hive-agent-core` 0.1.3 y `hive-gateway-rust` 0.1.4 · [Releases](https://github.com/johpaz/hiveSDK-Rust/releases/tag/v0.1.1)
+**Publicado:** npm `@johpaz/hive-sdk-rust` 0.1.1 · PyPI `johpaz-hive-sdk-rust` 0.1.1 · crates `hive-agent-core` 0.1.5 y `hive-gateway-rust` 0.1.6 · [Releases](https://github.com/johpaz/hiveSDK-Rust/releases/tag/v0.1.1)
 <!-- release:end -->
 
 Motor de agentes en Rust con APIs para JavaScript/TypeScript y Python. Proyecto independiente del SDK Bun existente; no modifica `../../hive` ni `../../hive-sdk`.

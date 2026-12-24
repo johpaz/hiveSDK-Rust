@@ -7,10 +7,10 @@ compatibility="${2:?Wheel compatibility tag required}"
 export PATH="/root/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/hive-rustup.sh
-  sh /tmp/hive-rustup.sh -y --profile minimal --default-toolchain 1.100.0
+  sh /tmp/hive-rustup.sh -y --profile minimal --default-toolchain 1.101.0
 fi
-rustup toolchain install 1.100.0 --profile minimal
-rustup default 1.100.0
+rustup toolchain install 1.101.0 --profile minimal
+rustup default 1.101.0
 rustup target add "$target"
 export PYO3_PYTHON=/opt/python/cp310-cp310/bin/python
 if [[ "$target" == *musl ]]; then

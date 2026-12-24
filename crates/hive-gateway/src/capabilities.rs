@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{Result, config::App};
-use hive_agent_core::ModelRequest;
+use hive_agent_core::{ModelRequest, relay::Help};
 use hivedb_core::{HybridQuery, IndexDoc, ScalarFilter};
 use serde_json::{Value, json};
 
@@ -229,19 +229,6 @@ fn together<'a>(groups: &'a [Group], name: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
-/// Where the specialists stand in a turn, when they are a help and not the first choice.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Help {
-    /// To be found by searching, like the rest.
-    Search,
-    /// The person asked for them.
-    Asked,
-    /// The coordinator is stuck, and why.
-    Stuck(&'static str),
-    /// They already took over once.
-    Used,
-}
-
 /// Whether specialists are a help to look for in this turn (and not always at hand, or absent).
 pub(crate) fn helpers(groups: &[Group]) -> Option<&Group> {
     groups.iter().find(|group| group.id == SPECIALISTS)
@@ -249,14 +236,7 @@ pub(crate) fn helpers(groups: &[Group]) -> Option<&Group> {
 
 /// Whether the person asks for a specialist, by that word or by the name of one.
 pub(crate) fn asks_for_help(groups: &[Group], names: &[String], text: &str) -> bool {
-    let text = text.to_lowercase();
-    helpers(groups).is_some()
-        && (["especialista", "specialist", "deleg"]
-            .iter()
-            .any(|word| text.contains(word))
-            || names
-                .iter()
-                .any(|name| name.chars().count() > 4 && text.contains(&name.to_lowercase())))
+    helpers(groups).is_some() && hive_agent_core::relay::asks_for_help(names, text)
 }
 
 fn say(request: &mut ModelRequest, text: &str) {
@@ -299,33 +279,11 @@ pub(crate) fn show(
     if let Some(group) = helpers {
         match help {
             Help::Search => {}
-            Help::Asked => {
-                shown.extend(DELEGATE.map(str::to_owned));
-                say(
-                    request,
-                    &format!(
-                        "# ESPECIALISTAS\nLa persona los menciona: úsalos si es lo que pide.\n{}",
-                        group.guide
-                    ),
-                );
-            }
-            Help::Stuck(why) => {
-                shown.extend(DELEGATE.map(str::to_owned));
-                say(
-                    request,
-                    &format!(
-                        "# TE HAS ATASCADO\nHive ha visto que {why}. No insistas igual. Si con lo que ya tienes puedes acabar bien, acaba. Si no, encarga lo que falta con task_delegate al especialista adecuado: recibe también lo que ya hiciste. Si nadie de la lista puede, explica a la persona qué falta.\n{}",
-                        group.guide
-                    ),
-                );
-            }
-            Help::Used => {
-                shown.retain(|name| !DELEGATE.contains(&name.as_str()));
-                say(
-                    request,
-                    "# RELEVO HECHO\nUn especialista ya trabajó en este encargo y no habrá otro relevo. Si dice que algo ya se envió, reservó, pagó o confirmó, está hecho: no lo hagas otra vez, tampoco para comprobarlo, y usa los datos que entregó. Termina tú solo lo que él diga que falta y, si algo no se pudo, dilo con su motivo. No des por hecho lo que no conste.",
-                );
-            }
+            Help::Asked | Help::Stuck(_) => shown.extend(DELEGATE.map(str::to_owned)),
+            Help::Used => shown.retain(|name| !DELEGATE.contains(&name.as_str())),
+        }
+        if let Some(text) = help.instructions("task_delegate", &group.guide) {
+            say(request, &text);
         }
     }
     request.tools.retain(|tool| {

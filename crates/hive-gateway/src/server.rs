@@ -1,11 +1,11 @@
 //! Bounded local HTTP/1.1 adapter. One request per connection; no browser origins.
-use crate::capabilities::Help;
 use crate::{
     Result,
     activity::{self, Progress},
     config::{self, App},
 };
 use futures_util::{SinkExt, StreamExt};
+use hive_agent_core::relay::Help;
 use hive_agent_core::{
     Action, ModelRequest,
     durable_handle::DurableEngineHandle,
@@ -1110,9 +1110,12 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let thread = value["threadId"].as_str().unwrap_or_default().to_owned();
                         let mut prompt = value["content"].as_str().unwrap_or_default().to_owned();
                         // A document attached in the app: saved in the agent's folder, and the agent is told where.
+                        // A picture also goes with the turn, and does not need the folder.
+                        let picture = crate::documents::inline_picture(&value["document"]);
                         if value["document"].is_object() {
                             match crate::documents::receive_inline(&app, &user, &value["document"]).await {
                                 Ok(manifest) => prompt = crate::channels::with_manifest(&manifest, &prompt),
+                                Err(_) if picture.is_some() => if prompt.trim().is_empty() { prompt = "Revisa la imagen adjunta.".into(); },
                                 Err(reason) => { send_thread_error(&output, &reason, Some(&thread)).await; continue; }
                             }
                         }
@@ -1126,7 +1129,11 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let app = app.clone(); let output = output.clone(); let user = user.clone();
                         tokio::spawn(async move {
                             let _guard = ActiveTurn { app: app.clone(), thread:thread.clone() };
-                            if let Err(e) = turn(app, &user, &thread, prompt, output.clone(), turn_cancel).await { send_thread_error(&output,&e.to_string(),Some(&thread)).await; }
+                            if let Some(picture) = picture && let Ok(mut waiting) = app.turn_attachments.lock() { waiting.insert(thread.clone(), vec![picture]); }
+                            let result = turn(app.clone(), &user, &thread, prompt, output.clone(), turn_cancel).await;
+                            // A turn that did not start leaves no picture for the next one.
+                            if let Ok(mut waiting) = app.turn_attachments.lock() { waiting.remove(&thread); }
+                            if let Err(e) = result { send_thread_error(&output,&e.to_string(),Some(&thread)).await; }
                         });
                     }
                     Some("stop") => {
@@ -1321,6 +1328,37 @@ struct RunContext {
     attachments: Vec<Value>,
     /// What the agent can use, for `search_knowledge`.
     groups: Arc<Vec<crate::capabilities::Group>>,
+}
+
+/// What the person reads when the model's provider fails. A provider that is down or asks to slow down is said in
+/// plain words; the output limit is named only when the request itself was refused, where it may be the reason.
+fn provider_failure(app: &App, provider_id: &str, error: &str, max_output_tokens: u64) -> String {
+    let status = error
+        .split_once("HTTP ")
+        .and_then(|(_, rest)| rest.get(..3)?.parse::<u16>().ok());
+    if matches!(status, Some(400 | 413 | 422)) {
+        return format!("{error} (max_output_tokens={max_output_tokens})");
+    }
+    // Only the bare status: HiveAgents already says which model and what to check.
+    if !error.starts_with("PROVIDER_ERROR: HTTP ") {
+        return error.to_owned();
+    }
+    let name = app
+        .db
+        .col_get("providers", provider_id)
+        .ok()
+        .flatten()
+        .and_then(|row| row.doc["name"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| provider_id.to_owned());
+    match status {
+        Some(429) => format!(
+            "{name} no admite más peticiones por ahora (HTTP 429). Espera un poco y vuelve a enviar el mensaje, o elige otro modelo."
+        ),
+        Some(status @ 500..=599) => format!(
+            "{name} no está disponible en este momento (HTTP {status}). Vuelve a enviar el mensaje en un rato o elige otro modelo."
+        ),
+        _ => error.to_owned(),
+    }
 }
 
 /// What the activity line says while a document tool runs, when it worked and when it did not.
@@ -2085,7 +2123,7 @@ async fn run_loop<P: TurnProvider>(
     // Specialists as a help: when they are offered, and what was done so far for the one that takes over.
     let helpers = context.depth == 0 && crate::capabilities::helpers(&context.groups).is_some();
     let mut help = Help::Search;
-    let mut report = crate::stuck::Report::default();
+    let mut report = hive_agent_core::relay::Report::default();
     if helpers {
         let (host, user) = (app.clone(), context.user.clone());
         let names = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
@@ -2155,28 +2193,24 @@ async fn run_loop<P: TurnProvider>(
                 {
                     report =
                         crate::stuck::read(request.messages.get(*question..).unwrap_or_default());
-                    help = match (help, report.why) {
-                        (Help::Asked, _) => Help::Asked,
-                        _ if report.delegated => Help::Used,
-                        (Help::Search, Some(why)) => {
-                            output
-                                .send(
-                                    progress
-                                        .emit(
-                                            "stuck",
-                                            "tool_result",
-                                            "thinking",
-                                            "running",
-                                            "Atasco detectado: puede pedir relevo a un especialista",
-                                            Some(why.to_owned()),
-                                        )
-                                        .await?,
-                                )
-                                .await?;
-                            Help::Stuck(why)
-                        }
-                        (help, _) => help,
-                    };
+                    let next = help.next(&report);
+                    if let (Help::Search, Help::Stuck(why)) = (help, next) {
+                        output
+                            .send(
+                                progress
+                                    .emit(
+                                        "stuck",
+                                        "tool_result",
+                                        "thinking",
+                                        "running",
+                                        "Atasco detectado: puede pedir relevo a un especialista",
+                                        Some(why.to_owned()),
+                                    )
+                                    .await?,
+                            )
+                            .await?;
+                    }
+                    help = next;
                 }
                 if let Some((question, recalled)) = &turn {
                     crate::turn_context::compile(&mut request, *question, recalled.as_deref());
@@ -2210,7 +2244,7 @@ async fn run_loop<P: TurnProvider>(
                                 if matches!(error.downcast_ref(), Some(hive_agent_core::Error::ProviderRefused(_))) {
                                     let _ = dispatch(&handle, json!({"op":"abandon_refused","execution_id":execution_id})).await;
                                 }
-                                return Err(format!("{error} (max_output_tokens={max_output_tokens})").into());
+                                return Err(provider_failure(&app, &context.provider_id, &error.to_string(), max_output_tokens).into());
                             }
                         },
                     };

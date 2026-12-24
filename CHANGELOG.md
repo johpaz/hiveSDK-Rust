@@ -2,7 +2,20 @@
 
 ## Unreleased
 
+- **Gateway: a provider that is down for a moment is tried again.** With a 503, a 429 or no connection, which ran nothing, the request is repeated up to twice, a few seconds apart (HiveAgents keeps its own handling). If it still fails the person is told in plain words, and the output limit is only named when the request itself was refused.
+- **Gateway: pictures attached in the app's chat are seen.** They were only saved as a file with no reader; now they go to the chat model if it can see, or are described by the channel's vision model (`vision_model_id`), as in the other channels. Up to 5 MB, and with no need for a work folder.
+
+## Crates hive-agent-core 0.1.5 and hive-gateway-rust 0.1.6 (2026-12-23)
+
+The rules of the relay to a specialist move from the gateway to `hive-agent-core` (`relay`), so that other hosts can use them. The gateway behaves as before.
+
+## npm and Python 0.1.4 (2026-12-23)
+
+- **`relayState` (npm).** The rules the gateway uses to let an agent work alone and offer a specialist only when it is stuck, for hosts that delegate by themselves: from the steps of the turn it says whether to show the delegation tool, what to tell the model and what goes with the specialist's task. The gateway behaves as before; the rules now live in `hive-agent-core` (`relay`). See `docs/gateway-agents.md`.
+
 ## Crates hive-agent-core 0.1.4 and hive-gateway-rust 0.1.5 (2026-12-23)
+
+The security changes and fixes listed under npm and Python 0.1.3 below: the tool policy, `fs_*` and `command_run` ones are in `hive-agent-core`; the ones about the gateway are in `hive-gateway-rust`.
 
 ## npm and Python 0.1.3 (2026-12-23)
 

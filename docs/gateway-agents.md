@@ -41,6 +41,8 @@ Lo que la persona o la política no autorizan (`refused`) no cuenta como fallo: 
 
 **El relevo lleva lo ya hecho:** la petición original y los últimos 12 pasos, con su resultado y si salieron bien, fallaron o no se autorizaron. Así el especialista no empieza de cero ni repite un envío.
 
+**En tu propio gateway (npm):** `relayState({ request, steps, specialists, delegateTool })` aplica estas mismas reglas. Devuelve si hay que ofrecer la delegación (`offer`), qué decirle al modelo (`instructions`) y lo que acompaña el encargo (`handoff`). El anfitrión clasifica cada paso y decide cómo delegar. Si el relevo ocurrió en otro turno, pasa `used: true`.
+
 **Si el especialista llega a su límite**, el coordinador recibe el motivo y continúa. Un corte a mitad de una operación sigue siendo incierto y detiene el turno, como explica [Gateway con delegación durable](gateway-durable-delegation.md).
 
 ### Delegar siempre

@@ -46,8 +46,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal --component clippy
-      - run: rustup default 1.100.0
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy
+      - run: rustup default 1.101.0
       - run: cargo build -p hive-agent-core --features computer-use --examples --locked
       - run: cargo clippy -p hive-agent-core --features computer-use --examples --locked -- -D warnings
       - run: cargo test -p hive-agent-core --features computer-use --lib computer --locked
@@ -82,8 +82,8 @@ jobs:
       - name: libdbus (llavero del sistema)
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Rust toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
-      - run: rustup default 1.100.0
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
+      - run: rustup default 1.101.0
       - name: Verify pinned third-party notice inventory
         run: |
           cargo fetch --locked

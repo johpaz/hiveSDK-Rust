@@ -23,6 +23,11 @@ function native() {
   }
   return binding;
 }
+
+/** Whether an agent that works alone needs a specialist now, read from the steps of its turn. No model calls. */
+export function relayState(input) {
+  return JSON.parse(native().relayState(JSON.stringify(input)));
+}
 export class SessionStore {
   #native;
   #active = 0;

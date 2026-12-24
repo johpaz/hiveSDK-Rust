@@ -234,6 +234,12 @@ pub fn evaluate_tool_policy(
         .map_err(|e| napi::Error::from_reason(e.to_string()))
 }
 
+/// Whether an agent that works alone needs a specialist, from the steps of its turn (JSON in and out).
+#[napi]
+pub fn relay_state(input: String) -> napi::Result<String> {
+    hive_agent_core::relay::state_json(&input).map_err(|e| napi::Error::from_reason(e.to_string()))
+}
+
 #[napi]
 pub struct NativeDurableEngine {
     inner: Arc<hive_agent_core::durable_handle::DurableEngineHandle>,

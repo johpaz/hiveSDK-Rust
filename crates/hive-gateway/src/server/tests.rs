@@ -393,7 +393,17 @@ async fn provider() -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<
                     body["messages"].as_array().unwrap().last().unwrap()["content"] == "stall";
                 let fail =
                     body["messages"].as_array().unwrap().last().unwrap()["content"] == "fail";
+                let last = body["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+                let again = requests.lock().unwrap().iter().any(|b: &Value| {
+                    b["messages"].as_array().unwrap().last().unwrap()["content"] == last
+                });
                 requests.lock().unwrap().push(body);
+                if last == "down" || (last == "flaky" && !again) {
+                    respond(&mut socket, 503, json!({"error":"fixture"}))
+                        .await
+                        .unwrap();
+                    return;
+                }
                 if fail {
                     respond(&mut socket, 429, json!({"error":"fixture"}))
                         .await
@@ -596,7 +606,32 @@ async fn cancellation_and_provider_failure_are_not_retried() {
             .iter()
             .any(|v| v["error"].as_str().is_some_and(|s| s.contains("HTTP 429")))
     );
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert_eq!(seen.lock().unwrap().len(), 5, "tried three times");
+    // A provider that is down for a moment: tried again, and the person only sees the answer.
+    let other = conversation(&base).await;
+    let events = message(&mut ws, &other, "flaky").await;
+    assert_eq!(
+        events.last().unwrap()["processStatus"],
+        "done",
+        "{events:?}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 7);
+    // Down for longer: said in plain words, without the output limit, and the conversation goes on.
+    let other = conversation(&base).await;
+    let events = message(&mut ws, &other, "down").await;
+    assert!(
+        events.iter().any(|v| v["error"].as_str().is_some_and(|s| s
+            .contains("no está disponible en este momento (HTTP 503)")
+            && !s.contains("max_output_tokens"))),
+        "{events:?}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 10);
+    let events = message(&mut ws, &other, "hola").await;
+    assert_eq!(
+        events.last().unwrap()["processStatus"],
+        "done",
+        "{events:?}"
+    );
     app.shutdown.cancel();
     server.abort();
     provider_task.abort();
@@ -6505,7 +6540,10 @@ async fn failed_specialist_keeps_error_identity_and_does_not_repeat_inference() 
         error.contains("Analista (w1)") && error.contains("HiveAgents") && error.contains("503"),
         "{error}"
     );
-    assert!(error.contains("max_output_tokens=4096"), "{error}");
+    assert!(
+        !error.contains("max_output_tokens"),
+        "the output limit has nothing to do with it: {error}"
+    );
     assert_eq!(
         requests.lock().unwrap().len(),
         2,
@@ -13648,6 +13686,153 @@ async fn a_document_attached_in_the_apps_chat_is_saved_in_the_agents_folder_and_
     );
 }
 
+#[tokio::test]
+async fn a_picture_attached_in_the_apps_chat_is_seen_or_described_by_the_channels_model() {
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    make_vision(&app, false);
+    for (collection, id, doc) in [
+        (
+            "models",
+            "openrouter/vendor/eye",
+            json!({"id":"openrouter/vendor/eye","provider_id":"openrouter","active":true,"enabled":true,"model_type":"llm","capabilities":["vision"]}),
+        ),
+        (
+            "channels",
+            "webchat",
+            json!({"id":"webchat","type":"webchat","user_id":"u1","enabled":true,"active":true}),
+        ),
+    ] {
+        let version = app
+            .db
+            .col_get(collection, id)
+            .unwrap()
+            .map_or(0, |r| r.version);
+        app.db
+            .col_put(
+                collection,
+                id,
+                &doc,
+                PutOptions {
+                    expected_version: Some(version),
+                },
+            )
+            .unwrap();
+    }
+    config::store_secret(
+        &app,
+        "channel:webchat:config",
+        &json!({"vision_model_id":"openrouter/vendor/eye"}).to_string(),
+    )
+    .unwrap();
+    let (base, server) = serve(app.clone()).await;
+    let mut ws = connect_ws(&base).await;
+    // As the app sends it: with no useful type declared.
+    let send = |thread: &str, words: &str| {
+        Message::Text(json!({"type":"message","threadId":thread,"content":words,
+            "document":{"fileName":"captura.png","mimeType":"application/octet-stream","base64":TINY_PNG}}).to_string())
+    };
+    async fn finish(ws: &mut Client) {
+        loop {
+            let next = frame(ws).await;
+            assert_ne!(next["type"], "error", "{next}");
+            if next["type"] == "process"
+                && next["turnDone"] != false
+                && next["processStatus"] == "done"
+            {
+                return;
+            }
+        }
+    }
+
+    // The chat model cannot see: the channel's model describes it, even with no folder to save it in.
+    let thread = conversation(&base).await;
+    ws.send(send(&thread, "")).await.unwrap();
+    finish(&mut ws).await;
+    let seen = llm_seen.lock().unwrap().clone();
+    assert_eq!(seen[0]["model"], "vendor/eye");
+    assert_eq!(
+        last_user_parts(&seen[0]).1,
+        [format!("data:image/png;base64,{TINY_PNG}")]
+    );
+    let (texts, images) = last_user_parts(&seen[1]);
+    let text = texts.join(" ");
+    assert!(
+        images.is_empty() && text.contains("[Descripción de la imagen «captura.png»"),
+        "{text}"
+    );
+
+    // With a folder it is saved too, and the agent is not sent looking for a reader.
+    set_workspace(&app, &folder.path().canonicalize().unwrap());
+    let before = llm_seen.lock().unwrap().len();
+    let thread = conversation(&base).await;
+    ws.send(send(&thread, "¿qué ves?")).await.unwrap();
+    finish(&mut ws).await;
+    let seen = llm_seen.lock().unwrap().clone();
+    let text = last_user_parts(&seen[before + 1]).0.join(" ");
+    assert!(
+        text.contains("Ruta: adjuntos/")
+            && text.contains("acompaña a este mensaje")
+            && text.contains("[Descripción de la imagen"),
+        "{text}"
+    );
+    assert!(!text.contains("sin lector nativo"), "{text}");
+
+    // A chat model that can see is given the picture itself, and nothing is described.
+    let row = app
+        .db
+        .col_get("models", "openrouter/vendor/model")
+        .unwrap()
+        .unwrap();
+    let mut doc = row.doc.clone();
+    doc["capabilities"] = json!(["vision"]);
+    app.db
+        .col_put(
+            "models",
+            "openrouter/vendor/model",
+            &doc,
+            PutOptions {
+                expected_version: Some(row.version),
+            },
+        )
+        .unwrap();
+    let before = llm_seen.lock().unwrap().len();
+    let thread = conversation(&base).await;
+    ws.send(send(&thread, "¿y ahora?")).await.unwrap();
+    finish(&mut ws).await;
+    let seen = llm_seen.lock().unwrap().clone();
+    assert_eq!(seen[before]["model"], "vendor/model");
+    assert_eq!(
+        last_user_parts(&seen[before]).1,
+        [format!("data:image/png;base64,{TINY_PNG}")]
+    );
+    assert!(app.turn_attachments.lock().unwrap().is_empty());
+    app.shutdown.cancel();
+    server.abort();
+    llm.abort();
+}
+
+#[test]
+fn only_real_pictures_of_a_size_a_model_takes_go_with_the_turn() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let of = |name: &str, bytes: &[u8]| {
+        crate::documents::inline_picture(&json!({"fileName":name,"base64":STANDARD.encode(bytes)}))
+    };
+    let png = STANDARD.decode(TINY_PNG).unwrap();
+    assert_eq!(
+        of("sin-extension", &png).unwrap()["media_type"],
+        "image/png"
+    );
+    assert!(of("falsa.png", b"<html>").is_none());
+    let mut big = png;
+    big.resize(crate::channels::MAX_IMAGE_BYTES + 1, 0);
+    assert!(of("grande.png", &big).is_none());
+    assert!(crate::documents::inline_picture(&Value::Null).is_none());
+}
+
 const JPEG: [u8; 8] = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4];
 
 fn seed_image_model(app: &App, key: bool) {
@@ -14077,9 +14262,9 @@ impl TurnProvider for FailsFirst {
 #[tokio::test]
 async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable() {
     use hive_agent_core::Error;
-    for failure in [
-        Error::ProviderRefused("HTTP 400".into()),
-        Error::Provider("HTTP 502".into()),
+    for (failure, limit_named) in [
+        (Error::ProviderRefused("HTTP 400".into()), true),
+        (Error::Provider("HTTP 502".into()), false),
     ] {
         let home = tempfile::tempdir().unwrap();
         seed(home.path(), "http://127.0.0.1:9/v1");
@@ -14125,7 +14310,8 @@ async fn a_turn_the_provider_fails_says_why_and_leaves_the_conversation_usable()
                 .1
         };
         let error = turn("hola").await.unwrap_err().to_string();
-        assert!(error.starts_with("PROVIDER_ERROR: HTTP"), "{error}");
+        assert!(error.contains("HTTP"), "{error}");
+        assert_eq!(error.contains("max_output_tokens"), limit_named, "{error}");
         let after = history();
         assert_eq!(after["canContinue"], true, "{after}");
         assert!(after["lastFailure"].as_str().unwrap().contains("HTTP"));
