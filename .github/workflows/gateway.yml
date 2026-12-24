@@ -48,8 +48,8 @@ jobs:
           python-version: '3.12'
       - name: Toolchain del anfitrión
         run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
       - name: Avisos de terceros vigentes antes de empaquetar
         run: |
           cargo fetch --locked
@@ -59,7 +59,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work '${{ matrix.container }}' bash -euxc '
             dnf install -y dbus-devel pkgconf-pkg-config
-            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.101.0
             . "$HOME/.cargo/env"
             cargo build --release --locked -p hive-gateway-rust
             ./target/release/hive-gateway-rust --help
