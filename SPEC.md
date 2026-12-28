@@ -80,7 +80,7 @@ Exceeding the local limit also produces `context_limit` and uses the same select
 - One active run per agent. Independent agents may run concurrently; tools in a batch run sequentially.
 - Each turn commits history only on completing or stopping by policy. Protocol/provider/hook errors keep the earlier history and cause no automatic retry.
 - Failures or non-serializable results of tools become `{error:{message}}` feedback. Do not include credentials in the messages of custom exceptions.
-- Duplicate/empty IDs and unknown tools are protocol errors of the batch. Invalid arguments, including values that are not objects, produce per-call feedback before running their callback. A valid earlier tool in a batch may have run before another was rejected.
+- Duplicate/empty IDs and malformed tool names are protocol errors of the batch. A tool the model was not given (`UNKNOWN_TOOL`) and invalid arguments, including values that are not objects, produce per-call feedback before running their callback. A valid earlier tool in a batch may have run before another was rejected.
 - Python runs synchronous callbacks in threads; asynchronous ones stay in the event loop. Their callbacks must respect this semantics. npm runs JS callbacks in the event loop; CPU-heavy work needs the consumer's workers.
 - There are no transactions for external effects and no exactly-once guarantees. HTTP is genuinely cancelled; that does not guarantee the remote provider stops generating or billing. Synchronous callbacks are not forcibly killed. Durable IDs can be used as idempotency keys where supported.
 

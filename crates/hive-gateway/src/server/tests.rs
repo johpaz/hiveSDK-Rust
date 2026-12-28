@@ -14905,6 +14905,45 @@ async fn sums_are_made_by_tools_that_are_at_hand_or_come_with_files_and_document
     );
 }
 
+#[tokio::test]
+async fn a_specialist_can_use_the_sums_it_is_offered_without_ending_the_turn() {
+    let (app, _home, folder) = helped_app();
+    std::fs::write(folder.path().join("v.csv"), "zona;n\nA;1,5\nA;2,25\n").unwrap();
+    let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
+    row["tool_allowlist_json"] = json!("[\"fs_read\"]");
+    app.db
+        .col_put("agents", "w1", &row, PutOptions::default())
+        .unwrap();
+    call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/tools/task_delegate/toggle",
+        json!({"active":true,"mode":"always"}),
+    );
+    let steps = vec![
+        (
+            "task_delegate",
+            json!({"worker_id":"w1","task_description":"Suma v.csv"}),
+        ),
+        ("calculate", json!({"expressions":["0.1+0.2"]})),
+        (
+            "fs_query_table",
+            json!({"files":["v.csv"],"group_by":["zona"],"totals":[{"op":"sum","column":"n"}]}),
+        ),
+        ("not_a_tool", json!({})),
+    ];
+    let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
+    result.unwrap();
+    let seen = fixture.seen.lock().unwrap().clone();
+    assert!(
+        seen[2].contains("0.3") && seen[3].contains("3.75"),
+        "{}",
+        seen[3]
+    );
+    assert!(seen[4].contains("UNKNOWN_TOOL"), "{}", seen[4]);
+}
+
 #[test]
 fn the_coordinator_gets_the_current_instructions_unless_the_person_wrote_theirs() {
     let (app, _home, _folder) = helped_app();

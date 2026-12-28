@@ -286,11 +286,11 @@ fn missing_usage_cannot_silently_bypass_configured_token_limit() {
 }
 
 #[test]
-fn unknown_tools_duplicate_ids_and_wrong_results_are_rejected_atomically() {
+fn invalid_names_duplicate_ids_and_wrong_results_are_rejected_atomically() {
     let mut e = engine(LoopPolicy::default(), 8);
     let before = serde_json::to_value(&e).unwrap();
     let mut reply = call("a");
-    reply.tool_calls[0].name = "unknown".into();
+    reply.tool_calls[0].name = "not a name".into();
     assert!(e.accept_reply(reply).is_err());
     assert_eq!(before, serde_json::to_value(&e).unwrap());
     let mut reply = call("a");
@@ -299,6 +299,23 @@ fn unknown_tools_duplicate_ids_and_wrong_results_are_rejected_atomically() {
     e.accept_reply(call("a")).unwrap();
     assert!(e.accept_tool("wrong", json!(42)).is_err());
     assert!(e.start("Concurrent".into()).is_err());
+}
+
+#[test]
+fn a_tool_the_model_was_not_given_never_runs_and_the_model_may_correct_itself() {
+    let mut e = engine(LoopPolicy::default(), 8);
+    let mut reply = call("a");
+    reply.tool_calls[0].name = "not_loaded".into();
+    e.accept_reply(reply).unwrap();
+    assert!(e.accept_tool("a", json!(42)).is_err());
+    let Action::ToolRejected { result, .. } = e.action() else {
+        panic!("{:?}", e.action());
+    };
+    assert_eq!(result["error"]["code"], "UNKNOWN_TOOL");
+    e.accept_rejection().unwrap();
+    assert!(matches!(e.action(), Action::Model { .. }));
+    e.accept_reply(call("b")).unwrap();
+    assert!(matches!(e.action(), Action::Tool { .. }));
 }
 
 #[test]

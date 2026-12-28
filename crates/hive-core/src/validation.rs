@@ -49,6 +49,22 @@ pub fn compile(schema: &Value) -> Result<Arc<Validator>> {
     Ok(validator)
 }
 
+/// A name every provider accepts back in the conversation, whether or not the tool exists.
+pub(crate) fn tool_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+}
+
+/// What the model reads after calling a tool it was not given.
+pub(crate) fn unknown_tool(tool: &str) -> Value {
+    json!({"error": {
+        "code": "UNKNOWN_TOOL", "tool": tool,
+        "message": "This tool does not exist or is not loaded in this turn; nothing ran. Call only the tools you were given. If one of them finds or loads tools, use it first.",
+    }})
+}
+
 pub fn rejection(tool: &str, schema: &Value, arguments: &Value) -> Result<Option<Value>> {
     let validator = compile(schema)?;
     let mut issues: Vec<Value> = validator

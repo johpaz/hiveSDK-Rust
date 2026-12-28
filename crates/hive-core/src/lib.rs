@@ -738,19 +738,18 @@ impl Engine {
         {
             self.stop(StopReason::ToolCallLimit);
         } else if let Some(call) = self.pending.first() {
-            let tool = self
-                .tools
-                .iter()
-                .find(|tool| tool.name == call.name)
-                .ok_or_else(|| Error::State("pending tool is not registered".into()))?;
-            self.action =
-                match validation::rejection(&call.name, &tool.parameters, &call.arguments)? {
-                    Some(result) => Action::ToolRejected {
-                        call: call.clone(),
-                        result,
-                    },
-                    None => Action::Tool { call: call.clone() },
-                };
+            // A tool the model was not given never runs: it is told so and may correct itself.
+            let rejected = match self.tools.iter().find(|tool| tool.name == call.name) {
+                Some(tool) => validation::rejection(&call.name, &tool.parameters, &call.arguments)?,
+                None => Some(validation::unknown_tool(&call.name)),
+            };
+            self.action = match rejected {
+                Some(result) => Action::ToolRejected {
+                    call: call.clone(),
+                    result,
+                },
+                None => Action::Tool { call: call.clone() },
+            };
         }
         Ok(())
     }
@@ -789,12 +788,9 @@ impl Engine {
         };
         let mut ids = HashSet::new();
         for call in &reply.tool_calls {
-            if call.id.is_empty()
-                || !ids.insert(&call.id)
-                || !self.tools.iter().any(|t| t.name == call.name)
-            {
+            if call.id.is_empty() || !ids.insert(&call.id) || !validation::tool_name(&call.name) {
                 return Err(Error::Input(
-                    "unknown tool or duplicate/empty call ID".into(),
+                    "invalid tool name or duplicate/empty call ID".into(),
                 ));
             }
         }

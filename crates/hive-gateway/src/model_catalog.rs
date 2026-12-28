@@ -54,6 +54,10 @@ fn merge(
 ) -> Result<usize> {
     let mut ops = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let in_use: std::collections::HashSet<String> = config::docs(db, "agents")?
+        .iter()
+        .filter_map(|a| a["model_id"].as_str().map(str::to_owned))
+        .collect();
     for entry in entries {
         let Some(wire) = entry["wire_id"]
             .as_str()
@@ -117,10 +121,16 @@ fn merge(
             doc["synced_at"] = json!(chrono::Utc::now().timestamp_millis());
         }
         if reviewed == "2026-11-13" {
-            // Switched on once, when the reviewed catalog first brings it: switching it off later is respected.
-            if entry["enabled"] == true && doc["catalog_reviewed_at"].is_null() {
-                doc["enabled"] = json!(true);
-                doc["active"] = json!(true);
+            // What a check found (it works, it does not answer) is applied once per check: what the person
+            // switches later is respected, and a model an agent uses is never switched off.
+            if let Some(on) = entry["enabled"].as_bool()
+                && doc["catalog_checked_at"] != entry["checked_at"]
+            {
+                if on || !in_use.contains(&id) {
+                    doc["enabled"] = json!(on);
+                    doc["active"] = json!(on);
+                }
+                doc["catalog_checked_at"] = entry["checked_at"].clone();
             }
             doc["catalog_source_url"] = json!(entry["source_url"].as_str().unwrap_or(source));
             doc["catalog_reviewed_at"] = json!(reviewed);
@@ -164,29 +174,37 @@ pub(crate) fn ensure(db: &HiveDB) -> Result<()> {
             config::string(provider, "source_url")?,
             "2026-11-13",
         )?;
-        if provider["only_these_chat_models"] == true {
-            keep_only_reviewed(db, provider)?;
-        }
+        remove_retired(db, provider)?;
     }
     Ok(())
 }
 
-/// Take a provider's other chat models out of the list, and give the agents that used one of them the model that
-/// stays. Voices and image models are not touched.
-fn keep_only_reviewed(db: &HiveDB, provider: &Value) -> Result<()> {
+/// Whether the reviewed catalog takes this model out of the provider's list: the provider retired it, or it is a chat
+/// model outside a chosen set (`only_these_chat_models`). Voices and image models are not part of such a set.
+fn taken_out(provider: &Value, wire: &str, model: &Value) -> bool {
+    let named = |list: &Value| {
+        list.as_array()
+            .is_some_and(|all| all.iter().any(|w| w == wire))
+    };
+    named(&provider["retired"])
+        || (provider["only_these_chat_models"] == true
+            && is_chat_or_unknown(model)
+            && !provider["models"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|m| m["wire_id"] == wire)))
+}
+
+/// Take those models out of the list, and give the agents that used one of them the provider's main model.
+fn remove_retired(db: &HiveDB, provider: &Value) -> Result<()> {
     let id = config::string(provider, "id")?;
-    let kept: Vec<String> = provider["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| m["wire_id"].as_str().map(|wire| key(id, wire)))
-        .collect();
-    let Some(main) = kept.first() else {
+    let Some(main) = provider["main_model"].as_str().map(|wire| key(id, wire)) else {
         return Ok(());
     };
+    let prefix = key(id, "");
     let mut ops = vec![];
     for row in db.col_scan("models", &hivedb_core::ScanOptions::default())? {
-        if row.doc["provider_id"] == id && !kept.contains(&row.id) && is_chat_or_unknown(&row.doc) {
+        let wire = row.id.strip_prefix(&prefix).unwrap_or(&row.id);
+        if row.doc["provider_id"] == id && taken_out(provider, wire, &row.doc) {
             ops.push(ColOp::Delete {
                 collection: "models".into(),
                 id: row.id,
@@ -342,11 +360,8 @@ fn discovered(provider: &str, value: &Value) -> Result<Vec<Value>> {
                 entry["capabilities"] = json!(["tts", "speech"]);
             }
         }
-        // A provider with a chosen set of chat models: a sync does not bring the others back.
-        if known.is_none()
-            && audited.is_some_and(|p| p["only_these_chat_models"] == true)
-            && is_chat_or_unknown(&entry)
-        {
+        // A sync does not bring back what the reviewed catalog took out.
+        if audited.is_some_and(|p| taken_out(p, wire, &entry)) {
             continue;
         }
         // Mistral declares capabilities as an object; OpenRouter lists the parameters a model supports. Both are
@@ -645,7 +660,6 @@ mod tests {
             Some(1_000_000)
         );
         assert_eq!(window("nvidia/nemotron-3-ultra-550b-a55b"), Some(1_000_000));
-        assert_eq!(window("meta/muse-glimmer-30b"), Some(131_072));
         // Only chat models that were seen calling tools stay in the NVIDIA chat list (image generators are not chat).
         for model in nvidia["models"]
             .as_array()
@@ -1142,5 +1156,66 @@ mod tests {
         let qwen = get("models", QWEN).unwrap();
         assert_eq!(qwen["enabled"], false);
         assert_eq!(qwen["context_window"], 200_000);
+    }
+    #[test]
+    fn a_retired_model_goes_and_one_that_does_not_answer_is_switched_off_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = HiveDB::open(dir.path()).unwrap();
+        let put = |collection: &str, id: &str, doc: Value| {
+            db.col_put(collection, id, &doc, Default::default())
+                .unwrap();
+        };
+        let get = |collection: &str, id: &str| db.col_get(collection, id).unwrap().map(|r| r.doc);
+        let (muse, main) = (
+            "nvidia/meta/muse-glimmer-30b",
+            "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        );
+        let (ultra, bolt) = (
+            "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nvidia/nemotron-3.5-bolt-e4b",
+        );
+        put("providers", "nvidia", json!({"id":"nvidia"}));
+        for id in [muse, ultra, bolt] {
+            put(
+                "models",
+                id,
+                json!({"id":id,"provider_id":"nvidia","model_type":"llm","enabled":true,"active":true}),
+            );
+        }
+        put(
+            "agents",
+            "a",
+            json!({"id":"a","provider_id":"nvidia","model_id":muse}),
+        );
+        put(
+            "agents",
+            "b",
+            json!({"id":"b","provider_id":"nvidia","model_id":bolt}),
+        );
+        ensure(&db).unwrap();
+        assert!(get("models", muse).is_none());
+        assert_eq!(get("agents", "a").unwrap()["model_id"], main);
+        assert_eq!(get("models", ultra).unwrap()["enabled"], false);
+        assert_eq!(
+            get("models", bolt).unwrap()["enabled"],
+            true,
+            "an agent uses it"
+        );
+        assert_eq!(
+            get("models", "nvidia/thinkingmachines/inkling-2-mini").unwrap()["enabled"],
+            true
+        );
+        // The person switches it back on, and it stays so.
+        let mut on = get("models", ultra).unwrap();
+        on["enabled"] = json!(true);
+        put("models", ultra, on);
+        ensure(&db).unwrap();
+        assert_eq!(get("models", ultra).unwrap()["enabled"], true);
+        let rows = discovered(
+            "nvidia",
+            &json!({"data":[{"id":"meta/muse-glimmer-30b"},{"id":"new/model"}]}),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1, "a sync does not bring it back");
     }
 }

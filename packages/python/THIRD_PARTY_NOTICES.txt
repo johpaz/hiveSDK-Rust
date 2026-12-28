@@ -2,7 +2,7 @@ THIRD-PARTY NOTICES — Hive SDK Rust
 
 Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.
 This mechanical inventory is not a legal compliance certification. Pending items are listed below.
-Cargo.lock SHA-256: 53be64f16aa574db520ca9de93bf51830b94d46af89d71f4cdd42923d4e57830
+Cargo.lock SHA-256: b3f2467b145fe58ed77a3f5767221af4f22594291bfdd1d0a3dced625cfdbd8e
 Status: notice_sources_collected
 
 PENDING REVIEW

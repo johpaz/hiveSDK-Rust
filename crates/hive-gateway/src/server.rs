@@ -1361,6 +1361,15 @@ fn provider_failure(app: &App, provider_id: &str, error: &str, max_output_tokens
     }
 }
 
+/// What a specialist's list allows, and the exact sums that come with its data without being named there: the same
+/// rule by which they are offered (`config.rs`).
+fn specialist_may_run(agent: &Value, tool: &str) -> bool {
+    let allows = |name: &str| crate::google::agent_allows(agent, name);
+    allows(tool)
+        || tool == crate::exact::CALCULATE
+        || (crate::exact::is_tool(tool) && allows("fs_read"))
+}
+
 /// What the activity line says while a document tool runs, when it worked and when it did not.
 fn document_labels(tool: &str) -> (&'static str, &'static str, &'static str) {
     match tool {
@@ -2329,8 +2338,7 @@ async fn run_loop<P: TurnProvider>(
                     return Err("Turno cancelado antes de ejecutar la herramienta".into());
                 }
                 // A specialist runs only what its own list allows.
-                let allowed =
-                    context.depth == 0 || crate::google::agent_allows(&context.actor, &call.name);
+                let allowed = context.depth == 0 || specialist_may_run(&context.actor, &call.name);
                 let delegating = crate::capabilities::DELEGATE.contains(&call.name.as_str());
                 let refused = if delegating && help == Help::Used {
                     Some("RELAY_USED: un especialista ya tomó el relevo en este encargo. Termina con lo que hay o explica qué falta.".to_owned())
@@ -3080,7 +3088,17 @@ async fn run_loop<P: TurnProvider>(
                 if !matches!(call.name.as_str(), "task_delegate" | "task_delegate_group")
                     || context.depth != 0
                 {
-                    return Err("Herramienta no disponible en esta integración".into());
+                    // Offered but with nobody here to run it: the model is told and goes on, nothing ran.
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,
+                            "outcome":{"type":"tool","result":{"ok":false,"error":"Esta herramienta no está disponible para ti; no se ejecutó nada. Sigue con las demás."}}}),
+                    )
+                    .await?;
+                    continue;
                 }
                 if cancel.is_cancelled() {
                     return Err("Turno cancelado antes de delegar".into());
