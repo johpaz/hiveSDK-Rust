@@ -1,5 +1,6 @@
 //! The picture analyzer: one global vision model, chosen apart from the chat model, that describes the
-//! pictures a person sends when the model of the conversation cannot see them.
+//! pictures a person sends when the model of the conversation cannot see them. A channel may name its own
+//! (`vision_model_id`): that one always reads the pictures of the channel, whether or not the chat model can see.
 //!
 //! It is **off** until someone picks a model (`PUT /api/multimodal/analyzer`, empty ids to turn it off). Picking
 //! one is the consent to send pictures to that provider, so it is not asked again per conversation (OCR of
@@ -48,14 +49,15 @@ pub(crate) fn channel_choice(app: &App, user: &str, thread: &str) -> Option<(Str
 }
 
 /// What the agent reads in place of the pictures: one description each, or the reason one could not be made. The
-/// analyzer is the one a channel chose, or the system's when it chose none.
+/// analyzer is the one a channel chose, or the system's when it chose none. Also whether all were described.
 pub(crate) async fn describe_with(
     app: &Arc<App>,
     pictures: &[Value],
     preferred: Option<(String, String)>,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     let (provider, model) = preferred.or_else(|| chosen(app))?;
     let mut out = String::new();
+    let mut complete = pictures.len() <= MAX_PICTURES;
     for (position, picture) in pictures.iter().take(MAX_PICTURES).enumerate() {
         let label = picture["name"].as_str().map_or_else(
             || format!("imagen {}", position + 1),
@@ -68,9 +70,12 @@ pub(crate) async fn describe_with(
                 "\n\n[Descripción de la {label}, hecha por el analizador de imágenes ({model})]\n{}",
                 text.trim()
             )),
-            Err(reason) => out.push_str(&format!(
-                "\n\n[No se pudo analizar la {label}: {reason}. Dilo a la persona.]"
-            )),
+            Err(reason) => {
+                complete = false;
+                out.push_str(&format!(
+                    "\n\n[No se pudo analizar la {label}: {reason}. Dilo a la persona.]"
+                ));
+            }
         }
     }
     if pictures.len() > MAX_PICTURES {
@@ -79,7 +84,7 @@ pub(crate) async fn describe_with(
             pictures.len()
         ));
     }
-    Some(out)
+    Some((out, complete))
 }
 
 pub(crate) fn route(

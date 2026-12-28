@@ -48,7 +48,7 @@ Each channel (Telegram, Discord, Slack, WhatsApp Cloud) understands voice notes,
 | `stt_model_id` | Model that transcribes incoming voice notes (`"none"` turns it off in that channel) |
 | `tts_model_id`, `tts_voice_id` | Model and voice used to reply with audio (`"none"` turns it off) |
 | `voice_reply` | `"when_voice"` (default: replies with audio only to a voice note), `"always"` or `"off"` |
-| `vision_model_id` | The channel's own image analyzer, when the conversation's model cannot see |
+| `vision_model_id` | The model that reads the pictures of this channel, even if the chat model can see too. If it fails, a chat model that can see gets the picture itself |
 | `image_model_id` | Model `image_generate` uses to create images in that channel (`"none"` disables them) |
 
 **Adapters** (`speech.rs`, `images.rs`):

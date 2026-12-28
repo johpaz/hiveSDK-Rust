@@ -397,8 +397,10 @@ async fn provider() -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<
                 let again = requests.lock().unwrap().iter().any(|b: &Value| {
                     b["messages"].as_array().unwrap().last().unwrap()["content"] == last
                 });
+                let seen_model = body["model"].clone();
                 requests.lock().unwrap().push(body);
-                if last == "down" || (last == "flaky" && !again) {
+                if last == "down" || seen_model == "vendor/down-eye" || (last == "flaky" && !again)
+                {
                     respond(&mut socket, 503, json!({"error":"fixture"}))
                         .await
                         .unwrap();
@@ -13781,34 +13783,69 @@ async fn a_picture_attached_in_the_apps_chat_is_seen_or_described_by_the_channel
     );
     assert!(!text.contains("sin lector nativo"), "{text}");
 
-    // A chat model that can see is given the picture itself, and nothing is described.
-    let row = app
-        .db
-        .col_get("models", "openrouter/vendor/model")
-        .unwrap()
-        .unwrap();
-    let mut doc = row.doc.clone();
-    doc["capabilities"] = json!(["vision"]);
-    app.db
-        .col_put(
-            "models",
-            "openrouter/vendor/model",
-            &doc,
-            PutOptions {
-                expected_version: Some(row.version),
-            },
-        )
-        .unwrap();
+    // The channel's choice is respected even if the chat model can see too.
+    let set = |id: &str, key: &str, value: Value| {
+        let row = app.db.col_get("models", id).unwrap().unwrap();
+        let mut doc = row.doc.clone();
+        doc[key] = value;
+        app.db
+            .col_put(
+                "models",
+                id,
+                &doc,
+                PutOptions {
+                    expected_version: Some(row.version),
+                },
+            )
+            .unwrap();
+    };
+    set("openrouter/vendor/model", "capabilities", json!(["vision"]));
     let before = llm_seen.lock().unwrap().len();
     let thread = conversation(&base).await;
     ws.send(send(&thread, "¿y ahora?")).await.unwrap();
     finish(&mut ws).await;
     let seen = llm_seen.lock().unwrap().clone();
-    assert_eq!(seen[before]["model"], "vendor/model");
-    assert_eq!(
-        last_user_parts(&seen[before]).1,
-        [format!("data:image/png;base64,{TINY_PNG}")]
+    assert_eq!(seen[before]["model"], "vendor/eye");
+    let (texts, images) = last_user_parts(&seen[before + 1]);
+    assert!(
+        images.is_empty() && texts.join(" ").contains("[Descripción de la imagen"),
+        "{texts:?}"
     );
+
+    // If that model fails, the chat model that can see is given the picture itself; the same with none chosen.
+    let picture = [format!("data:image/png;base64,{TINY_PNG}")];
+    for (model, calls) in [("vendor/down-eye", 3), ("", 0)] {
+        if model.is_empty() {
+            config::store_secret(&app, "channel:webchat:config", "{}").unwrap();
+        } else {
+            app.db.col_put("models", "openrouter/vendor/down-eye",
+                &json!({"id":"openrouter/vendor/down-eye","provider_id":"openrouter","active":true,"enabled":true,"model_type":"llm","capabilities":["vision"]}),
+                PutOptions::default()).unwrap();
+            config::store_secret(
+                &app,
+                "channel:webchat:config",
+                &json!({"vision_model_id":"openrouter/vendor/down-eye"}).to_string(),
+            )
+            .unwrap();
+        }
+        let before = llm_seen.lock().unwrap().len();
+        let thread = conversation(&base).await;
+        ws.send(send(&thread, "¿la ves?")).await.unwrap();
+        finish(&mut ws).await;
+        let seen = llm_seen.lock().unwrap().clone();
+        assert!(
+            seen[before..before + calls]
+                .iter()
+                .all(|b| b["model"] == model)
+        );
+        assert_eq!(seen[before + calls]["model"], "vendor/model");
+        let (texts, images) = last_user_parts(&seen[before + calls]);
+        assert_eq!(images, picture);
+        assert!(
+            !texts.join(" ").contains("No se pudo analizar"),
+            "{texts:?}"
+        );
+    }
     assert!(app.turn_attachments.lock().unwrap().is_empty());
     app.shutdown.cancel();
     server.abort();
