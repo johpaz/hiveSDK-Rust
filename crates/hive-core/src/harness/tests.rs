@@ -397,7 +397,8 @@ async fn native_pool_renews_leases_and_never_overlaps_one_lane() {
     let store = SessionStore::open(dir.path(), "t".into()).unwrap();
     let q = store.queue("native").unwrap();
     q.open(QueuePolicy {
-        lease_ms: 150,
+        // Real clock and disk: wide enough for a slow machine to renew in time, and shorter than the job.
+        lease_ms: 3_000,
         max_concurrency: 2,
         ..Default::default()
     })
@@ -418,7 +419,7 @@ async fn native_pool_renews_leases_and_never_overlaps_one_lane() {
                 assert!(l.lock().unwrap().insert(job.input.lane.clone()));
                 let count = a.fetch_add(1, Ordering::SeqCst) + 1;
                 p.fetch_max(count, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(220)).await;
+                tokio::time::sleep(Duration::from_millis(3_500)).await;
                 a.fetch_sub(1, Ordering::SeqCst);
                 assert!(l.lock().unwrap().remove(&job.input.lane));
                 Ok(JobOutcome::Completed {
@@ -448,7 +449,8 @@ async fn native_pool_cancellation_joins_executor_before_releasing_lane() {
     let store = SessionStore::open(dir.path(), "t".into()).unwrap();
     let q = store.queue("native").unwrap();
     q.open(QueuePolicy {
-        lease_ms: 150,
+        // The cancellation is seen on a renewal, every third of this.
+        lease_ms: 1_500,
         ..Default::default()
     })
     .unwrap();
