@@ -108,6 +108,7 @@ State in the real database after applying it (with a prior backup): **all 94 ena
 - **Type:** on Gemini it comes from the generation methods (`bidiGenerateContent` = realtime, `embedContent` = embedding, `predict` = image, a name with `tts` = voice).
 - **Price:** only if the provider publishes it (OpenRouter); it never replaces the owner's.
 - **Retired:** a model the provider no longer lists is marked `unlisted: true`; it is not deleted or turned off (agents may point at it) and it is unmarked if it returns. An empty list, or that of a provider that mounts models on demand (`hiveagents`, `kitten`), marks nothing.
+- **Hive Agents:** it offers one chat model, the one in the bundled catalog (`only_these_chat_models`). The others are removed on start and a sync does not bring them back; agents that used one move to it. Voices stay. A model in a provider's `retired` list goes the same way.
 - New models from a synchronization stay as `source: "discovered"`: the TypeScript Hive does not delete them at start-up (it does delete the `catalog` ones).
 
 Checked against the real active providers (listings only, without calling any model): on NVIDIA it marked `unlisted` exactly the retired models we already knew (`kimi-k3`, `deepseek-v4-flash-0731`, `nemotron-3-super-120b-a12b`, `glm-5.3`). **A provider listing a model does not guarantee it works**: of 23 LLMs listed by NVIDIA, 11 answered a real call and several returned 404 "Function not found for account", 500 or timed out.

@@ -20,7 +20,8 @@ La regla de la matriz es **no repetir operaciones inciertas**. Una llamada a un 
 | La conexión nunca se abrió (rechazada, DNS, red) | Sí |
 | HTTP **429** (límite de tasa) o **503** (no disponible) | Sí |
 | Timeout, conexión cortada a mitad, respuesta parcial, stream interrumpido | **No** (incierto) |
-| 500, 502, 504 y cualquier otro 5xx | **No** (pudo procesarse) |
+| 502 | Solo con `retry_bad_gateway: true` (pudo procesarse: se acepta un posible cobro doble) |
+| 500, 504 y cualquier otro 5xx | **No** (pudo procesarse) |
 | 4xx (400, 401, 403, 404…) | **No** (es un error de la petición) |
 
 Los reintentos ocurren **dentro de una sola llamada lógica**: no cuentan como otra llamada de modelo ni reservan presupuesto de nuevo (no hubo uso que cobrar), y quedan **dentro del timeout de la llamada y del deadline del turno**, de modo que ninguna espera los supera; la cancelación los interrumpe. `max_attempts` (1–5, incluida la primera) acota el total.

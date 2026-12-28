@@ -4,7 +4,9 @@
 //! is *what may be repeated*: only a request that provably was not processed. That is
 //! a connection that never opened, or the server saying so itself with HTTP 429 or
 //! 503. A timeout, a dropped stream, a 5xx other than 503 or any response that began
-//! to arrive may have been processed (and billed), so those are never retried. Retries
+//! to arrive may have been processed (and billed), so those are never retried. The one
+//! exception is asked for by name: `retry_bad_gateway` also repeats a 502, for a host
+//! that prefers a possible second charge to a failed turn. Retries
 //! happen inside the one logical call, so they cost no extra model call or budget
 //! reservation, and they sit inside the call's own timeout and turn deadline.
 //!
@@ -27,6 +29,14 @@ pub(super) struct RetryPolicy {
     pub base_delay_ms: u64,
     /// Longest wait between tries, also the longest `Retry-After` honoured.
     pub max_delay_ms: u64,
+    /// Also repeat an HTTP 502: the front could not reach the model, though it may have run.
+    pub retry_bad_gateway: bool,
+}
+impl RetryPolicy {
+    /// Whether an answer with this status may be asked for again.
+    pub(super) fn repeats(&self, status: u16) -> bool {
+        matches!(status, 429 | 503) || (status == 502 && self.retry_bad_gateway)
+    }
 }
 impl Default for RetryPolicy {
     fn default() -> Self {
@@ -34,6 +44,7 @@ impl Default for RetryPolicy {
             max_attempts: 1,
             base_delay_ms: 500,
             max_delay_ms: 30_000,
+            retry_bad_gateway: false,
         }
     }
 }

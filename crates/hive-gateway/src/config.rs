@@ -997,9 +997,9 @@ impl App {
             "timeout_ms":180000});
         if kind != "hiveagents" {
             // A provider that is down for a moment or asks to slow down (503, 429, or no connection at all) ran
-            // nothing: try twice more before telling the person. HiveAgents looks after its own model loading.
-            transport["resilience"] =
-                json!({"retry":{"max_attempts":3,"base_delay_ms":1000,"max_delay_ms":8000}});
+            // nothing: try twice more before telling the person. A 502 may have run, but asking a model again only
+            // costs tokens: the tools of the turn are not repeated. HiveAgents looks after its own model loading.
+            transport["resilience"] = json!({"retry":{"max_attempts":3,"base_delay_ms":1000,"max_delay_ms":8000,"retry_bad_gateway":true}});
         }
         if kind == "hiveagents" {
             transport["context_window"] = json!(hiveagents_context(provider, model));
@@ -1182,7 +1182,7 @@ pub fn with_computer_budget(mut policy: ObjectivePolicy, extra: u32) -> Objectiv
 }
 
 /// The window a Hive Agents model is loaded with when neither it nor its provider says otherwise.
-pub(crate) const HIVEAGENTS_DEFAULT_CONTEXT: u64 = 50_000;
+const HIVEAGENTS_DEFAULT_CONTEXT: u64 = 50_000;
 
 fn hiveagents_context(provider: &Value, model: &Value) -> u64 {
     model_context(provider, model).unwrap_or(HIVEAGENTS_DEFAULT_CONTEXT)

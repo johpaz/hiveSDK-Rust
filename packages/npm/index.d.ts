@@ -181,7 +181,7 @@ export interface OpenAiProfile {
  * model call or budget and stay inside the call timeout and turn deadline.
  */
 export interface Resilience {
-  retry?: { /** Total tries incl. the first, 1..5 (default 1 = none). */ max_attempts?: number; base_delay_ms?: number; /** Also the longest Retry-After honoured. */ max_delay_ms?: number };
+  retry?: { /** Also repeat an HTTP 502, which may have been processed (default false). */ retry_bad_gateway?: boolean; /** Total tries incl. the first, 1..5 (default 1 = none). */ max_attempts?: number; base_delay_ms?: number; /** Also the longest Retry-After honoured. */ max_delay_ms?: number };
   circuit_breaker?: { failure_threshold?: number; cooldown_ms?: number };
 }
 export class PresetProvider implements Provider {

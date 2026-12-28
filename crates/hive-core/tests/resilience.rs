@@ -114,6 +114,23 @@ async fn a_rate_limited_or_unavailable_request_is_retried_until_it_is_accepted()
 }
 
 #[tokio::test]
+async fn a_bad_gateway_is_retried_only_when_the_host_asks_for_it() {
+    let mut config = quick(3);
+    config["retry"]["retry_bad_gateway"] = json!(true);
+    let server = serve(vec![Step::Status(502, &[]), Step::Ok]).await;
+    assert_eq!(
+        call(&provider(server.port, config.clone(), 5000))
+            .await
+            .unwrap(),
+        "hola"
+    );
+    // The others stay uncertain.
+    let server = serve(vec![Step::Status(504, &[]), Step::Ok]).await;
+    assert!(call(&provider(server.port, config, 5000)).await.is_err());
+    assert_eq!(server.hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn nothing_that_may_have_been_processed_is_ever_repeated() {
     // Server errors other than 503, client errors, a dropped connection and a timeout:
     // each is sent exactly once even with retries enabled.

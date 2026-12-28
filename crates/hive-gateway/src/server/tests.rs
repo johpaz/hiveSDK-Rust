@@ -384,7 +384,9 @@ async fn provider() -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<
             let (mut socket, _) = listener.accept().await.unwrap();
             let requests = requests.clone();
             tokio::spawn(async move {
-                let request = read_request(&mut socket).await.unwrap();
+                let request = read_request_within(&mut socket, MAX_CHAT_MESSAGE)
+                    .await
+                    .unwrap();
                 assert_eq!(request.uri().path(), "/v1/chat/completions");
                 assert_eq!(request.headers()["authorization"], "Bearer fixture-key");
                 assert_eq!(request.headers()["x-fixture"], "sdk-rust");
@@ -13689,6 +13691,57 @@ async fn a_document_attached_in_the_apps_chat_is_saved_in_the_agents_folder_and_
 }
 
 #[tokio::test]
+async fn an_attachment_as_large_as_the_app_allows_does_not_cut_the_chat() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    make_vision(&app, true);
+    let id = app.selection().unwrap().agent["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut agent = app.db.col_get("agents", &id).unwrap().unwrap().doc;
+    agent["workspace"] = json!(folder.path());
+    app.db
+        .col_put("agents", &id, &agent, PutOptions::default())
+        .unwrap();
+    let (base, server) = serve(app.clone()).await;
+    let mut ws = connect_ws(&base).await;
+    // A screenshot of 2 MB, and the largest file the app lets the person attach.
+    for (name, size) in [
+        ("captura.png", 2_000_000),
+        ("grande.png", crate::documents::MAX_INLINE_BYTES),
+    ] {
+        let mut bytes = STANDARD.decode(TINY_PNG).unwrap();
+        bytes.resize(size, 0);
+        let thread = conversation(&base).await;
+        ws.send(Message::Text(
+            json!({"type":"message","threadId":thread,"content":"mira",
+            "document":{"fileName":name,"mimeType":"image/png","base64":STANDARD.encode(&bytes)}})
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+        loop {
+            let next = frame(&mut ws).await;
+            assert_ne!(next["type"], "error", "{name}: {next}");
+            if next["type"] == "process"
+                && next["turnDone"] != false
+                && next["processStatus"] == "done"
+            {
+                break;
+            }
+        }
+    }
+    assert_eq!(last_user_parts(&llm_seen.lock().unwrap()[0]).1.len(), 1);
+    server.abort();
+    llm.abort();
+}
+
+#[tokio::test]
 async fn a_picture_attached_in_the_apps_chat_is_seen_or_described_by_the_channels_model() {
     let (llm_url, llm_seen, llm) = provider().await;
     let home = tempfile::tempdir().unwrap();
@@ -14903,6 +14956,45 @@ async fn sums_are_made_by_tools_that_are_at_hand_or_come_with_files_and_document
         names,
         ["fs_read", "fs_query_table", "fs_extract_text", "calculate"]
     );
+}
+
+#[tokio::test]
+async fn a_specialist_can_use_the_sums_it_is_offered_without_ending_the_turn() {
+    let (app, _home, folder) = helped_app();
+    std::fs::write(folder.path().join("v.csv"), "zona;n\nA;1,5\nA;2,25\n").unwrap();
+    let mut row = app.db.col_get("agents", "w1").unwrap().unwrap().doc;
+    row["tool_allowlist_json"] = json!("[\"fs_read\"]");
+    app.db
+        .col_put("agents", "w1", &row, PutOptions::default())
+        .unwrap();
+    call(
+        &app,
+        Some(&app.token),
+        "POST",
+        "/api/tools/task_delegate/toggle",
+        json!({"active":true,"mode":"always"}),
+    );
+    let steps = vec![
+        (
+            "task_delegate",
+            json!({"worker_id":"w1","task_description":"Suma v.csv"}),
+        ),
+        ("calculate", json!({"expressions":["0.1+0.2"]})),
+        (
+            "fs_query_table",
+            json!({"files":["v.csv"],"group_by":["zona"],"totals":[{"op":"sum","column":"n"}]}),
+        ),
+        ("not_a_tool", json!({})),
+    ];
+    let (result, fixture, _) = script_turn(&app, steps, vec![]).await;
+    result.unwrap();
+    let seen = fixture.seen.lock().unwrap().clone();
+    assert!(
+        seen[2].contains("0.3") && seen[3].contains("3.75"),
+        "{}",
+        seen[3]
+    );
+    assert!(seen[4].contains("UNKNOWN_TOOL"), "{}", seen[4]);
 }
 
 #[test]

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## Crate hive-gateway-rust 0.1.9 (2026-12-28)
+
+- **Gateway: an attachment of more than about 750 KB no longer cuts the app's chat.** The connection took messages of up to 1 MB while the app lets a person attach 10 MB; both now agree.
+
+## Crates hive-agent-core 0.1.6 and hive-gateway-rust 0.1.8 (2026-12-28)
+
+- **HiveAgents: one chat model, Qwen4 35B (Q6), with a 500,000 context and pictures.** The other chat models leave the list on start and a sync does not bring them back; agents that used one move to it. Voices stay. Its row is switched on once: later changes by the person are kept.
+- **A model that calls a tool it was not given no longer ends the turn.** The tool never runs; the model gets `UNKNOWN_TOOL` as its result and can correct itself. Before, it was a protocol error (`SPEC.md`).
+- **Gateway: a specialist can use the exact sums it is offered.** `calculate`, `fs_query_table` and `fs_extract_text` were offered to specialists that do not name them in their list, but calling one ended the turn.
+- **`retry_bad_gateway`:** an opt-in to also repeat an HTTP 502 (`docs/resilience.md`). The gateway uses it for every provider but HiveAgents.
+- **NVIDIA models checked again.** The four it retired (Muse Glimmer 30B, Mistral Large 4, Gemma 4 31B, GPT-OSS 20B) leave the list and their agents move to Nemotron 3.5 Super VL. Inkling 2 Mini is added; Nemotron 3 Ultra and 3.5 Bolt, which did not answer, are switched off once unless an agent uses them.
+- **HiveAgents: a model is mounted with its picture reader.** When Hive loads a model it also asks for the projector in the model's own folder; before, it was mounted for text only.
+
 ## npm and Python 0.1.5 (2026-12-28)
 
 - **Gateway binaries 0.1.7.** The ones attached to this release are `hive-gateway-rust` 0.1.7: pictures in the app's chat, the channel's vision model and retries when a provider is down. The details are in the next section.

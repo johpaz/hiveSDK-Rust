@@ -55,6 +55,9 @@ pub const CAPABILITIES: &[&str] = &[
     "cron",
 ];
 const MAX_BODY: usize = 1024 * 1024;
+/// A chat message carries its attachment in base64 (four bytes for every three): the largest one the app may attach
+/// has to fit, or the connection is cut with no reason given.
+const MAX_CHAT_MESSAGE: usize = crate::documents::MAX_INLINE_BYTES / 3 * 4 + MAX_BODY;
 /// Photos (up to 10 MB, sent as base64) and voice samples travel in the body of the studio's routes: only they get more room.
 const MAX_MEDIA_BODY: usize = 20 * 1024 * 1024;
 
@@ -155,9 +158,14 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }
         headers.push_str("\r\n");
         socket.write_all(headers.as_bytes()).await?;
+        let limit = if meeting || realtime {
+            MAX_BODY
+        } else {
+            MAX_CHAT_MESSAGE
+        };
         let config = WebSocketConfig {
-            max_message_size: Some(MAX_BODY),
-            max_frame_size: Some(MAX_BODY),
+            max_message_size: Some(limit),
+            max_frame_size: Some(limit),
             ..Default::default()
         };
         let upgraded = WebSocketStream::from_raw_socket(socket, Role::Server, Some(config)).await;
@@ -264,6 +272,13 @@ fn public_route(request: &Request<Vec<u8>>) -> bool {
 }
 
 async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Vec<u8>>> {
+    read_request_within(socket, MAX_BODY).await
+}
+
+async fn read_request_within<S: AsyncRead + Unpin>(
+    socket: &mut S,
+    max_body: usize,
+) -> Result<Request<Vec<u8>>> {
     // Read exactly through the header so WebSocket frames cannot be consumed by HTTP.
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
@@ -297,7 +312,7 @@ async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Ve
     let limit = if parsed.path.is_some_and(|p| p.starts_with("/api/video/")) {
         MAX_MEDIA_BODY
     } else {
-        MAX_BODY
+        max_body
     };
     if size > limit {
         return Err("Petición demasiado grande".into());
@@ -1361,6 +1376,15 @@ fn provider_failure(app: &App, provider_id: &str, error: &str, max_output_tokens
     }
 }
 
+/// What a specialist's list allows, and the exact sums that come with its data without being named there: the same
+/// rule by which they are offered (`config.rs`).
+fn specialist_may_run(agent: &Value, tool: &str) -> bool {
+    let allows = |name: &str| crate::google::agent_allows(agent, name);
+    allows(tool)
+        || tool == crate::exact::CALCULATE
+        || (crate::exact::is_tool(tool) && allows("fs_read"))
+}
+
 /// What the activity line says while a document tool runs, when it worked and when it did not.
 fn document_labels(tool: &str) -> (&'static str, &'static str, &'static str) {
     match tool {
@@ -2329,8 +2353,7 @@ async fn run_loop<P: TurnProvider>(
                     return Err("Turno cancelado antes de ejecutar la herramienta".into());
                 }
                 // A specialist runs only what its own list allows.
-                let allowed =
-                    context.depth == 0 || crate::google::agent_allows(&context.actor, &call.name);
+                let allowed = context.depth == 0 || specialist_may_run(&context.actor, &call.name);
                 let delegating = crate::capabilities::DELEGATE.contains(&call.name.as_str());
                 let refused = if delegating && help == Help::Used {
                     Some("RELAY_USED: un especialista ya tomó el relevo en este encargo. Termina con lo que hay o explica qué falta.".to_owned())
@@ -3080,7 +3103,17 @@ async fn run_loop<P: TurnProvider>(
                 if !matches!(call.name.as_str(), "task_delegate" | "task_delegate_group")
                     || context.depth != 0
                 {
-                    return Err("Herramienta no disponible en esta integración".into());
+                    // Offered but with nobody here to run it: the model is told and goes on, nothing ran.
+                    frame = dispatch(&handle, json!({"op":"claim"})).await?;
+                    let execution_id =
+                        config::string(&frame["operation"], "execution_id")?.to_owned();
+                    frame = dispatch(
+                        &handle,
+                        json!({"op":"advance","execution_id":execution_id,
+                            "outcome":{"type":"tool","result":{"ok":false,"error":"Esta herramienta no está disponible para ti; no se ejecutó nada. Sigue con las demás."}}}),
+                    )
+                    .await?;
+                    continue;
                 }
                 if cancel.is_cancelled() {
                     return Err("Turno cancelado antes de delegar".into());

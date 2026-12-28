@@ -518,7 +518,8 @@ impl HttpProvider {
                 .headers(self.headers.clone())
         };
         // Only a request that provably was not processed is ever repeated: a
-        // connection that never opened, or the server's own 429/503. Everything else
+        // connection that never opened, or the server's own 429/503 (and a 502 if the host
+        // asked for it). Everything else
         // (timeouts, other errors, anything that started to arrive) may have been
         // processed and is reported as it happened.
         let resilience = self.resilience.as_ref();
@@ -532,7 +533,7 @@ impl HttpProvider {
                 break sent.map_err(http_error)?;
             };
             let (health, refusal) = match &sent {
-                Ok(response) if matches!(response.status().as_u16(), 429 | 503) => (
+                Ok(response) if resilience.retry.repeats(response.status().as_u16()) => (
                     resilience::Health::Failing,
                     Some(resilience::retry_after(response.headers())),
                 ),

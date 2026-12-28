@@ -810,7 +810,7 @@
       "id": "nvidia",
       "source_url": "https://docs.api.nvidia.com/nim/reference/llm-apis",
       "reviewed_at": "2026-11-13",
-      "note": "Revisado con llamadas reales el 2026-11-16 (clave de la cuenta, nivel gratuito): solo se declaran capacidades comprobadas ese día; function_calling y streaming sin verificar donde no se indica. El audio por /v1/chat/completions no quedó verificado en ningún modelo (Riva usa gRPC). /v1/models lista modelos que no se pueden invocar (404) y no dice cuáles son gratis.",
+      "note": "Revisado con llamadas reales el 2026-11-16 (clave de la cuenta, nivel gratuito): solo se declaran capacidades comprobadas ese día; function_calling y streaming sin verificar donde no se indica. El audio por /v1/chat/completions no quedó verificado en ningún modelo (Riva usa gRPC). /v1/models lista modelos que no se pueden invocar (404) y no dice cuáles son gratis. Repasado el 2026-12-28 con Bee (texto y herramientas); los que respondieron HTTP 410 están en `retired`.",
       "models": [
         {
           "wire_id": "nvidia/nemotron-3.5-bolt-e4b",
@@ -820,10 +820,12 @@
             "vision",
             "function_calling"
           ],
-          "availability_note": "Verificado el 2026-11-16: texto (0,2 s) y visión (0,5 s). Audio no procesado. Llamada a herramientas y aprobación verificadas de punta a punta (2.ª prueba, ~2 s). Ventana de 64K tomada del valor más bajo entre fuentes que discrepan (64K y 130K); sin confirmar con NVIDIA.",
+          "availability_note": "El 2026-12-28 no respondió en 150 s.",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true,
-          "context_window": 65536
+          "context_window": 65536,
+          "enabled": false,
+          "checked_at": "2026-12-28"
         },
         {
           "wire_id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -834,10 +836,26 @@
             "reasoning",
             "function_calling"
           ],
-          "availability_note": "Verificado el 2026-11-16: texto (0,9 s) y visión (1,6 s). Audio no procesado. Llamada a herramientas y aprobación verificadas de punta a punta (2.ª prueba, ~2 s).",
+          "availability_note": "Repasado el 2026-12-28 con Bee: texto 7 de 7 y herramientas 6 de 7. NVIDIA responde a ratos 502 o 503.",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true,
-          "context_window": 1000000
+          "context_window": 1000000,
+          "enabled": true,
+          "checked_at": "2026-12-28"
+        },
+        {
+          "wire_id": "thinkingmachines/inkling-2-mini",
+          "name": "Inkling 2 Mini",
+          "model_type": "llm",
+          "capabilities": [
+            "chat",
+            "function_calling"
+          ],
+          "availability_note": "Verificado el 2026-12-28 con Bee: texto 5 de 5 y herramientas 4 de 5. Ventana de contexto e imágenes sin comprobar.",
+          "catalog_listed_at": "2026-12-28",
+          "refresh_capabilities": true,
+          "enabled": true,
+          "checked_at": "2026-12-28"
         },
         {
           "wire_id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -864,25 +882,12 @@
             "streaming",
             "reasoning"
           ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls).",
+          "availability_note": "El 2026-12-28 respondió HTTP 404 (sin acceso con la cuenta de prueba) y una vez 502.",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true,
-          "context_window": 1000000
-        },
-        {
-          "wire_id": "meta/muse-glimmer-30b",
-          "model_type": "llm",
-          "capabilities": [
-            "chat",
-            "vision",
-            "function_calling",
-            "streaming",
-            "reasoning"
-          ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls).",
-          "catalog_listed_at": "2026-11-16",
-          "refresh_capabilities": true,
-          "context_window": 131072
+          "context_window": 1000000,
+          "enabled": false,
+          "checked_at": "2026-12-28"
         },
         {
           "wire_id": "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -897,36 +902,13 @@
           "refresh_capabilities": true
         },
         {
-          "wire_id": "mistralai/mistral-large-4-1t-a52b",
-          "model_type": "llm",
-          "capabilities": [
-            "chat",
-            "reasoning",
-            "function_calling"
-          ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls). La visión no se comprobó (la prueba agotó el tiempo).",
-          "catalog_listed_at": "2026-11-16",
-          "refresh_capabilities": true
-        },
-        {
-          "wire_id": "google/gemma-4-31b-it",
-          "model_type": "llm",
-          "capabilities": [
-            "chat",
-            "function_calling"
-          ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls). Tardó 42 s en la primera llamada (arranque en frío del nivel gratuito).",
-          "catalog_listed_at": "2026-11-16",
-          "refresh_capabilities": true
-        },
-        {
           "wire_id": "poolside/laguna-xs-2.1",
           "model_type": "llm",
           "capabilities": [
             "chat",
             "function_calling"
           ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls). La visión no está habilitada.",
+          "availability_note": "El 2026-12-28 respondió texto en 24 s y no terminó una tarea con herramientas en 120 s.",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true
         },
@@ -938,7 +920,7 @@
             "reasoning",
             "function_calling"
           ],
-          "availability_note": "Verificado el 2026-11-16 con llamadas reales (nivel gratuito): responde texto y llama a herramientas (tool_calls).",
+          "availability_note": "El 2026-12-28 no respondió en 150 s.",
           "catalog_listed_at": "2026-11-16",
           "refresh_capabilities": true
         },
@@ -956,6 +938,13 @@
             "image_generation"
           ]
         }
+      ],
+      "main_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "retired": [
+        "meta/muse-glimmer-30b",
+        "mistralai/mistral-large-4-1t-a52b",
+        "google/gemma-4-31b-it",
+        "openai/gpt-oss-20b"
       ]
     },
     {
@@ -1188,9 +1177,31 @@
     {
       "id": "hiveagents",
       "source_url": "https://llm.hiveagents.io/v1/models",
-      "reviewed_at": "2026-11-13",
-      "note": "Public catalog could not be verified. Use authenticated sync against the configured endpoint; no model IDs invented.",
-      "models": []
+      "reviewed_at": "2026-12-28",
+      "note": "One chat model by the owner's decision (2026-12-28): the backend serves one model at a time. `only_these_chat_models` takes the others out of the list; voices are kept.",
+      "only_these_chat_models": true,
+      "models": [
+        {
+          "wire_id": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+          "name": "Qwen4 35B",
+          "model_type": "llm",
+          "capabilities": [
+            "chat",
+            "vision",
+            "streaming",
+            "reasoning",
+            "function_calling"
+          ],
+          "availability_note": "Verificado el 2026-12-28 con Bee: texto, herramientas e imágenes, montado con 500.000 de contexto.",
+          "catalog_listed_at": "2026-12-28",
+          "refresh_capabilities": true,
+          "refresh_context_from": 50000,
+          "enabled": true,
+          "context_window": 500000,
+          "checked_at": "2026-12-28"
+        }
+      ],
+      "main_model": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
     }
   ]
 }
