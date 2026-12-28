@@ -1511,7 +1511,7 @@ async fn drive_turn<P: TurnProvider>(
 ) -> Result<()> {
     let db = app.clone();
     let thread_id = thread.to_owned();
-    let (actor, policy, provider_id, model_id, attachments, unseen, groups) =
+    let (actor, policy, provider_id, model_id, mut attachments, sees, groups) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             // Pictures a channel left for this turn: taken first, so they never wait for a later one.
             let taken = db
@@ -1543,35 +1543,43 @@ async fn drive_turn<P: TurnProvider>(
                 ),
                 db.oracle_corrections(),
             );
-            // Only a model that can see is given pictures; the others are told there were some.
+            // Only a model that can see may be given pictures; the others are told there were some.
             let sees = config::docs(&db.db, "models")?
                 .iter()
                 .find(|m| m["id"] == selected.model_id.as_str())
                 .is_some_and(|row| crate::model_catalog::supports(row, "vision"));
-            let (attachments, unseen) = if sees {
-                (taken, vec![])
-            } else {
-                (vec![], taken)
-            };
             Ok((
                 actor,
                 policy,
                 selected.provider_id,
                 selected.model_id,
-                attachments,
-                unseen,
+                taken,
+                sees,
                 selected.groups,
             ))
         })
         .await??;
-    if !unseen.is_empty() {
-        // The chosen analyzer describes them; without one the person is asked to describe them.
-        match crate::analyzer::describe_with(&app, &unseen, crate::analyzer::channel_choice(&app, thread.split('/').next().unwrap_or_default(), thread)).await {
-            Some(described) => prompt.push_str(&described),
-            None => prompt.push_str(&format!(
-                "\n\n(La persona adjuntó {} imagen(es), pero el modelo actual no puede verlas: dilo y pide que las describa.)",
-                unseen.len()
-            )),
+    if !attachments.is_empty() {
+        // The model chosen in the channel to read pictures is the one that reads them, even if the chat model can
+        // see too. With none chosen, the chat model sees them itself or the system's analyzer describes them.
+        let owner = thread.split('/').next().unwrap_or_default();
+        let chosen = crate::analyzer::channel_choice(&app, owner, thread);
+        if chosen.is_some() || !sees {
+            match crate::analyzer::describe_with(&app, &attachments, chosen).await {
+                // It could not read them all, but the chat model can: it gets the pictures.
+                Some((_, false)) if sees => {}
+                Some((described, _)) => {
+                    prompt.push_str(&described);
+                    attachments.clear();
+                }
+                None => {
+                    prompt.push_str(&format!(
+                        "\n\n(La persona adjuntó {} imagen(es), pero el modelo actual no puede verlas: dilo y pide que las describa.)",
+                        attachments.len()
+                    ));
+                    attachments.clear();
+                }
+            }
         }
     }
     let objective_id = format!("gateway.turn.{}", uuid::Uuid::new_v4());
