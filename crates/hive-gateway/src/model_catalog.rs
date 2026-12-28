@@ -80,8 +80,13 @@ fn merge(
         // Only repair absent metadata. Preserve custom names, prices, capabilities and context.
         // The one exception is an entry the review marks `refresh_capabilities`: its capabilities
         // were verified against the provider and supersede what an earlier sync stored.
+        // `refresh_context_from` is the default window an earlier sync stored without asking anyone: only that
+        // number is replaced, never one a person chose.
         for field in ["model_type", "capabilities", "context_window"] {
-            let superseded = field == "capabilities" && entry["refresh_capabilities"] == true;
+            let superseded = (field == "capabilities" && entry["refresh_capabilities"] == true)
+                || (field == "context_window"
+                    && doc[field].is_u64()
+                    && doc[field] == entry["refresh_context_from"]);
             if (superseded
                 || doc[field].is_null()
                 || doc[field] == ""
@@ -112,6 +117,11 @@ fn merge(
             doc["synced_at"] = json!(chrono::Utc::now().timestamp_millis());
         }
         if reviewed == "2026-11-13" {
+            // Switched on once, when the reviewed catalog first brings it: switching it off later is respected.
+            if entry["enabled"] == true && doc["catalog_reviewed_at"].is_null() {
+                doc["enabled"] = json!(true);
+                doc["active"] = json!(true);
+            }
             doc["catalog_source_url"] = json!(entry["source_url"].as_str().unwrap_or(source));
             doc["catalog_reviewed_at"] = json!(reviewed);
         } else {
@@ -154,8 +164,64 @@ pub(crate) fn ensure(db: &HiveDB) -> Result<()> {
             config::string(provider, "source_url")?,
             "2026-11-13",
         )?;
+        if provider["only_these_chat_models"] == true {
+            keep_only_reviewed(db, provider)?;
+        }
     }
     Ok(())
+}
+
+/// Take a provider's other chat models out of the list, and give the agents that used one of them the model that
+/// stays. Voices and image models are not touched.
+fn keep_only_reviewed(db: &HiveDB, provider: &Value) -> Result<()> {
+    let id = config::string(provider, "id")?;
+    let kept: Vec<String> = provider["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["wire_id"].as_str().map(|wire| key(id, wire)))
+        .collect();
+    let Some(main) = kept.first() else {
+        return Ok(());
+    };
+    let mut ops = vec![];
+    for row in db.col_scan("models", &hivedb_core::ScanOptions::default())? {
+        if row.doc["provider_id"] == id && !kept.contains(&row.id) && is_chat_or_unknown(&row.doc) {
+            ops.push(ColOp::Delete {
+                collection: "models".into(),
+                id: row.id,
+            });
+        }
+    }
+    let gone: std::collections::HashSet<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            ColOp::Delete { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    for row in db.col_scan("agents", &hivedb_core::ScanOptions::default())? {
+        let mut doc = row.doc;
+        if doc["provider_id"] == id && doc["model_id"].as_str().is_some_and(|m| gone.contains(m)) {
+            doc["model_id"] = json!(main);
+            ops.push(ColOp::Put {
+                collection: "agents".into(),
+                id: row.id,
+                doc,
+                expected_version: Some(row.version),
+            });
+        }
+    }
+    if !ops.is_empty() {
+        db.col_batch(&ops)?;
+    }
+    Ok(())
+}
+
+fn is_chat_or_unknown(model: &Value) -> bool {
+    model["model_type"]
+        .as_str()
+        .is_none_or(|kind| matches!(kind, "llm" | "unknown" | ""))
 }
 
 /// Normalizes only declared metadata. Bare identifiers remain unclassified until reviewed.
@@ -268,23 +334,20 @@ fn discovered(provider: &str, value: &Value) -> Result<Vec<Value>> {
                 entry["capabilities"] = json!(["image_generation"]);
             }
         }
-        // Hive Agents lists the GGUF files it can load, by name only. A new one is a language model with the
-        // window the gateway already loads it with, unless its name says it is a voice; parts of a music or
-        // other pipeline stay unknown, so nobody picks them for an agent.
-        if provider == "hiveagents" && entry["model_type"] == "unknown" {
+        // Hive Agents lists the files it can load, by name only: a voice is known by its name.
+        if provider == "hiveagents" && known.is_none() {
             let name = wire.to_ascii_lowercase();
             if ["tts", "kokoro"].iter().any(|k| name.contains(k)) {
                 entry["model_type"] = json!("tts");
                 entry["capabilities"] = json!(["tts", "speech"]);
-            } else if name.ends_with(".gguf")
-                && !["music", "vocoder", "encoder", "decoder", "mmproj", "embed"]
-                    .iter()
-                    .any(|k| name.contains(k))
-            {
-                entry["model_type"] = json!("llm");
-                entry["capabilities"] = json!(["chat", "streaming"]);
-                entry["context_window"] = json!(crate::config::HIVEAGENTS_DEFAULT_CONTEXT);
             }
+        }
+        // A provider with a chosen set of chat models: a sync does not bring the others back.
+        if known.is_none()
+            && audited.is_some_and(|p| p["only_these_chat_models"] == true)
+            && is_chat_or_unknown(&entry)
+        {
+            continue;
         }
         // Mistral declares capabilities as an object; OpenRouter lists the parameters a model supports. Both are
         // added to whatever the entry already declares: never replacing, never dropping one.
@@ -997,29 +1060,87 @@ mod tests {
         assert!(supports(&rows[1], "vision"));
         assert_eq!(key("groq", "groq/compound"), "groq/groq/compound");
     }
+    const QWEN: &str = "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf";
     #[test]
-    fn a_new_hive_agents_gguf_is_a_language_model_unless_its_name_says_otherwise() {
+    fn a_hive_agents_sync_brings_its_chosen_chat_model_and_the_voices_only() {
         let rows = discovered(
             "hiveagents",
             &json!({"data":[
+            {"id":QWEN},
             {"id":"Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"},
             {"id":"qwen3-tts-1.7b-base-q4_k_m.gguf"},
             {"id":"MiniMax-Music3-vocoder-F32.gguf"},
             {"id":"local"}]}),
         )
         .unwrap();
-        assert_eq!(
-            (
-                rows[0]["model_type"].as_str(),
-                rows[0]["context_window"].as_u64()
-            ),
-            (Some("llm"), Some(crate::config::HIVEAGENTS_DEFAULT_CONTEXT))
-        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0]["wire_id"], QWEN);
+        assert_eq!(rows[0]["context_window"], 500_000);
+        assert!(supports(&rows[0], "vision"));
         assert_eq!(rows[1]["model_type"], "tts");
-        assert_eq!(
-            rows[2]["model_type"], "unknown",
-            "a part of a music pipeline is not offered to agents"
+    }
+    #[test]
+    fn hive_agents_keeps_one_chat_model_and_its_agents_follow_without_losing_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = HiveDB::open(dir.path()).unwrap();
+        let put = |collection: &str, id: &str, doc: Value| {
+            db.col_put(collection, id, &doc, Default::default())
+                .unwrap();
+        };
+        let get = |collection: &str, id: &str| db.col_get(collection, id).unwrap().map(|r| r.doc);
+        put("providers", "hiveagents", json!({"id":"hiveagents"}));
+        put(
+            "models",
+            "Old.gguf",
+            json!({"id":"Old.gguf","provider_id":"hiveagents","model_type":"llm","enabled":true,"active":true}),
         );
-        assert_eq!(rows[3]["model_type"], "unknown", "not a GGUF file");
+        put(
+            "models",
+            "kokoro",
+            json!({"id":"kokoro","provider_id":"hiveagents","model_type":"tts","enabled":true}),
+        );
+        put(
+            "models",
+            "gpt",
+            json!({"id":"gpt","provider_id":"openai","model_type":"llm","enabled":true}),
+        );
+        // What an earlier sync stored for the model that stays: off, text only and with the default window.
+        put(
+            "models",
+            QWEN,
+            json!({"id":QWEN,"provider_id":"hiveagents","model_type":"llm","enabled":false,"active":false,
+            "context_window":50000,"capabilities":"[\"chat\",\"streaming\"]","source":"discovered"}),
+        );
+        put(
+            "agents",
+            "bee",
+            json!({"id":"bee","provider_id":"hiveagents","model_id":"Old.gguf"}),
+        );
+        put(
+            "agents",
+            "other",
+            json!({"id":"other","provider_id":"openai","model_id":"gpt"}),
+        );
+        ensure(&db).unwrap();
+        assert!(get("models", "Old.gguf").is_none());
+        assert!(get("models", "kokoro").is_some() && get("models", "gpt").is_some());
+        let qwen = get("models", QWEN).unwrap();
+        assert_eq!(
+            (&qwen["enabled"], &qwen["active"]),
+            (&json!(true), &json!(true))
+        );
+        assert_eq!(qwen["context_window"], 500_000);
+        assert!(supports(&qwen, "vision"));
+        assert_eq!(get("agents", "bee").unwrap()["model_id"], QWEN);
+        assert_eq!(get("agents", "other").unwrap()["model_id"], "gpt");
+        // A later start respects what the person changed.
+        let mut chosen = qwen;
+        chosen["enabled"] = json!(false);
+        chosen["context_window"] = json!(200_000);
+        put("models", QWEN, chosen);
+        ensure(&db).unwrap();
+        let qwen = get("models", QWEN).unwrap();
+        assert_eq!(qwen["enabled"], false);
+        assert_eq!(qwen["context_window"], 200_000);
     }
 }

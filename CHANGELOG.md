@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **HiveAgents: one chat model, Qwen4 35B (Q6), with a 500,000 context and pictures.** The other chat models leave the list on start and a sync does not bring them back; agents that used one move to it. Voices stay. Its row is switched on once: later changes by the person are kept.
+- **HiveAgents: a model is mounted with its picture reader.** When Hive loads a model it also asks for the projector in the model's own folder; before, it was mounted for text only.
+
 ## npm and Python 0.1.5 (2026-12-28)
 
 - **Gateway binaries 0.1.7.** The ones attached to this release are `hive-gateway-rust` 0.1.7: pictures in the app's chat, the channel's vision model and retries when a provider is down. The details are in the next section.

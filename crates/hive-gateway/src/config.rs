@@ -1182,7 +1182,7 @@ pub fn with_computer_budget(mut policy: ObjectivePolicy, extra: u32) -> Objectiv
 }
 
 /// The window a Hive Agents model is loaded with when neither it nor its provider says otherwise.
-pub(crate) const HIVEAGENTS_DEFAULT_CONTEXT: u64 = 50_000;
+const HIVEAGENTS_DEFAULT_CONTEXT: u64 = 50_000;
 
 fn hiveagents_context(provider: &Value, model: &Value) -> u64 {
     model_context(provider, model).unwrap_or(HIVEAGENTS_DEFAULT_CONTEXT)

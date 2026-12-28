@@ -28,7 +28,7 @@ async fn wire_cold_backend_loads_the_gguf_then_infers_once_using_local() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
-        for step in 0..4 {
+        for step in 0..6 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut header = Vec::new();
             while !header.ends_with(b"\r\n\r\n") {
@@ -46,13 +46,20 @@ async fn wire_cold_backend_loads_the_gguf_then_infers_once_using_local() {
             socket.read_exact(&mut body).await.unwrap();
             let response=match step {
                 0=>{assert!(header.starts_with("get /api/status "));json!({"loaded":false})},
-                1=>{
+                // The model's folder says which file lets it see pictures; both lists are asked for at once.
+                1|2=>if header.starts_with("get /api/models ") {
+                    json!([{"name":"Qwen.gguf","path":"/m/qwen/Qwen.gguf"}])
+                } else {
+                    assert!(header.starts_with("get /api/projectors "));
+                    json!([{"name":"mmproj.gguf","path":"/m/other/mmproj.gguf"},{"name":"mmproj.gguf","path":"/m/qwen/mmproj.gguf"}])
+                },
+                3=>{
                     assert!(header.starts_with("post /api/load "));
                     let value:serde_json::Value=serde_json::from_slice(&body).unwrap();
-                    assert_eq!(value,json!({"model":"Qwen.gguf","config":{"ctx":32768}}));
+                    assert_eq!(value,json!({"model":"Qwen.gguf","config":{"ctx":32768,"mmproj":"/m/qwen/mmproj.gguf"}}));
                     json!({"success":true})
                 },
-                2=>{assert!(header.starts_with("get /api/status "));json!({"loaded":true,"model":{"name":"Qwen.gguf"}})},
+                4=>{assert!(header.starts_with("get /api/status "));json!({"loaded":true,"model":{"name":"Qwen.gguf"}})},
                 _=>{
                     assert!(header.starts_with("post /v1/chat/completions "));
                     let value:serde_json::Value=serde_json::from_slice(&body).unwrap();
@@ -212,7 +219,7 @@ async fn wire_preparing_a_model_loads_it_without_asking_it_anything() {
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
         let mut routes = vec![];
-        for step in 0..3 {
+        for step in 0..5 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut header = Vec::new();
             while !header.ends_with(b"\r\n\r\n") {
@@ -228,7 +235,13 @@ async fn wire_preparing_a_model_loads_it_without_asking_it_anything() {
             routes.push(header.lines().next().unwrap().to_owned());
             let response = match step {
                 0 => json!({"loaded":false}),
-                1 => json!({"success":true}),
+                // A backend that lists nothing useful: the model is loaded without a picture reader.
+                1 | 2 => json!({}),
+                3 => {
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(value["config"], json!({"ctx":32768}));
+                    json!({"success":true})
+                }
                 _ => json!({"loaded":true,"model":{"name":"Qwen.gguf"}}),
             }
             .to_string();
@@ -241,11 +254,14 @@ async fn wire_preparing_a_model_loads_it_without_asking_it_anything() {
         provider.prepare_model("Qwen.gguf").await.unwrap(),
         "a managed backend loads it"
     );
-    let routes = server.await.unwrap();
+    let mut routes = server.await.unwrap();
+    routes[1..3].sort(); // The two lists are asked for at once.
     assert_eq!(
         routes,
         [
             "get /api/status http/1.1",
+            "get /api/models http/1.1",
+            "get /api/projectors http/1.1",
             "post /api/load http/1.1",
             "get /api/status http/1.1"
         ]

@@ -1188,9 +1188,29 @@
     {
       "id": "hiveagents",
       "source_url": "https://llm.hiveagents.io/v1/models",
-      "reviewed_at": "2026-11-13",
-      "note": "Public catalog could not be verified. Use authenticated sync against the configured endpoint; no model IDs invented.",
-      "models": []
+      "reviewed_at": "2026-12-28",
+      "note": "One chat model by the owner's decision (2026-12-28): the backend serves one model at a time. `only_these_chat_models` takes the others out of the list; voices are kept.",
+      "only_these_chat_models": true,
+      "models": [
+        {
+          "wire_id": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+          "name": "Qwen4 35B",
+          "model_type": "llm",
+          "capabilities": [
+            "chat",
+            "vision",
+            "streaming",
+            "reasoning",
+            "function_calling"
+          ],
+          "availability_note": "Verificado el 2026-12-28 con Bee: texto, herramientas e imágenes, montado con 500.000 de contexto.",
+          "catalog_listed_at": "2026-12-28",
+          "refresh_capabilities": true,
+          "refresh_context_from": 50000,
+          "enabled": true,
+          "context_window": 500000
+        }
+      ]
     }
   ]
 }

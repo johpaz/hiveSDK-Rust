@@ -144,7 +144,40 @@ struct HttpControl<'a> {
 fn transient(status: u16) -> bool {
     matches!(status, 502 | 503 | 504 | 524 | 530)
 }
+/// The file that lets a model see pictures: the first projector kept in the model's own folder.
+fn projector_beside(model: &str, models: &Value, projectors: &Value) -> Option<String> {
+    fn folder(row: &Value) -> Option<&str> {
+        row["path"].as_str()?.rsplit_once('/').map(|(dir, _)| dir)
+    }
+    let home = models
+        .as_array()?
+        .iter()
+        .find(|m| m["name"] == model)
+        .and_then(folder)?;
+    projectors
+        .as_array()?
+        .iter()
+        .find(|p| folder(p) == Some(home))
+        .and_then(|p| p["path"].as_str())
+        .map(str::to_owned)
+}
 impl HttpControl<'_> {
+    /// Without it the backend mounts the model for text only. A backend that does not say leaves it out.
+    async fn projector(&self, model: &str) -> Option<String> {
+        let (models, projectors) =
+            tokio::join!(self.list("/api/models"), self.list("/api/projectors"));
+        projector_beside(model, &models?, &projectors?)
+    }
+    async fn list(&self, route: &str) -> Option<Value> {
+        let response = self
+            .call(reqwest::Method::GET, route)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()
+            .filter(|r| r.status().is_success())?;
+        serde_json::from_slice(&self.bytes(response).await.ok()?).ok()
+    }
     fn call(&self, method: reqwest::Method, route: &str) -> reqwest::RequestBuilder {
         let mut call = self
             .provider
@@ -197,9 +230,13 @@ impl Control for HttpControl<'_> {
             .map_err(|_| Error::Provider("HiveAgents returned invalid model status JSON".into()))
     }
     async fn load(&self, model: &str, context: u64) -> Result<()> {
+        let mut config = json!({"ctx":context});
+        if let Some(path) = self.projector(model).await {
+            config["mmproj"] = json!(path);
+        }
         let response = self
             .call(reqwest::Method::POST, "/api/load")
-            .json(&json!({"model":model,"config":{"ctx":context}}))
+            .json(&json!({"model":model,"config":config}))
             .timeout(Duration::from_secs(90))
             .send()
             .await;
@@ -347,6 +384,17 @@ mod tests {
         let mock = Mock::new(&[]);
         ensure_loaded(&mock, "local", 50000, 1).await.unwrap();
         assert!(mock.loads.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn the_projector_is_the_one_in_the_models_own_folder() {
+        let models =
+            json!([{"name":"A.gguf","path":"/m/a/A.gguf"},{"name":"B.gguf","path":"/m/b/B.gguf"}]);
+        let projectors = json!([{"name":"mmproj.gguf","path":"/m/a/mmproj.gguf"}]);
+        let find = |name| projector_beside(name, &models, &projectors);
+        assert_eq!(find("A.gguf").as_deref(), Some("/m/a/mmproj.gguf"));
+        assert_eq!(find("B.gguf"), None);
+        assert_eq!(find("C.gguf"), None);
+        assert_eq!(projector_beside("A.gguf", &json!({}), &projectors), None);
     }
     #[test]
     fn providers_for_the_same_backend_share_a_lease() {
