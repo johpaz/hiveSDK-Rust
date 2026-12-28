@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## Crate hive-gateway-rust 0.1.7 (2026-12-28)
+
 - **Gateway: the vision model chosen in a channel always reads its pictures,** also when the chat model can see. If it fails, a chat model that can see gets the picture itself. With none chosen, nothing changes.
 - **Gateway: a provider that is down for a moment is tried again.** With a 503, a 429 or no connection, which ran nothing, the request is repeated up to twice, a few seconds apart (HiveAgents keeps its own handling). If it still fails the person is told in plain words, and the output limit is only named when the request itself was refused.
 - **Gateway: pictures attached in the app's chat are seen.** They were only saved as a file with no reader; now they go to the chat model if it can see, or are described by the channel's vision model (`vision_model_id`), as in the other channels. Up to 5 MB, and with no need for a work folder.
