@@ -55,6 +55,9 @@ pub const CAPABILITIES: &[&str] = &[
     "cron",
 ];
 const MAX_BODY: usize = 1024 * 1024;
+/// A chat message carries its attachment in base64 (four bytes for every three): the largest one the app may attach
+/// has to fit, or the connection is cut with no reason given.
+const MAX_CHAT_MESSAGE: usize = crate::documents::MAX_INLINE_BYTES / 3 * 4 + MAX_BODY;
 /// Photos (up to 10 MB, sent as base64) and voice samples travel in the body of the studio's routes: only they get more room.
 const MAX_MEDIA_BODY: usize = 20 * 1024 * 1024;
 
@@ -155,9 +158,14 @@ pub async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }
         headers.push_str("\r\n");
         socket.write_all(headers.as_bytes()).await?;
+        let limit = if meeting || realtime {
+            MAX_BODY
+        } else {
+            MAX_CHAT_MESSAGE
+        };
         let config = WebSocketConfig {
-            max_message_size: Some(MAX_BODY),
-            max_frame_size: Some(MAX_BODY),
+            max_message_size: Some(limit),
+            max_frame_size: Some(limit),
             ..Default::default()
         };
         let upgraded = WebSocketStream::from_raw_socket(socket, Role::Server, Some(config)).await;
@@ -264,6 +272,13 @@ fn public_route(request: &Request<Vec<u8>>) -> bool {
 }
 
 async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Vec<u8>>> {
+    read_request_within(socket, MAX_BODY).await
+}
+
+async fn read_request_within<S: AsyncRead + Unpin>(
+    socket: &mut S,
+    max_body: usize,
+) -> Result<Request<Vec<u8>>> {
     // Read exactly through the header so WebSocket frames cannot be consumed by HTTP.
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
@@ -297,7 +312,7 @@ async fn read_request<S: AsyncRead + Unpin>(socket: &mut S) -> Result<Request<Ve
     let limit = if parsed.path.is_some_and(|p| p.starts_with("/api/video/")) {
         MAX_MEDIA_BODY
     } else {
-        MAX_BODY
+        max_body
     };
     if size > limit {
         return Err("Petición demasiado grande".into());

@@ -384,7 +384,9 @@ async fn provider() -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<
             let (mut socket, _) = listener.accept().await.unwrap();
             let requests = requests.clone();
             tokio::spawn(async move {
-                let request = read_request(&mut socket).await.unwrap();
+                let request = read_request_within(&mut socket, MAX_CHAT_MESSAGE)
+                    .await
+                    .unwrap();
                 assert_eq!(request.uri().path(), "/v1/chat/completions");
                 assert_eq!(request.headers()["authorization"], "Bearer fixture-key");
                 assert_eq!(request.headers()["x-fixture"], "sdk-rust");
@@ -13686,6 +13688,57 @@ async fn a_document_attached_in_the_apps_chat_is_saved_in_the_agents_folder_and_
         1,
         "only the good one was saved"
     );
+}
+
+#[tokio::test]
+async fn an_attachment_as_large_as_the_app_allows_does_not_cut_the_chat() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (llm_url, llm_seen, llm) = provider().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    seed(home.path(), &llm_url);
+    let app = Arc::new(App::open(home.path().to_owned()).unwrap());
+    make_vision(&app, true);
+    let id = app.selection().unwrap().agent["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut agent = app.db.col_get("agents", &id).unwrap().unwrap().doc;
+    agent["workspace"] = json!(folder.path());
+    app.db
+        .col_put("agents", &id, &agent, PutOptions::default())
+        .unwrap();
+    let (base, server) = serve(app.clone()).await;
+    let mut ws = connect_ws(&base).await;
+    // A screenshot of 2 MB, and the largest file the app lets the person attach.
+    for (name, size) in [
+        ("captura.png", 2_000_000),
+        ("grande.png", crate::documents::MAX_INLINE_BYTES),
+    ] {
+        let mut bytes = STANDARD.decode(TINY_PNG).unwrap();
+        bytes.resize(size, 0);
+        let thread = conversation(&base).await;
+        ws.send(Message::Text(
+            json!({"type":"message","threadId":thread,"content":"mira",
+            "document":{"fileName":name,"mimeType":"image/png","base64":STANDARD.encode(&bytes)}})
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+        loop {
+            let next = frame(&mut ws).await;
+            assert_ne!(next["type"], "error", "{name}: {next}");
+            if next["type"] == "process"
+                && next["turnDone"] != false
+                && next["processStatus"] == "done"
+            {
+                break;
+            }
+        }
+    }
+    assert_eq!(last_user_parts(&llm_seen.lock().unwrap()[0]).1.len(), 1);
+    server.abort();
+    llm.abort();
 }
 
 #[tokio::test]
