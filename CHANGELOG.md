@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## npm and Python 0.1.5 (2026-12-28)
+
+- **Gateway binaries 0.1.7.** The ones attached to this release are `hive-gateway-rust` 0.1.7: pictures in the app's chat, the channel's vision model and retries when a provider is down. The details are in the next section.
+- **npm and Python: same engine, no API changes.** They are now built with Rust 1.101.0.
+
 ## Crate hive-gateway-rust 0.1.7 (2026-12-28)
 
 - **Gateway: the vision model chosen in a channel always reads its pictures,** also when the chat model can see. If it fails, a chat model that can see gets the picture itself. With none chosen, nothing changes.
