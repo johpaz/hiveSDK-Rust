@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## Crate hive-gateway-rust 0.1.9 (2026-12-28)
+
 - **Gateway: an attachment of more than about 750 KB no longer cuts the app's chat.** The connection took messages of up to 1 MB while the app lets a person attach 10 MB; both now agree.
 
 ## Crates hive-agent-core 0.1.6 and hive-gateway-rust 0.1.8 (2026-12-28)
