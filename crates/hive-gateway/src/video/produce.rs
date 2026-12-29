@@ -7,7 +7,7 @@ use super::{
     StudioError, assert_editable, cards, eleven,
     eleven::Word,
     gemini::{self, ApiError, Reference},
-    hiveagents, load, media,
+    hiveagents, lips, load, media,
     model::*,
     mutate,
 };
@@ -288,7 +288,8 @@ struct Dressed {
 /// Puts the voice and the times on a clip that has dialogue.
 ///  · no character and no ElevenLabs narrator: Gemini's text to speech, mixed over the clip;
 ///  · «narration»: ElevenLabs narrates over a clip where nobody speaks;
-///  · «sync»: Gemini spoke the line (lips) and the person's voice, synthesized, is fitted word by word to that speech;
+///  · «sync»: Gemini spoke the line (lips) and the person's voice, synthesized, is fitted phrase by phrase to that speech;
+///  · «lips»: the person's voice goes whole and HeyGen redoes the mouth of the clip to follow it;
 ///  · «convert»: ElevenLabs changes Gemini's voice for the person's.
 /// If something fails the clip keeps Gemini's voice and the person is told.
 async fn dress_clip(
@@ -403,52 +404,17 @@ async fn dress_clip(
                     Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo cambiar la voz ({}). Se conserva la voz de Gemini en esta escena.", cut(&e.message, 140))),
                 }
             }
-            (Some(vid), Some(st), true, Some(key), Some(gem_audio))
-                if !hiveagents::is_voice(vid) =>
-            {
-                // «sync»: YOUR voice (text to speech) fitted word by word to the timing of Gemini's speech, which is where the lips move.
-                job.note("step", Some(n), &format!("{tag} · Generando la voz «{who}» (ElevenLabs {}) y ajustándola palabra por palabra a los labios…", text(st, "model_id")));
-                let attempt: Result<(Vec<u8>, Vec<Word>), String> = async {
-                    let target = match eleven::align(key, gem_audio, "audio/wav", &spoken).await {
-                        Ok(w) => w,
-                        Err(_) => {
-                            let (a, b, _) = media::speech_span(gem_audio).await.map_err(|e| e.0)?;
-                            media::spread_words(&spoken, a, b)
-                        }
-                    };
-                    let (tts, timed) = eleven::synthesize_timed(key, vid, dialogue, st)
-                        .await
-                        .map_err(msg)?;
-                    let own = if timed.is_empty() {
-                        match eleven::align(key, &tts, "audio/mpeg", &spoken).await {
-                            Ok(w) => w,
-                            Err(_) => {
-                                let wav = media::extract_audio(&tts).await.map_err(|e| e.0)?;
-                                let (a, b, _) = media::speech_span(&wav).await.map_err(|e| e.0)?;
-                                media::spread_words(&spoken, a, b)
-                            }
-                        }
+            (Some(vid), Some(st), true, key, Some(gem_audio))
+                if st["mode"] != "convert"
+                    && if hiveagents::is_voice(vid) {
+                        st["mode"] == "lips"
                     } else {
-                        timed
-                    };
-                    let warped = media::warp_to_timing(
-                        &tts,
-                        &own,
-                        &target,
-                        scene["seconds"].as_f64().unwrap_or(5.0),
-                    )
-                    .await
-                    .map_err(|e| e.0)?;
-                    let swapped =
-                        media::replace_audio(&bytes, &warped, st["volume"].as_f64().unwrap_or(1.0))
-                            .await
-                            .map_err(|e| e.0)?;
-                    Ok((swapped, target))
-                }
-                .await;
-                match attempt {
-                    Ok((swapped, target)) => return Dressed { bytes: swapped, words: target },
-                    Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo poner tu voz ajustada a los labios ({}). Se conserva la voz de Gemini en esta escena.", cut(&e, 140))),
+                        key.is_some()
+                    } =>
+            {
+                match own_voice(job, &bytes, gem_audio, key.as_deref(), vid, &who, scene, st, n, &tag).await {
+                    Ok(dressed) => return dressed,
+                    Err(e) => job.note("warn", Some(n), &format!("{tag} · No se pudo poner tu voz ({}). Se conserva la voz de Gemini en esta escena.", cut(&e, 140))),
                 }
             }
             (Some(_), _, false, _, _) | (Some(_), Some(_), _, None, _) => {
@@ -485,6 +451,117 @@ async fn dress_clip(
         }
     }
     Dressed { bytes, words }
+}
+
+/// The person's voice, generated once, on a clip where Gemini speaks. «lips»: it stays whole and the mouth is redone; if
+/// that is not possible, or in «sync», it is fitted phrase by phrase to the lips the clip already has.
+async fn own_voice(
+    job: &Job,
+    clip: &[u8],
+    gem_audio: &[u8],
+    key: Option<&str>,
+    voice: &str,
+    who: &str,
+    scene: &Value,
+    st: &Value,
+    n: usize,
+    tag: &str,
+) -> Result<Dressed, String> {
+    let dialogue = text(scene, "dialogue");
+    let spoken = gemini::strip_audio_tags(dialogue);
+    let gain = st["volume"].as_f64().unwrap_or(1.0);
+    let whole = st["mode"] == "lips";
+    let total = match media::seconds_of(clip).await {
+        s if s > 0.0 => s,
+        _ => scene["seconds"].as_f64().unwrap_or(5.0),
+    };
+    job.note(
+        "step",
+        Some(n),
+        &format!("{tag} · Generando la voz «{who}»…"),
+    );
+    let (voice_audio, mime, timed) = match key {
+        Some(k) if !hiveagents::is_voice(voice) => {
+            let (audio, words) = eleven::synthesize_timed(k, voice, dialogue, st)
+                .await
+                .map_err(api)?;
+            (audio, "audio/mpeg", words)
+        }
+        _ => (
+            hiveagents::speak(&job.app, key, voice, dialogue, st)
+                .await
+                .map_err(api)?,
+            "audio/wav",
+            vec![],
+        ),
+    };
+    let own = if timed.is_empty() {
+        words_of(job, (n, tag), key, &voice_audio, mime, &spoken).await?
+    } else {
+        timed
+    };
+    if whole {
+        job.note("step", Some(n), &format!("{tag} · HeyGen está moviendo los labios para seguir tu voz completa… (puede tardar unos minutos)"));
+        let attempt: Result<Dressed, media::MediaError> = async {
+            let start = media::speech_span(gem_audio)
+                .await
+                .map_or(0.2, |(a, _, _)| a);
+            let (line, words) = media::lay_whole(&voice_audio, &own, start, total).await?;
+            // The price of the clip plus two seconds of margin for the rounding of its length.
+            let max = (total.ceil() as u64 + 2) * LIPS_CREDITS_PER_SECOND;
+            let mouth = lips::redo_mouth(clip, &line, max).await?;
+            // The voice that is heard is the original one, not the copy that comes back in the clip.
+            let bytes = media::replace_audio(&mouth, &line, gain).await?;
+            Ok(Dressed { bytes, words })
+        }
+        .await;
+        match attempt {
+            Ok(dressed) => return Ok(dressed),
+            Err(e) => job.note("warn", Some(n), &format!("{tag} · HeyGen no pudo rehacer los labios ({}). Tu voz se ajusta por frases a los labios del clip.", cut(&e.0, 200))),
+        }
+    }
+    job.note(
+        "step",
+        Some(n),
+        &format!("{tag} · Ajustando tu voz por frases a los labios…"),
+    );
+    let target = words_of(job, (n, tag), key, gem_audio, "audio/wav", &spoken).await?;
+    let (line, words) = media::warp_to_timing(&voice_audio, &own, &target, total)
+        .await
+        .map_err(|e| e.0)?;
+    let bytes = media::replace_audio(clip, &line, gain)
+        .await
+        .map_err(|e| e.0)?;
+    Ok(Dressed { bytes, words })
+}
+
+/// When each word of an audio is said: forced alignment, else spread over the stretch with speech. An estimate is
+/// said in the log: the voice then follows the lips less closely, and the cause (a key without permission) can be fixed.
+async fn words_of(
+    job: &Job,
+    (n, tag): (usize, &str),
+    key: Option<&str>,
+    audio: &[u8],
+    mime: &str,
+    spoken: &str,
+) -> Result<Vec<Word>, String> {
+    if let Some(k) = key {
+        match eleven::align(k, audio, mime, spoken).await {
+            Ok(words) if !words.is_empty() => return Ok(words),
+            Ok(_) => {}
+            Err(e) => {
+                let why = if e.code == "auth" {
+                    "la clave guardada no tiene ese permiso: actívale «Forced Alignment» en elevenlabs.io → Developers → API Keys".to_owned()
+                } else {
+                    cut(&e.message, 160)
+                };
+                job.note("warn", Some(n), &format!("{tag} · ElevenLabs no pudo medir cuándo se dice cada palabra ({why}). Los tiempos son aproximados."));
+            }
+        }
+    }
+    let wav = media::extract_audio(audio).await.map_err(|e| e.0)?;
+    let (a, b, _) = media::speech_span(&wav).await.map_err(|e| e.0)?;
+    Ok(media::spread_words(spoken, a, b))
 }
 
 fn cut(s: &str, max: usize) -> String {

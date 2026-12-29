@@ -18,6 +18,8 @@ pub const MAX_CLIP_SECONDS: i64 = 15;
 pub const MAX_FRAME_CLIP_SECONDS: i64 = 10;
 pub const IMAGE_COST_ESTIMATE_USD: f64 = 0.04;
 pub const MUSIC_COST_USD: f64 = 0.08;
+/// What HeyGen charges to redo the mouth of a clip, in credits of the person's plan (checked on 2026-12-28).
+pub const LIPS_CREDITS_PER_SECOND: u64 = 7;
 pub const VIDEO_MODEL_ID: &str = "gemini-omni-1.2-flash";
 pub const STUDIO_IMAGE_MODEL: &str = "gemini-nano-banana-2.1";
 pub const STUDIO_FOLDER: &str = "estudio-videos";
@@ -190,7 +192,7 @@ pub fn normalize_voice_settings(input: &Value) -> Value {
             .unwrap_or(0.0);
     }
     json!({
-        "mode": match input["mode"].as_str() { Some("narration") => "narration", Some("convert") => "convert", _ => "sync" },
+        "mode": match input["mode"].as_str() { Some("narration") => "narration", Some("convert") => "convert", Some("lips") => "lips", _ => "sync" },
         "model_id": model,
         "stability": stability,
         "similarity": clamp(&input["similarity"], 0.0, 1.0, 0.75),
@@ -547,6 +549,22 @@ pub fn scene_cost_usd(p: &Value, s: &Value) -> f64 {
     }
 }
 
+/// HeyGen credits of a scene whose voice goes first (the mouth is redone to follow it); 0 for any other.
+pub fn lips_credits(p: &Value, s: &Value) -> u64 {
+    let wanted = text(s, "source") == "clip"
+        && !text(s, "dialogue").trim().is_empty()
+        && s["character_ids"].as_array().is_some_and(|a| !a.is_empty())
+        && speaker_for(p, s).is_some_and(|c| {
+            c["voice_id"].as_str().is_some_and(|v| !v.is_empty())
+                && c["voice_settings"]["mode"] == "lips"
+        });
+    if wanted {
+        s["seconds"].as_f64().unwrap_or(0.0).max(0.0).ceil() as u64 * LIPS_CREDITS_PER_SECOND
+    } else {
+        0
+    }
+}
+
 pub fn project_cost(p: &Value) -> Value {
     let scenes: Vec<&Value> = p["scenes"].as_array().into_iter().flatten().collect();
     let pending: Vec<&&Value> = scenes.iter().filter(|s| s["status"] != "done").collect();
@@ -573,6 +591,9 @@ pub fn project_cost(p: &Value) -> Value {
         "images_usd": images,
         "music_usd": music,
         "total_usd": round4(estimated + images + music),
+        // Credits of the person's HeyGen plan, apart from the dollars: what is left to produce, and redoing every voice.
+        "lips_credits": pending.iter().map(|s| lips_credits(p, s)).sum::<u64>(),
+        "lips_redub_credits": scenes.iter().filter(|s| can_redub(s)).map(|s| lips_credits(p, s)).sum::<u64>(),
         "dialogue_chars": pending.iter().map(|s| dialogue(s)).sum::<usize>(),
         // Scenes whose voice was never made or went stale (the voice, its settings or the text changed).
         "voice_pending": scenes.iter().filter(|s| can_redub(s) && s["dub_key"].as_str() != Some(dub_key_for(p, s).as_str())).count(),
@@ -647,6 +668,19 @@ mod tests {
         done["style"]["music"]["enabled"] = json!(false);
         done["scenes"][0]["status"] = json!("done");
         assert_eq!(project_cost(&done)["total_usd"], 0.04);
+    }
+
+    #[test]
+    fn a_voice_first_scene_counts_its_heygen_credits_apart_from_the_dollars() {
+        let mut p = project();
+        assert_eq!(project_cost(&p)["lips_credits"], 0);
+        p["characters"][0]["voice_id"] = json!("v");
+        p["characters"][0]["voice_settings"] = normalize_voice_settings(&json!({"mode":"lips"}));
+        assert_eq!(p["characters"][0]["voice_settings"]["mode"], "lips");
+        let c = project_cost(&p);
+        assert_eq!(c["lips_credits"], 28, "4 s at 7 credits");
+        assert_eq!(c["total_usd"], 0.4);
+        assert_eq!(c["lips_redub_credits"], 0);
     }
 
     #[test]

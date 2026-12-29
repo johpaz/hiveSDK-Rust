@@ -18,6 +18,7 @@ pub(crate) mod gemini;
 #[allow(dead_code)]
 pub(crate) mod hiveagents;
 pub(crate) mod identity;
+pub(crate) mod lips;
 #[allow(dead_code)]
 pub(crate) mod media;
 #[allow(dead_code)]
@@ -369,6 +370,8 @@ fn apply_characters(
         };
         let settings = match c.get("voice_settings") {
             None => prev["voice_settings"].clone(),
+            // A new character has nothing to merge with: its own settings are the ones to keep.
+            Some(patch) if prev["voice_settings"].is_null() => patch.clone(),
             Some(patch) => merged(&prev["voice_settings"], patch),
         };
         next.push(json!({
@@ -787,6 +790,9 @@ pub(crate) fn status(app: &App) -> Value {
         "voice_models": VOICE_MODELS.iter().map(|m| json!({"id":m.0,"label":m.1,"expressive":m.2})).collect::<Vec<_>>(),
         "voice_defaults": default_voice_settings(),
         "voice_preview_max_chars": 300,
+        // The «voice first» mode: why it cannot be used here (null when it can) and what it costs.
+        "lips_missing": lips::missing(),
+        "lips_credits_per_second": LIPS_CREDITS_PER_SECOND,
         "video_model": VIDEO_MODEL_ID,
         "image_model": STUDIO_IMAGE_MODEL,
         "folder": format!("{}/{}", crate::artifacts::output_dir(None).display(), STUDIO_FOLDER),

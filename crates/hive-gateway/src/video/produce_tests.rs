@@ -609,3 +609,91 @@ async fn a_failed_clip_stops_the_production_and_asks_for_a_new_approval() {
     );
     set_hosts(None);
 }
+
+/// A character with the person's voice: in «lips» the mouth is redone to the whole voice (here by a stand-in of the
+/// HyperFrames CLI), and when that fails the same voice, generated once, is fitted by phrases.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_voice_goes_first_and_falls_back_to_the_phrases() {
+    use std::os::unix::fs::PermissionsExt;
+    if !ffmpeg_ok() {
+        return;
+    }
+    let e = env().await;
+    let (_, out) = call(
+        &e.app,
+        "POST",
+        "/api/video/projects",
+        json!({"title":"Voz primero","brief":"x","resolution":"360p"}),
+    );
+    let id = out["project"]["id"].as_str().unwrap().to_owned();
+    let url = format!("/api/video/projects/{id}");
+    let (_, out) = call(
+        &e.app,
+        "PATCH",
+        &url,
+        json!({"characters":[{"name":"Ana","description":"d","voice_id":"voz1","voice_name":"Mi voz","voice_settings":{"mode":"lips"}}]}),
+    );
+    let cid = out["project"]["characters"][0]["id"].clone();
+    let (_, out) = call(
+        &e.app,
+        "PATCH",
+        &url,
+        json!({"style":{"music":{"enabled":false}},"scenes":[{"seconds":4,"prompt":"habla","dialogue":"Hola mundo","character_ids":[cid]}]}),
+    );
+    assert_eq!(out["project"]["cost"]["lips_credits"], 28, "{out}");
+    let bin = tempfile::tempdir().unwrap();
+    let cli = |name: &str, body: &str| {
+        let p = bin.path().join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let asked = bin.path().join("asked");
+    let good = cli(
+        "good",
+        &format!("echo \"$@\" > {}; cp clip.mp4 labios.mp4", asked.display()),
+    );
+    let bad = cli(
+        "bad",
+        "echo '{\"ok\":false,\"error\":\"sin saldo\"}'; exit 1",
+    );
+    *lips::TEST_CLI.lock().unwrap() = Some(good);
+    call(&e.app, "POST", &format!("{url}/approve"), Value::Null);
+    let (status, out) = call(&e.app, "POST", &format!("{url}/produce"), Value::Null);
+    assert_eq!(status, 202, "{out}");
+    wait_idle(&id).await;
+    let p = project_of(&e.app, &id);
+    assert_eq!(p["status"], "done", "{} {}", p["error"], p["activity"]);
+    let log = p["activity"].to_string();
+    assert!(
+        log.contains("seguir tu voz completa") && !log.contains("por frases"),
+        "{log}"
+    );
+    let args = std::fs::read_to_string(&asked).unwrap();
+    assert!(
+        args.contains("--type lipsync") && args.contains("--max-credits 42"),
+        "{args}"
+    );
+    assert_eq!(p["scenes"][0]["captions"].as_array().unwrap().len(), 2);
+    assert_eq!(p["cost"]["lips_redub_credits"], 28);
+
+    *lips::TEST_CLI.lock().unwrap() = Some(bad);
+    let before = e.seen.lock().unwrap().len();
+    call(&e.app, "POST", &format!("{url}/redub"), Value::Null);
+    wait_idle(&id).await;
+    *lips::TEST_CLI.lock().unwrap() = None;
+    let p = project_of(&e.app, &id);
+    let log = p["activity"].to_string();
+    assert!(
+        log.contains("sin saldo") && log.contains("Ajustando tu voz por frases"),
+        "{log}"
+    );
+    assert!(!log.contains("Se conserva la voz de Gemini"), "{log}");
+    let calls = e.seen.lock().unwrap()[before..].to_vec();
+    let voices = calls
+        .iter()
+        .filter(|(p, _)| p.contains("/text-to-speech/"))
+        .count();
+    assert_eq!(voices, 1, "the voice is paid once");
+    set_hosts(None);
+}

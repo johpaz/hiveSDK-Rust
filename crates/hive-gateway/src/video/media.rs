@@ -137,6 +137,17 @@ pub(crate) async fn duration_of(path: &Path) -> f64 {
     .unwrap_or(0.0)
 }
 
+/// Duration of a clip held in memory, in seconds (0 when it cannot be read).
+pub(crate) async fn seconds_of(clip: &[u8]) -> f64 {
+    let Ok(s) = Scratch::new("dur") else {
+        return 0.0;
+    };
+    match s.write("clip.mp4", clip) {
+        Ok(p) => duration_of(&p).await,
+        Err(_) => 0.0,
+    }
+}
+
 pub(crate) async fn probe_dims(path: &Path) -> (u32, u32) {
     let text = probe(
         path,
@@ -482,50 +493,150 @@ pub(crate) struct Piece {
     pub delay: f64,
 }
 
-/// Plans the slices: the voice is cut in the pause before each word and every slice is sped up or slowed down
-/// (within 0.75x–1.3x) so that each word starts where the target says it does, without overlapping the previous one.
-pub(crate) fn plan_pieces(from: &[Word], to: &[Word], source_len: f64) -> Vec<Piece> {
-    let n = from.len().min(to.len());
-    let mut pieces: Vec<Piece> = vec![];
-    let mut cursor = 0.0_f64;
-    for i in 0..n {
-        let cut_start = if i == 0 {
+/// The voice may run this much slower or faster to follow the lips before it stops sounding natural.
+const MIN_TEMPO: f64 = 0.88;
+const MAX_TEMPO: f64 = 1.12;
+/// The most a voice that does not fit in its clip is sped up (evenly, from start to end).
+const FIT_TEMPO: f64 = 1.5;
+
+/// Does the voice pause after word `i`? Only there can it be cut without breaking a phrase.
+fn pauses_after(words: &[Word], i: usize) -> bool {
+    let Some(next) = words.get(i + 1) else {
+        return true;
+    };
+    let gap = next.start - words[i].end;
+    gap >= 0.25 || (gap >= 0.06 && words[i].text.ends_with(['.', ',', ';', ':', '!', '?', '…']))
+}
+
+/// Plans the slices: the voice is cut only in its own pauses, so every phrase stays whole, and each phrase starts where
+/// the target says it does, at a single speed (0.88x–1.12x). Returns the slices and when each word is said afterwards.
+pub(crate) fn plan_phrases(
+    from: &[Word],
+    to: &[Word],
+    source_len: f64,
+    total: f64,
+) -> (Vec<Piece>, Vec<Word>) {
+    let (n, m) = (from.len(), to.len());
+    if n == 0 || m == 0 {
+        return (vec![], vec![]);
+    }
+    // The margin kept around a phrase: half the pause, up to 0.12 s.
+    let margin = |i: usize| ((from[i + 1].start - from[i].end) / 2.0).clamp(0.0, 0.12);
+    let (mut pieces, mut ranges, mut first) = (Vec::<Piece>::new(), vec![], 0);
+    for last in (0..n).filter(|i| pauses_after(from, *i)) {
+        let cut_start = if first == 0 {
             (from[0].start - 0.03).max(0.0)
         } else {
-            (from[i - 1].end + from[i].start) / 2.0
+            from[first].start - margin(first - 1)
         };
-        let cut_end = if i + 1 == n {
-            source_len
+        let cut_end = if last + 1 == n {
+            (from[last].end + 0.2).min(source_len.max(from[last].end))
         } else {
-            (from[i].end + from[i + 1].start) / 2.0
+            from[last].end + margin(last)
         };
-        let src_word = (from[i].end - from[i].start).max(0.02);
-        let dst_word = (to[i].end - to[i].start).max(0.02);
-        let factor = (dst_word / src_word).clamp(0.75, 1.3);
-        let tempo = 1.0 / factor;
-        let mut delay = to[i].start - (from[i].start - cut_start) * factor;
-        delay = delay.max(cursor).max(0.0);
-        cursor = delay + (cut_end - cut_start) * factor;
+        // The same stretch of the target, also when the two do not have the same number of words.
+        let (a, b) = (first * m / n, ((last + 1) * m).div_ceil(n) - 1);
+        let source = (from[last].end - from[first].start).max(0.05);
+        let target = (to[b].end - to[a].start).max(0.05);
+        let tempo = (source / target).clamp(MIN_TEMPO, MAX_TEMPO);
         pieces.push(Piece {
             from: cut_start,
             to: cut_end,
             tempo,
-            delay,
+            delay: to[a].start - (from[first].start - cut_start) / tempo,
         });
+        ranges.push((first, last));
+        first = last + 1;
     }
-    pieces
+    let len = |p: &Piece| (p.to - p.from) / p.tempo;
+    let whole: f64 = pieces.iter().map(len).sum();
+    if whole > total {
+        // It does not fit: every phrase is sped up by the same amount, one after another.
+        for p in &mut pieces {
+            p.tempo = (p.tempo * whole / total).min(FIT_TEMPO);
+        }
+    }
+    let mut cursor = 0.0_f64;
+    for p in &mut pieces {
+        p.delay = p.delay.max(cursor);
+        cursor = p.delay + len(p);
+    }
+    // Nothing is left out at the end: what goes past the clip is pulled back.
+    let mut limit = total;
+    for p in pieces.iter_mut().rev() {
+        p.delay = p.delay.min(limit - len(p)).max(0.0);
+        limit = p.delay;
+    }
+    let mut words = vec![];
+    for (p, (a, b)) in pieces.iter().zip(&ranges) {
+        words.extend(from[*a..=*b].iter().map(|w| said_at(w, p, total)));
+    }
+    (pieces, words)
 }
 
-/// Puts the synthesized voice on the timing of Gemini's speech: each word lands in the window of the target word.
+/// When a word of the source is said once its slice is in place.
+fn said_at(w: &Word, p: &Piece, total: f64) -> Word {
+    let at = |t: f64| (p.delay + (t - p.from) / p.tempo).clamp(0.0, total);
+    Word {
+        text: w.text.clone(),
+        start: at(w.start),
+        end: at(w.end),
+    }
+}
+
+/// Puts the synthesized voice on the timing of Gemini's speech, phrase by phrase. Returns the audio and when each word
+/// of it is said (the subtitles follow the voice that is heard, not the one it replaces).
 pub(crate) async fn warp_to_timing(
     tts: &[u8],
     from: &[Word],
     to: &[Word],
     total: f64,
-) -> MediaResult<Vec<u8>> {
+) -> MediaResult<(Vec<u8>, Vec<Word>)> {
     if from.is_empty() || to.is_empty() {
         return fail("Faltan los tiempos de las palabras para ajustar la voz.");
     }
+    place_voice(tts, total, |len| Ok(plan_phrases(from, to, len, total))).await
+}
+
+/// Lays the voice in one piece on `total` seconds, starting around `start`: earlier if it would not fit, and faster
+/// (evenly, up to 1.5x) only when it is longer than the clip.
+pub(crate) async fn lay_whole(
+    tts: &[u8],
+    from: &[Word],
+    start: f64,
+    total: f64,
+) -> MediaResult<(Vec<u8>, Vec<Word>)> {
+    let (Some(first), Some(last)) = (from.first(), from.last()) else {
+        return fail("Faltan los tiempos de las palabras para colocar la voz.");
+    };
+    place_voice(tts, total, |len| {
+        let cut = (first.start - 0.05).max(0.0);
+        let end = (last.end + 0.2).min(len.max(last.end));
+        let tempo = ((end - cut) / total).max(1.0);
+        if tempo > FIT_TEMPO {
+            return fail(
+                "la voz es demasiado larga para este clip: acorta el diálogo o alarga la escena",
+            );
+        }
+        let piece = Piece {
+            from: cut,
+            to: end,
+            tempo,
+            delay: start.min(total - (end - cut) / tempo).max(0.0),
+        };
+        let words = from.iter().map(|w| said_at(w, &piece, total)).collect();
+        Ok((vec![piece], words))
+    })
+    .await
+}
+
+/// Cuts the voice as planned and places the slices on `total` seconds. The level is left as the voice came: the
+/// loudness is set once, on the whole reel.
+async fn place_voice(
+    tts: &[u8],
+    total: f64,
+    plan: impl FnOnce(f64) -> MediaResult<(Vec<Piece>, Vec<Word>)>,
+) -> MediaResult<(Vec<u8>, Vec<Word>)> {
     let s = Scratch::new("warp")?;
     s.write("tts.bin", tts)?;
     let (ok, err) = ffmpeg(
@@ -549,7 +660,7 @@ pub(crate) async fn warp_to_timing(
         return fail(format!("No se pudo leer la voz generada: {err}"));
     }
     let source_len = duration_of(&s.path("tts.wav")).await;
-    let pieces = plan_pieces(from, to, source_len);
+    let (pieces, words) = plan(source_len)?;
     let mut chains = vec![];
     for (i, p) in pieces.iter().enumerate() {
         let ms = (p.delay * 1000.0).round().max(0.0) as i64;
@@ -567,9 +678,8 @@ pub(crate) async fn warp_to_timing(
         ));
     }
     let labels: String = (0..pieces.len()).map(|i| format!("[p{i}]")).collect();
-    // `apad` before `loudnorm`: otherwise the voice ends up 0.1 s shorter than the clip.
     let filter = format!(
-        "{};{labels}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0,apad=whole_dur={total:.3},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100[a]",
+        "{};{labels}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0,apad=whole_dur={total:.3},aresample=44100[a]",
         chains.join(";"),
         pieces.len()
     );
@@ -598,7 +708,7 @@ pub(crate) async fn warp_to_timing(
     if !ok {
         return fail(format!("No se pudo ajustar la voz a los labios: {err}"));
     }
-    s.read("warp.wav")
+    Ok((s.read("warp.wav")?, words))
 }
 
 // ─── trimming, joining, burning ──────────────────────────────────────────────
@@ -1217,6 +1327,9 @@ pub(crate) async fn burn_overlays(clip: &[u8], spec: &OverlaySpec) -> MediaResul
 
 // ─── master audio ────────────────────────────────────────────────────────────
 
+const MASTER_LUFS: f64 = -16.5;
+const MASTER_LOUDNESS: &str = "loudnorm=I=-16.5:TP=-2:LRA=11";
+
 pub(crate) struct MasterScene {
     pub path: PathBuf,
     pub start: f64,
@@ -1308,8 +1421,47 @@ pub(crate) fn build_master_filter(spec: &MasterSpec) -> (Vec<String>, String) {
         out = "[mix]".into();
     }
     // Social-media loudness (about −15 LUFS, peaks at −2 dB): without it the mix sat glued to the ceiling.
-    f.push(format!("{out}loudnorm=I=-16.5:TP=-2:LRA=11,aresample={SR},alimiter=limit=0.85,apad=whole_dur={},atrim=0:{}[a]", num(spec.total + 0.2), num(spec.total)));
+    f.push(format!(
+        "{out}{MASTER_LOUDNESS},aresample={SR},alimiter=limit=0.85,apad=whole_dur={},atrim=0:{}[a]",
+        num(spec.total + 0.2),
+        num(spec.total)
+    ));
     (inputs, f.join(";"))
+}
+
+/// The gain in dB that takes the mix to the loudness of the reel. None when it cannot be measured (or it is silence).
+async fn master_gain(inputs: &[String], filter: &str) -> Option<f64> {
+    let measure = filter.replace(
+        MASTER_LOUDNESS,
+        &format!("{MASTER_LOUDNESS}:print_format=json"),
+    );
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats"])
+        .args(inputs)
+        .args([
+            "-filter_complex",
+            &measure,
+            "-map",
+            "[a]",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .ok()?;
+    let log = String::from_utf8_lossy(&out.stderr);
+    let level: f64 = log
+        .split("\"input_i\"")
+        .nth(1)?
+        .split('"')
+        .nth(1)?
+        .parse()
+        .ok()?;
+    (level.is_finite() && level > -60.0).then(|| (MASTER_LUFS - level).clamp(-20.0, 20.0))
 }
 
 /// Builds the master track (one 192k AAC) and returns the bytes of an .m4a.
@@ -1318,7 +1470,14 @@ pub(crate) async fn build_master_audio(spec: &MasterSpec) -> MediaResult<Vec<u8>
         return fail("No hay escenas de las que armar el audio.");
     }
     let s = Scratch::new("master")?;
-    let (inputs, filter) = build_master_filter(spec);
+    let (inputs, mut filter) = build_master_filter(spec);
+    // One gain for the whole reel: `loudnorm` in a single pass rides the level and the voice swells and sinks.
+    if let Some(gain) = master_gain(&inputs, &filter).await {
+        filter = filter.replace(
+            MASTER_LOUDNESS,
+            &format!("volume={gain:.2}dB,alimiter=limit=0.79:attack=5:release=80:level=false"),
+        );
+    }
     let mut a = args(&["-y"]);
     a.extend(inputs);
     a.extend(args(&[
@@ -1489,21 +1648,45 @@ mod tests {
     }
 
     #[test]
-    fn each_word_lands_in_the_window_of_the_target_and_pieces_never_overlap() {
-        let from = [w("a", 0.1, 0.5), w("b", 0.7, 1.1), w("c", 1.3, 1.9)];
-        let to = [w("a", 0.3, 0.7), w("b", 1.0, 1.5), w("c", 1.8, 2.4)];
-        let pieces = plan_pieces(&from, &to, 2.0);
-        assert_eq!(pieces.len(), 3);
-        for (p, t) in pieces.iter().zip(&to) {
-            assert!(p.tempo >= 1.0 / 1.3 - 1e-9 && p.tempo <= 1.0 / 0.75 + 1e-9);
-            assert!(p.delay >= 0.0, "{p:?} {t:?}");
+    fn the_voice_is_cut_only_in_its_pauses_and_nothing_overlaps_or_is_lost() {
+        let from = [
+            w("Hola", 0.1, 0.4),
+            w("a", 0.45, 0.5),
+            w("todos.", 0.55, 1.0),
+            w("Hoy", 1.4, 1.6),
+            w("vemos", 1.65, 2.0),
+        ];
+        let to = [
+            w("Hola", 0.3, 0.9),
+            w("a", 0.9, 1.0),
+            w("todos.", 1.0, 1.4),
+            w("Hoy", 1.9, 2.0),
+            w("vemos", 2.1, 2.5),
+        ];
+        let (pieces, words) = plan_phrases(&from, &to, 2.4, 4.0);
+        assert_eq!(pieces.len(), 2, "one slice per phrase: {pieces:?}");
+        for p in &pieces {
+            assert!((MIN_TEMPO..=MAX_TEMPO).contains(&p.tempo), "{p:?}");
         }
-        for pair in pieces.windows(2) {
-            let end = pair[0].delay + (pair[0].to - pair[0].from) / pair[0].tempo;
-            assert!(pair[1].delay + 1e-9 >= end, "{pair:?}");
-        }
-        // the first word starts where the target says (within the margin of the cut)
-        assert!((pieces[0].delay + (0.1 - pieces[0].from) / pieces[0].tempo - 0.3).abs() < 0.2);
+        let end = |p: &Piece| p.delay + (p.to - p.from) / p.tempo;
+        assert!(pieces[1].delay + 1e-9 >= end(&pieces[0]));
+        // each phrase starts where the lips start it, and the subtitles follow the voice
+        assert!((words[0].start - 0.3).abs() < 0.01 && (words[3].start - 1.9).abs() < 0.01);
+        assert_eq!(words.len(), 5);
+        assert!(words.windows(2).all(|p| p[1].start >= p[0].end - 1e-9));
+        // a target that ends too late is pulled back inside the clip
+        let late: Vec<Word> = to
+            .iter()
+            .map(|x| w(&x.text, x.start + 1.6, x.end + 1.6))
+            .collect();
+        let (pieces, _) = plan_phrases(&from, &late, 2.4, 4.0);
+        assert!(end(&pieces[1]) <= 4.0 + 1e-9, "{pieces:?}");
+        // a voice longer than the clip is sped up by the same amount everywhere
+        let (pieces, _) = plan_phrases(&from, &to, 2.4, 1.6);
+        assert!(end(&pieces[1]) <= 1.6 + 1e-9, "{pieces:?}");
+        // a target with other words (Gemini said it differently) does not break it
+        assert_eq!(plan_phrases(&from, &to[..2], 2.4, 4.0).1.len(), 5);
+        assert!(plan_phrases(&[], &to, 2.4, 4.0).0.is_empty());
     }
 
     fn base_spec() -> MasterSpec {
@@ -1841,9 +2024,10 @@ mod tests {
         ]);
         let from = [w("a", 0.1, 0.8), w("b", 1.0, 1.9)];
         let to = [w("a", 0.5, 1.2), w("b", 2.0, 2.9)];
-        let out = warp_to_timing(&std::fs::read(&tts).unwrap(), &from, &to, 4.0)
+        let (out, words) = warp_to_timing(&std::fs::read(&tts).unwrap(), &from, &to, 4.0)
             .await
             .unwrap();
+        assert!((words[0].start - 0.5).abs() < 0.02, "{words:?}");
         let op = s.write("w.wav", &out).unwrap();
         assert!(
             (duration_of(&op).await - 4.0).abs() < 0.1,
@@ -1851,5 +2035,12 @@ mod tests {
             duration_of(&op).await
         );
         assert!(warp_to_timing(&[1, 2, 3], &[], &to, 4.0).await.is_err());
+        // the whole voice in one piece: as long as the clip, and refused when it cannot fit
+        let bytes = std::fs::read(&tts).unwrap();
+        let (out, words) = lay_whole(&bytes, &from, 1.0, 4.0).await.unwrap();
+        let op = s.write("l.wav", &out).unwrap();
+        assert!((duration_of(&op).await - 4.0).abs() < 0.1);
+        assert!((words[0].start - 1.05).abs() < 0.02 && (words[1].end - 2.85).abs() < 0.02);
+        assert!(lay_whole(&bytes, &from, 0.0, 1.0).await.is_err());
     }
 }

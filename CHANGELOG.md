@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Gateway, video studio: the person's voice is no longer cut word by word.** In «sync» it is fitted to the lips by whole phrases, cut only in its own pauses, at one speed per phrase (0.88x–1.12x). The subtitles follow the voice that is heard.
+- **Gateway, video studio: «voice first» (`voice_settings.mode: "lips"`).** The voice is generated whole and HeyGen redoes the mouth of the clip through the HyperFrames CLI, on the person's own sign-in (7 credits of their plan per second; `cost.lips_credits`). If it cannot, the same voice is fitted by phrases.
+- **Gateway, video studio: the log says when ElevenLabs could not time the words,** and why. A key without «Forced Alignment» left the voice on guessed times with no notice.
+- **Gateway, video studio: a character created with its own voice settings keeps them.** They were replaced by the default ones.
+- **Gateway, video studio: the loudness of a reel is one gain, measured first,** instead of two passes that rode the level of the voice.
+
 ## Crate hive-gateway-rust 0.1.9 (2026-12-28)
 
 - **Gateway: an attachment of more than about 750 KB no longer cuts the app's chat.** The connection took messages of up to 1 MB while the app lets a person attach 10 MB; both now agree.
