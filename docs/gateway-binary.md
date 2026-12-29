@@ -21,4 +21,4 @@ Es el **compañero de un perfil Hive existente** (una carpeta con `data/hivedb`)
 - El workflow **no se ha ejecutado todavía**: no hay remoto de GitHub. Lo verificado en local es el script de empaquetado (archivo, suma, rechazo de plataforma errónea) y la prueba de humo, con el binario de Linux.
 
 ## crates.io
-No se publica: `hive-agent-core` y el gateway dependen de `hivedb-core`, hoy una dependencia **Git** (`rev` fijo), y `cargo publish` la rechaza. Para publicar hace falta primero publicar `hivedb-core` (o aceptar otra vía de empaquetado) y fijar `repository`/`readme` en los `Cargo.toml`. Mientras tanto, desde Rust se usa como dependencia por Git o por ruta.
+Se publica a mano con `scripts/publish-crates.sh` (`hive-agent-core` y `hive-gateway-rust`): `cargo install hive-gateway-rust --locked`.

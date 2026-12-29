@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scope": "Conservative all-target workspace dependency inventory, including build/dev dependencies; not a list of code linked in an individual binary. License expressions are preserved, not selected or reinterpreted.",
   "cargo_lock_sha256": "859e9d08292cc9b045f7543ee0626529a461fd2d75c36cd401c95f0605db17d2",
-  "upstream_sources_sha256": "95ad5d1b51c46470d83d34eaf78d0e847c375d6863f86aeb98b367de0711c304",
+  "upstream_sources_sha256": "ad80d13ebbbdf337c56a8174a137e6d53fb1545d2efc01dcbaef1cfb9e0981d2",
   "status": "notice_sources_collected",
   "pending": [],
   "packages": [

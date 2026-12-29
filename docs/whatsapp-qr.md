@@ -40,4 +40,4 @@ Si desvinculas el dispositivo desde el teléfono, el canal borra esas claves, av
 
 ## Avisos de terceros
 
-El crate trae `wacore-libsignal` (implementación del protocolo Signal declarada MIT por su autor). Antes de **distribuir** un binario con esta feature, revisa su origen y regenera `third_party/inventory.json` (`scripts/third-party-notices.py`, necesita red). Los binarios publicados no deben activarla sin esa revisión.
+El crate trae `wacore-libsignal` 0.7.0 (protocolo Signal). **Su licencia no está clara:** el paquete se declara MIT, pero 31 de sus 49 archivos `.rs` llevan la cabecera «Copyright Signal Messenger, LLC · SPDX-License-Identifier: AGPL-3.0-only». La AGPL puede obligar a quien **distribuye** un binario con ese código a ofrecer el código fuente completo bajo la misma licencia. El 29-12-2026 el dueño del proyecto lo supo y decidió incluir la feature por defecto; eso registra la decisión, no resuelve la licencia. Quien redistribuya el gateway debe valorarlo o compilar con `--no-default-features`, que lo deja fuera. La evidencia está en `third_party/upstream-sources.json`.

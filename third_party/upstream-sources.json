@@ -1,713 +1,713 @@
 {
- "schema_version": 1,
- "packages": [
-  {
-   "name": "buffa-descriptor",
-   "version": "0.9.2",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "2b7dd79a6898e70dac8adae959c8ad2cae51ed96397935c91c996280cedcb55e",
-   "vcs_commit": "1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7",
-   "documents": [
+  "schema_version": 1,
+  "packages": [
     {
-     "url": "https://raw.githubusercontent.com/anthropics/buffa/1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7/LICENSE",
-     "commit": "1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7",
-     "sha256": "e26ae9475108d3b118fe27915d36e8c5ab72732a8bbba24787eb4f45492c3300"
-    }
-   ]
-  },
-  {
-   "name": "diesel_attribute_parser",
-   "version": "0.1.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "de6c008369e0bc4e26f385874b8d1da517112b4ebe2f8e6b1e3331c781039d71",
-   "vcs_commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/diesel-rs/diesel/f01af46c267ad842db2f3140ba76ac993910eda3/LICENSE-MIT",
-     "commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
-     "sha256": "05f6aab1f9adf1e248e11a2734f9554d1220fa18f31773eb60e61cc7a283d99a"
+      "name": "hivedb-core",
+      "version": "0.7.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ba4b2545c863d9c2c7e0fd5dcc1b56a3fc2cb96ea44e44f53fba520661be5383",
+      "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+          "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/diesel-rs/diesel/f01af46c267ad842db2f3140ba76ac993910eda3/LICENSE-APACHE",
-     "commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
-     "sha256": "d548bb26eee0834237e749540368a9cbbd19174fd59b0b119f1daaecb912057d"
-    }
-   ]
-  },
-  {
-   "name": "hivedb-core",
-   "version": "0.7.3",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "ba4b2545c863d9c2c7e0fd5dcc1b56a3fc2cb96ea44e44f53fba520661be5383",
-   "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
-     "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
-     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-    }
-   ]
-  },
-  {
-   "name": "hivedb-index",
-   "version": "0.7.3",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "9cb780ecf7ac0383f660df6e3ca3841d553e3ccaa84ea3a41964fe700621515c",
-   "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
-     "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
-     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-    }
-   ]
-  },
-  {
-   "name": "htmlescape",
-   "version": "0.3.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "e9025058dae765dee5070ec375f591e2ba14638c63feff74f13805a72e523163",
-   "packaged_evidence": [
-    "Cargo.toml"
-   ],
-   "documents": [],
-   "note": "Accepted by the project owner on 2026-11-17: the packaged Cargo.toml declaration (license = \"Apache-2.0 / MIT / MPL-2.0\", author Viktor Dahl) is the notice. Upstream (veddan/rust-htmlescape) has no license text at the commit that reproduces the archive (1699b539179798e705ad8464128492a0a0092876) nor at HEAD; there is no copyright line to quote."
-  },
-  {
-   "name": "jni",
-   "version": "0.22.4",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498",
-   "vcs_commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-APACHE",
-     "commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
-     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      "name": "hivedb-index",
+      "version": "0.7.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "9cb780ecf7ac0383f660df6e3ca3841d553e3ccaa84ea3a41964fe700621515c",
+      "vcs_commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/johpaz/hive-db/a3feaafd144ae1ddbe041d5047b3920b0a31d651/LICENSE",
+          "commit": "a3feaafd144ae1ddbe041d5047b3920b0a31d651",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT",
-     "commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
-     "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
-    }
-   ]
-  },
-  {
-   "name": "jni-macros",
-   "version": "0.22.4",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3",
-   "vcs_commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/33045a124105c939d1e2cbdcb5a39e5d868ffa03/LICENSE-APACHE",
-     "commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
-     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      "name": "htmlescape",
+      "version": "0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "e9025058dae765dee5070ec375f591e2ba14638c63feff74f13805a72e523163",
+      "packaged_evidence": [
+        "Cargo.toml"
+      ],
+      "documents": [],
+      "note": "Accepted by the project owner on 2026-11-17: the packaged Cargo.toml declaration (license = \"Apache-2.0 / MIT / MPL-2.0\", author Viktor Dahl) is the notice. Upstream (veddan/rust-htmlescape) has no license text at the commit that reproduces the archive (1699b539179798e705ad8464128492a0a0092876) nor at HEAD; there is no copyright line to quote."
     },
     {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/33045a124105c939d1e2cbdcb5a39e5d868ffa03/LICENSE-MIT",
-     "commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
-     "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
-    }
-   ]
-  },
-  {
-   "name": "jni-sys-macros",
-   "version": "0.4.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264",
-   "vcs_commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-APACHE",
-     "commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
-     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+      "name": "jni",
+      "version": "0.22.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498",
+      "vcs_commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-APACHE",
+          "commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT",
+          "commit": "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7",
+          "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT",
-     "commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
-     "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
-    }
-   ]
-  },
-  {
-   "name": "jsonschema-regex",
-   "version": "0.58.6",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "a968fffd387b2ab005bf00c1851f5d26e90df05b6f7ad609ed0d620033cca5e7",
-   "vcs_commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/Stranger6667/jsonschema/55ac1664384793c5d3b20745d3f9c169dfe2c06f/LICENSE",
-     "commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
-     "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038"
-    }
-   ]
-  },
-  {
-   "name": "jsonschema-value",
-   "version": "0.58.6",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "39b7670345e5ce87371339d13705dbb9276b7e3e934bbe1efa2c6734a1f65a96",
-   "vcs_commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/Stranger6667/jsonschema/55ac1664384793c5d3b20745d3f9c169dfe2c06f/LICENSE",
-     "commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
-     "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038"
-    }
-   ]
-  },
-  {
-   "name": "napi",
-   "version": "3.14.2",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "a4e2cf85c02d9b057898c485b824c3c416b65193689e2b7f517efc94b86ed24c",
-   "vcs_commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/8bab46ee5dfd48a7b51e8bad3d09aed315ada4df/LICENSE",
-     "commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
-     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
-    }
-   ]
-  },
-  {
-   "name": "napi-build",
-   "version": "2.6.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "b899b545d3aa6dca985939059f258c5488d34e4ecf39c274e20009748f4b846d",
-   "vcs_commit": "a94cef33f62e74682963dd085e283f52dcec2600",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/a94cef33f62e74682963dd085e283f52dcec2600/LICENSE",
-     "commit": "a94cef33f62e74682963dd085e283f52dcec2600",
-     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
-    }
-   ]
-  },
-  {
-   "name": "napi-derive",
-   "version": "3.6.12",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "92cec6048ac04041ac8055bdce1ec4f353416cd443ba9222bf73af790c3d4495",
-   "vcs_commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/8bab46ee5dfd48a7b51e8bad3d09aed315ada4df/LICENSE",
-     "commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
-     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
-    }
-   ]
-  },
-  {
-   "name": "napi-derive-backend",
-   "version": "6.1.5",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "fae2444f4ba7333754bb73414ff8059dec2cb23b83a95bd1a0bf08169eed1be0",
-   "vcs_commit": "4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f/LICENSE",
-     "commit": "4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f",
-     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
-    }
-   ]
-  },
-  {
-   "name": "napi-sys",
-   "version": "3.4.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "e22a4f25c16a5c5411d987cd6fbd48313522ae1789ade2d6dd3efdc6d40a0fc8",
-   "vcs_commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/37109f133043aff379a38edfb8b1548e7e9309e5/LICENSE",
-     "commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
-     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+      "name": "jni-macros",
+      "version": "0.22.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3",
+      "vcs_commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/33045a124105c939d1e2cbdcb5a39e5d868ffa03/LICENSE-APACHE",
+          "commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/33045a124105c939d1e2cbdcb5a39e5d868ffa03/LICENSE-MIT",
+          "commit": "33045a124105c939d1e2cbdcb5a39e5d868ffa03",
+          "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/37109f133043aff379a38edfb8b1548e7e9309e5/crates/sys/LICENSE",
-     "commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
-     "sha256": "cb9560e9740c8ea359aa852a14ebfdffe856c0518da5917b321a3042bc805052"
-    }
-   ]
-  },
-  {
-   "name": "ownedbytes",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "c3a059efb063b8f425b948e042e6b9bd85edfe60e913630ed727b23e2dfcc558",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "jni-sys-macros",
+      "version": "0.4.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264",
+      "vcs_commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-APACHE",
+          "commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT",
+          "commit": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
+          "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "r-efi",
-   "version": "5.3.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f",
-   "packaged_evidence": [
-    "AUTHORS"
-   ],
-   "documents": [],
-   "note": "Packaged AUTHORS contains license grants and copyright notices."
-  },
-  {
-   "name": "r-efi",
-   "version": "6.0.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf",
-   "packaged_evidence": [
-    "AUTHORS"
-   ],
-   "documents": [],
-   "note": "Packaged AUTHORS contains license grants and copyright notices."
-  },
-  {
-   "name": "rsqlite-vfs",
-   "version": "0.2.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7",
-   "vcs_commit": "3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/Spxg/sqlite-wasm-rs/3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451/LICENSE",
-     "commit": "3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451",
-     "sha256": "e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78"
-    }
-   ]
-  },
-  {
-   "name": "rustls-platform-verifier-android",
-   "version": "0.1.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-MIT",
-     "upstream_commit": "252e25161a91af476cbea620e29d277592d27ec7",
-     "sha256": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c",
-     "owner_accepted": true
+      "name": "jsonschema-regex",
+      "version": "0.58.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "a968fffd387b2ab005bf00c1851f5d26e90df05b6f7ad609ed0d620033cca5e7",
+      "vcs_commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/Stranger6667/jsonschema/55ac1664384793c5d3b20745d3f9c169dfe2c06f/LICENSE",
+          "commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
+          "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-APACHE",
-     "upstream_commit": "252e25161a91af476cbea620e29d277592d27ec7",
-     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-     "owner_accepted": true
-    }
-   ],
-   "note": "Accepted by the project owner on 2026-11-18, same criterion as winapi-*-gnu: the LICENSE-MIT and LICENSE-APACHE of rustls/rustls-platform-verifier at tag v/0.7.1 (commit 252e25161a91af476cbea620e29d277592d27ec7) are the notice. The crate archive carries no license text and no .cargo_vcs_info.json, and no upstream tag was matched to it, so NO claim is made that it was built from that commit."
-  },
-  {
-   "name": "tantivy-bitpacker",
-   "version": "0.6.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "284899c2325d6832203ac6ff5891b297fc5239c3dc754c5bc1977855b23c10df",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "jsonschema-value",
+      "version": "0.58.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "39b7670345e5ce87371339d13705dbb9276b7e3e934bbe1efa2c6734a1f65a96",
+      "vcs_commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/Stranger6667/jsonschema/55ac1664384793c5d3b20745d3f9c169dfe2c06f/LICENSE",
+          "commit": "55ac1664384793c5d3b20745d3f9c169dfe2c06f",
+          "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-columnar",
-   "version": "0.3.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "12722224ffbe346c7fec3275c699e508fd0d4710e629e933d5736ec524a1f44e",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "napi",
+      "version": "3.14.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "a4e2cf85c02d9b057898c485b824c3c416b65193689e2b7f517efc94b86ed24c",
+      "vcs_commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/8bab46ee5dfd48a7b51e8bad3d09aed315ada4df/LICENSE",
+          "commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-common",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "8019e3cabcfd20a1380b491e13ff42f57bb38bf97c3d5fa5c07e50816e0621f4",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "napi-build",
+      "version": "2.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "b899b545d3aa6dca985939059f258c5488d34e4ecf39c274e20009748f4b846d",
+      "vcs_commit": "a94cef33f62e74682963dd085e283f52dcec2600",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/a94cef33f62e74682963dd085e283f52dcec2600/LICENSE",
+          "commit": "a94cef33f62e74682963dd085e283f52dcec2600",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-query-grammar",
-   "version": "0.22.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "847434d4af57b32e309f4ab1b4f1707a6c566656264caa427ff4285c4d9d0b82",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "napi-derive",
+      "version": "3.6.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "92cec6048ac04041ac8055bdce1ec4f353416cd443ba9222bf73af790c3d4495",
+      "vcs_commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/8bab46ee5dfd48a7b51e8bad3d09aed315ada4df/LICENSE",
+          "commit": "8bab46ee5dfd48a7b51e8bad3d09aed315ada4df",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-sstable",
-   "version": "0.3.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "c69578242e8e9fc989119f522ba5b49a38ac20f576fc778035b96cc94f41f98e",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "napi-derive-backend",
+      "version": "6.1.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "fae2444f4ba7333754bb73414ff8059dec2cb23b83a95bd1a0bf08169eed1be0",
+      "vcs_commit": "4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f/LICENSE",
+          "commit": "4694e6d7c7d7eb2ac6b9a634374c3519a9e5851f",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-stacker",
-   "version": "0.3.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "c56d6ff5591fc332739b3ce7035b57995a3ce29a93ffd6012660e0949c956ea8",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "napi-sys",
+      "version": "3.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "e22a4f25c16a5c5411d987cd6fbd48313522ae1789ade2d6dd3efdc6d40a0fc8",
+      "vcs_commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/37109f133043aff379a38edfb8b1548e7e9309e5/LICENSE",
+          "commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/napi-rs/napi-rs/37109f133043aff379a38edfb8b1548e7e9309e5/crates/sys/LICENSE",
+          "commit": "37109f133043aff379a38edfb8b1548e7e9309e5",
+          "sha256": "cb9560e9740c8ea359aa852a14ebfdffe856c0518da5917b321a3042bc805052"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tantivy-tokenizer-api",
-   "version": "0.3.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "2a0dcade25819a89cfe6f17d932c9cedff11989936bf6dd4f336d50392053b04",
-   "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+      "name": "ownedbytes",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "c3a059efb063b8f425b948e042e6b9bd85edfe60e913630ed727b23e2dfcc558",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
     },
     {
-     "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
-     "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
-     "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
-    }
-   ]
-  },
-  {
-   "name": "tiktoken-rs",
-   "version": "0.12.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "2aeff724640cfe13037336ddf35befdffd2909cbdb65cf041cc8a4cf8c584cfa",
-   "vcs_commit": "72a5a800651a1cea1ad609292446ba02c80e3bcd",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/zurawiki/tiktoken-rs/72a5a800651a1cea1ad609292446ba02c80e3bcd/LICENSE",
-     "commit": "72a5a800651a1cea1ad609292446ba02c80e3bcd",
-     "sha256": "f7c6ddf9d84fd7b8ad5917e4074d4c05e4c1dfb752a28a0058f06bd0f5e2edcc"
+      "name": "r-efi",
+      "version": "5.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f",
+      "packaged_evidence": [
+        "AUTHORS"
+      ],
+      "documents": [],
+      "note": "Packaged AUTHORS contains license grants and copyright notices."
     },
     {
-     "url": "https://raw.githubusercontent.com/openai/tiktoken/4e71bbe0c078468e00fefbf94b39849389f346e5/LICENSE",
-     "commit": "4e71bbe0c078468e00fefbf94b39849389f346e5",
-     "sha256": "418cb499b436128d653d79941333a5437b7be2ea9213dcc2f04d15d5d2c51d86",
-     "via_submodule": {
-      "tree_url": "https://api.github.com/repos/zurawiki/tiktoken-rs/git/trees/72a5a800651a1cea1ad609292446ba02c80e3bcd?recursive=1",
-      "tree_sha256": "c8e4a9a79892ca92c2da8cf24f99aa575e9036afbb7f840c45f2016bee87cf0e",
-      "gitmodules_sha256": "a7f8deeb5f5d15cab6efdd84672e7ad062020838e316cfed3b30a5ce543d23a9",
-      "path": "vendor/tiktoken",
-      "source_path": "tiktoken-rs/src/vendor_tiktoken.rs",
-      "packaged_path": "src/vendor_tiktoken.rs"
-     }
-    }
-   ]
-  },
-  {
-   "name": "uuid-simd",
-   "version": "0.8.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
-   "vcs_commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
-     "commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
-     "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
-    }
-   ]
-  },
-  {
-   "name": "valuable",
-   "version": "0.1.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65",
-   "vcs_commit": "9efc29b6e58cef28f6566a47aa7e142a55fead77",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/tokio-rs/valuable/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE",
-     "commit": "9efc29b6e58cef28f6566a47aa7e142a55fead77",
-     "sha256": "ed60d479b8fd1f64e9cbc3de449a16a53ac1b3d1b6aeb9bf9d190a8e93061b44"
-    }
-   ]
-  },
-  {
-   "name": "vsimd",
-   "version": "0.8.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
-   "vcs_commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
-     "commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
-     "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
-    }
-   ]
-  },
-  {
-   "name": "wacore",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "6139a98fece24956f1d6bf164c82c5daefb43834813d96a879b41e010707c2c2",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "wacore-appstate",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "5afb5372c68d1cda49b7e86a81a01302b7c71b78e8555178c7cf3be01f09ecc3",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "wacore-binary",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "9e56452f93ac1e6167a6ebafec23971fe1ca9332b27cc887520f4a6753956fde",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "wacore-derive",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "53cba66b01df4bef777c3d131af434dea0f3c8a7da2e42d7fb74e11fd65fb094",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "wacore-libsignal",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "dbf8e90eebdf77703305089c1dfe672dddf203e0238e8f47163f76e7f9d5c713",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ],
-   "packaged_evidence": [
-    "src/core/mod.rs"
-   ],
-   "note": "License discrepancy, not resolved: the crate declares MIT, but 31 of its 49 .rs files carry \"Copyright Signal Messenger, LLC\" and \"SPDX-License-Identifier: AGPL-3.0-only\" (src/core/mod.rs is kept as evidence). On 2026-12-29 the project owner was told and decided to ship the whatsapp-qr feature by default. This records the decision; it does not clear the license."
-  },
-  {
-   "name": "wacore-noise",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "a15b03c1e5e4bbf20d2d875c96649aaff82d149f025ae3a1421a1b6a9c426114",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "waproto",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "fd19a927d4781e92382a478d234f74baeacb4822ceeb45c665bb9cb321622c35",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "whatsapp-rust-sqlite-storage",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "ee70216db150b33c1c7cb01dc81e37f70b3edf8c24cebcd75a7ade5c011720d1",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "whatsapp-rust-tokio-transport",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "02ae442f8a6e747c777225ce1808f2ce5311963cf2dccb17a1f304c749f01832",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "whatsapp-rust-ureq-http-client",
-   "version": "0.7.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "1ebb64db9f84faa5eddb851ba7f44566363523bbdb88d5772fcc7d168e177797",
-   "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
-     "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
-     "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
-    }
-   ]
-  },
-  {
-   "name": "winapi-i686-pc-windows-gnu",
-   "version": "0.4.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
-     "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
-     "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b",
-     "owner_accepted": true
+      "name": "r-efi",
+      "version": "6.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf",
+      "packaged_evidence": [
+        "AUTHORS"
+      ],
+      "documents": [],
+      "note": "Packaged AUTHORS contains license grants and copyright notices."
     },
     {
-     "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
-     "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
-     "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
-     "owner_accepted": true
-    }
-   ],
-   "note": "Accepted by the project owner on 2026-11-17: the LICENSE-MIT and LICENSE-APACHE of retep998/winapi-rs at tag 0.3.9 (commit 796a8e6c2971dc2ff1bcff166e6671284f9b5b6b) are the notice. No upstream tag or branch reproduces this crate archive, so NO claim is made that it was built from that commit."
-  },
-  {
-   "name": "winapi-x86_64-pc-windows-gnu",
-   "version": "0.4.0",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "checksum_sha256": "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f",
-   "documents": [
-    {
-     "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
-     "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
-     "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b",
-     "owner_accepted": true
+      "name": "rustls-platform-verifier-android",
+      "version": "0.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-MIT",
+          "upstream_commit": "252e25161a91af476cbea620e29d277592d27ec7",
+          "sha256": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c",
+          "owner_accepted": true
+        },
+        {
+          "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-APACHE",
+          "upstream_commit": "252e25161a91af476cbea620e29d277592d27ec7",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "owner_accepted": true
+        }
+      ],
+      "note": "Accepted by the project owner on 2026-11-18, same criterion as winapi-*-gnu: the LICENSE-MIT and LICENSE-APACHE of rustls/rustls-platform-verifier at tag v/0.7.1 (commit 252e25161a91af476cbea620e29d277592d27ec7) are the notice. The crate archive carries no license text and no .cargo_vcs_info.json, and no upstream tag was matched to it, so NO claim is made that it was built from that commit."
     },
     {
-     "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
-     "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
-     "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
-     "owner_accepted": true
+      "name": "tantivy-bitpacker",
+      "version": "0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "284899c2325d6832203ac6ff5891b297fc5239c3dc754c5bc1977855b23c10df",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-columnar",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "12722224ffbe346c7fec3275c699e508fd0d4710e629e933d5736ec524a1f44e",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-common",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "8019e3cabcfd20a1380b491e13ff42f57bb38bf97c3d5fa5c07e50816e0621f4",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-query-grammar",
+      "version": "0.22.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "847434d4af57b32e309f4ab1b4f1707a6c566656264caa427ff4285c4d9d0b82",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-sstable",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "c69578242e8e9fc989119f522ba5b49a38ac20f576fc778035b96cc94f41f98e",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-stacker",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "c56d6ff5591fc332739b3ce7035b57995a3ce29a93ffd6012660e0949c956ea8",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tantivy-tokenizer-api",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "2a0dcade25819a89cfe6f17d932c9cedff11989936bf6dd4f336d50392053b04",
+      "vcs_commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/LICENSE",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1/AUTHORS",
+          "commit": "2fb381be70c03d5f84dadcaf89ae2fcb4170c8c1",
+          "sha256": "141e25490cf9e0d3a05374171cb0a42c91a0cf0fb2041ba4c010f466e89b596d"
+        }
+      ]
+    },
+    {
+      "name": "tiktoken-rs",
+      "version": "0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "2aeff724640cfe13037336ddf35befdffd2909cbdb65cf041cc8a4cf8c584cfa",
+      "vcs_commit": "72a5a800651a1cea1ad609292446ba02c80e3bcd",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/zurawiki/tiktoken-rs/72a5a800651a1cea1ad609292446ba02c80e3bcd/LICENSE",
+          "commit": "72a5a800651a1cea1ad609292446ba02c80e3bcd",
+          "sha256": "f7c6ddf9d84fd7b8ad5917e4074d4c05e4c1dfb752a28a0058f06bd0f5e2edcc"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/openai/tiktoken/4e71bbe0c078468e00fefbf94b39849389f346e5/LICENSE",
+          "commit": "4e71bbe0c078468e00fefbf94b39849389f346e5",
+          "sha256": "418cb499b436128d653d79941333a5437b7be2ea9213dcc2f04d15d5d2c51d86",
+          "via_submodule": {
+            "tree_url": "https://api.github.com/repos/zurawiki/tiktoken-rs/git/trees/72a5a800651a1cea1ad609292446ba02c80e3bcd?recursive=1",
+            "tree_sha256": "c8e4a9a79892ca92c2da8cf24f99aa575e9036afbb7f840c45f2016bee87cf0e",
+            "gitmodules_sha256": "a7f8deeb5f5d15cab6efdd84672e7ad062020838e316cfed3b30a5ce543d23a9",
+            "path": "vendor/tiktoken",
+            "source_path": "tiktoken-rs/src/vendor_tiktoken.rs",
+            "packaged_path": "src/vendor_tiktoken.rs"
+          }
+        }
+      ]
+    },
+    {
+      "name": "uuid-simd",
+      "version": "0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
+      "vcs_commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+          "commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+          "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+        }
+      ]
+    },
+    {
+      "name": "valuable",
+      "version": "0.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65",
+      "vcs_commit": "9efc29b6e58cef28f6566a47aa7e142a55fead77",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/tokio-rs/valuable/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE",
+          "commit": "9efc29b6e58cef28f6566a47aa7e142a55fead77",
+          "sha256": "ed60d479b8fd1f64e9cbc3de449a16a53ac1b3d1b6aeb9bf9d190a8e93061b44"
+        }
+      ]
+    },
+    {
+      "name": "vsimd",
+      "version": "0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+      "vcs_commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+          "commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+          "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+        }
+      ]
+    },
+    {
+      "name": "winapi-i686-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
+          "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b",
+          "owner_accepted": true
+        },
+        {
+          "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
+          "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "owner_accepted": true
+        }
+      ],
+      "note": "Accepted by the project owner on 2026-11-17: the LICENSE-MIT and LICENSE-APACHE of retep998/winapi-rs at tag 0.3.9 (commit 796a8e6c2971dc2ff1bcff166e6671284f9b5b6b) are the notice. No upstream tag or branch reproduces this crate archive, so NO claim is made that it was built from that commit."
+    },
+    {
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
+          "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b",
+          "owner_accepted": true
+        },
+        {
+          "url": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
+          "upstream_commit": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "owner_accepted": true
+        }
+      ],
+      "note": "Accepted by the project owner on 2026-11-17: the LICENSE-MIT and LICENSE-APACHE of retep998/winapi-rs at tag 0.3.9 (commit 796a8e6c2971dc2ff1bcff166e6671284f9b5b6b) are the notice. No upstream tag or branch reproduces this crate archive, so NO claim is made that it was built from that commit."
+    },
+    {
+      "name": "buffa-descriptor",
+      "version": "0.9.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "2b7dd79a6898e70dac8adae959c8ad2cae51ed96397935c91c996280cedcb55e",
+      "vcs_commit": "1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/anthropics/buffa/1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7/LICENSE",
+          "commit": "1f5d80e2c8d31c147742d8ec826a3219c4fcd4a7",
+          "sha256": "e26ae9475108d3b118fe27915d36e8c5ab72732a8bbba24787eb4f45492c3300"
+        }
+      ]
+    },
+    {
+      "name": "diesel_attribute_parser",
+      "version": "0.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "de6c008369e0bc4e26f385874b8d1da517112b4ebe2f8e6b1e3331c781039d71",
+      "vcs_commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/diesel-rs/diesel/f01af46c267ad842db2f3140ba76ac993910eda3/LICENSE-MIT",
+          "commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
+          "sha256": "05f6aab1f9adf1e248e11a2734f9554d1220fa18f31773eb60e61cc7a283d99a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/diesel-rs/diesel/f01af46c267ad842db2f3140ba76ac993910eda3/LICENSE-APACHE",
+          "commit": "f01af46c267ad842db2f3140ba76ac993910eda3",
+          "sha256": "d548bb26eee0834237e749540368a9cbbd19174fd59b0b119f1daaecb912057d"
+        }
+      ]
+    },
+    {
+      "name": "rsqlite-vfs",
+      "version": "0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7",
+      "vcs_commit": "3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/Spxg/sqlite-wasm-rs/3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451/LICENSE",
+          "commit": "3d8318430bacd7d6a1aafdf5b5e54fb0fee8d451",
+          "sha256": "e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78"
+        }
+      ]
+    },
+    {
+      "name": "wacore",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "6139a98fece24956f1d6bf164c82c5daefb43834813d96a879b41e010707c2c2",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "wacore-appstate",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "5afb5372c68d1cda49b7e86a81a01302b7c71b78e8555178c7cf3be01f09ecc3",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "wacore-binary",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "9e56452f93ac1e6167a6ebafec23971fe1ca9332b27cc887520f4a6753956fde",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "wacore-derive",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "53cba66b01df4bef777c3d131af434dea0f3c8a7da2e42d7fb74e11fd65fb094",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "wacore-libsignal",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "dbf8e90eebdf77703305089c1dfe672dddf203e0238e8f47163f76e7f9d5c713",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ],
+      "packaged_evidence": [
+        "src/core/mod.rs"
+      ],
+      "note": "License discrepancy, not resolved: the crate declares MIT, but 31 of its 49 .rs files carry \"Copyright Signal Messenger, LLC\" and \"SPDX-License-Identifier: AGPL-3.0-only\" (src/core/mod.rs is kept as evidence). On 2026-12-29 the project owner was told and decided to ship the whatsapp-qr feature by default. This records the decision; it does not clear the license."
+    },
+    {
+      "name": "wacore-noise",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "a15b03c1e5e4bbf20d2d875c96649aaff82d149f025ae3a1421a1b6a9c426114",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "waproto",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "fd19a927d4781e92382a478d234f74baeacb4822ceeb45c665bb9cb321622c35",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "whatsapp-rust-sqlite-storage",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "ee70216db150b33c1c7cb01dc81e37f70b3edf8c24cebcd75a7ade5c011720d1",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "whatsapp-rust-tokio-transport",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "02ae442f8a6e747c777225ce1808f2ce5311963cf2dccb17a1f304c749f01832",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
+    },
+    {
+      "name": "whatsapp-rust-ureq-http-client",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum_sha256": "1ebb64db9f84faa5eddb851ba7f44566363523bbdb88d5772fcc7d168e177797",
+      "vcs_commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+      "documents": [
+        {
+          "url": "https://raw.githubusercontent.com/jlucaso1/whatsapp-rust/f8165f282008935732e0b26d6f5cca5038ecd222/LICENSE",
+          "commit": "f8165f282008935732e0b26d6f5cca5038ecd222",
+          "sha256": "6613c7e94b361fdd87fbfe7f03e0344f926066f51f37936ec09a55dd4328dc23"
+        }
+      ]
     }
-   ],
-   "note": "Accepted by the project owner on 2026-11-17: the LICENSE-MIT and LICENSE-APACHE of retep998/winapi-rs at tag 0.3.9 (commit 796a8e6c2971dc2ff1bcff166e6671284f9b5b6b) are the notice. No upstream tag or branch reproduces this crate archive, so NO claim is made that it was built from that commit."
-  }
- ],
- "manual_reviews": [],
- "resolved_reviews": [
-  {
-   "name": "tiktoken-rs",
-   "version": "0.12.1",
-   "source": "registry+https://github.com/rust-lang/crates.io-index",
-   "reason": "review_embedded_tokenizer_assets_attribution",
-   "decision": "The MIT license of openai/tiktoken (already in the inventory, pinned to commit 4e71bbe0c078468e00fefbf94b39849389f346e5) is accepted as covering the embedded tokenizer assets.",
-   "decided_by": "project owner",
-   "date": "2026-11-17"
-  }
- ]
+  ],
+  "manual_reviews": [],
+  "resolved_reviews": [
+    {
+      "name": "tiktoken-rs",
+      "version": "0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "reason": "review_embedded_tokenizer_assets_attribution",
+      "decision": "The MIT license of openai/tiktoken (already in the inventory, pinned to commit 4e71bbe0c078468e00fefbf94b39849389f346e5) is accepted as covering the embedded tokenizer assets.",
+      "decided_by": "project owner",
+      "date": "2026-11-17"
+    }
+  ]
 }
