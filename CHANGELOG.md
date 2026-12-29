@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## Crate hive-gateway-rust 0.1.12 (2026-12-29)
+
 - **Gateway, video studio: the script tells the topic whole.** The writer plans the story first (question, answer, points with how to do them, example, conclusion) following a guide, `src/video/guion.md`, which the chat agent also gets when it creates a reel. If sentences do not fit, scenes are left over or the words fill less than 80 % of the time, the model is asked once to correct it. A long sentence takes seconds from scenes that have them to spare, and the last scene is never the one dropped.
 - **Gateway: WhatsApp by QR is included by default** (feature `whatsapp-qr`; `--no-default-features` leaves it out). It is still an unofficial client that may get a number suspended: the person decides, and a client must tell them before linking (`docs/whatsapp-qr.md`).
 - **Gateway, video studio: the person's voice follows the lips sound by sound.** In «sync» the voice is compared with Gemini's speech in the same clip and stretched continuously, without cuts, to go with it. It needs no «Forced Alignment» permission in the ElevenLabs key; fitting by phrases is only the fallback.
