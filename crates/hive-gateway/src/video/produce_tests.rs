@@ -612,6 +612,7 @@ async fn a_failed_clip_stops_the_production_and_asks_for_a_new_approval() {
 
 /// A character with the person's voice: in «lips» the mouth is redone to the whole voice (here by a stand-in of the
 /// HyperFrames CLI), and when that fails the same voice, generated once, is fitted by phrases.
+#[cfg(unix)] // the stand-in of the CLI is a shell script
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_voice_goes_first_and_falls_back_to_the_phrases() {
     use std::os::unix::fs::PermissionsExt;
