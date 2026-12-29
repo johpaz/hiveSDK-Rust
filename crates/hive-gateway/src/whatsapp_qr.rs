@@ -2,8 +2,8 @@
 //! the `whatsapp-rust` client. Type `whatsapp_qr`; the official Cloud API is type `whatsapp`.
 //!
 //! It is an **unofficial** client: using it may break WhatsApp's terms and get the number
-//! suspended, so it is compiled only with the `whatsapp-qr` feature and a channel has to be
-//! created on purpose. Without the feature the channel reports why it does not start.
+//! suspended. It is included by default (feature `whatsapp-qr`) and the person decides: a channel has to be
+//! created on purpose, and the client tells the risk first. Without the feature the channel reports why it does not start.
 //!
 //! Same rules as every other channel, because a linked number is reachable by anybody:
 //! - **Only numbers in `allowed_numbers` are ever answered**, and the list must be declared (an empty list links the phone but answers nobody). A

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Gateway, video studio: the script tells the topic whole.** The writer plans the story first (question, answer, points with how to do them, example, conclusion) following a guide, `src/video/guion.md`, which the chat agent also gets when it creates a reel. If sentences do not fit, scenes are left over or the words fill less than 80 % of the time, the model is asked once to correct it. A long sentence takes seconds from scenes that have them to spare, and the last scene is never the one dropped.
+- **Gateway: WhatsApp by QR is included by default** (feature `whatsapp-qr`; `--no-default-features` leaves it out). It is still an unofficial client that may get a number suspended: the person decides, and a client must tell them before linking (`docs/whatsapp-qr.md`).
+- **Gateway, video studio: the person's voice follows the lips sound by sound.** In «sync» the voice is compared with Gemini's speech in the same clip and stretched continuously, without cuts, to go with it. It needs no «Forced Alignment» permission in the ElevenLabs key; fitting by phrases is only the fallback.
+- **Gateway, video studio: only the character speaks.** The clip and its picture are told who speaks, and that anybody else is a silent extra: a script about «the teacher» no longer makes Gemini invent a person who says the line with the voice of another. The script writer names the characters by their name, and the same character added twice counts as one.
+- **Gateway, video studio: the subtitles of an ElevenLabs narration use the times that come with the voice,** and the last one of a scene no longer piles up with the first one of the next.
+
 ## Crate hive-gateway-rust 0.1.11 (2026-12-28)
 
 - **Gateway, video studio: a slow model can finish the script.** Writing was cut at 3 minutes with `TIMEOUT`, although the model was still working. Now it is only given up after 3 minutes without a word (20 minutes in all), and the person is told in plain words.

@@ -22,6 +22,8 @@ use std::{
 /// The tolerance between the approved estimate and the real cost (tokens vary a little per clip).
 const APPROVAL_TOLERANCE: f64 = 1.25;
 const MAX_ACTIVITY: usize = 80;
+/// From this mean difference (seconds) between the voice and the lips on, the person is told.
+const MAX_LIPS_OFF: f64 = 0.12;
 const IMAGES_FOLDER: &str = "estudio-videos/imagenes";
 const VIDEOS_FOLDER: &str = "estudio-videos/videos";
 const MUSIC_FOLDER: &str = "estudio-videos/musica";
@@ -189,17 +191,6 @@ fn read_reference(path: Option<&str>) -> Option<Reference> {
     Some((bytes, mime.to_owned()))
 }
 
-fn identity_path(c: &Value) -> Option<&str> {
-    c["face_path"]
-        .as_str()
-        .filter(|p| !p.is_empty())
-        .or(c["image_path"].as_str().filter(|p| !p.is_empty()))
-}
-
-fn character<'a>(p: &'a Value, id: &str) -> Option<&'a Value> {
-    p["characters"].as_array()?.iter().find(|c| c["id"] == id)
-}
-
 fn scene_index(p: &Value, scene_id: &str) -> usize {
     p["scenes"]
         .as_array()
@@ -214,15 +205,8 @@ fn label(n: usize, total: usize) -> String {
 /// What Gemini is asked for a clip. `speak`: the character talks to the camera with synced lips; otherwise any
 /// line is a voice-over added later and nobody speaks.
 pub(crate) fn scene_prompt(p: &Value, s: &Value, speak: bool) -> String {
-    let ids: Vec<&str> = s["character_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let who: Vec<String> = ids
+    let who: Vec<String> = cast_of(p, s)
         .iter()
-        .filter_map(|id| character(p, id))
         .map(|c| format!("{}: {}", text(c, "name"), text(c, "description")))
         .collect();
     let mut parts = vec![text(s, "prompt").to_owned()];
@@ -241,7 +225,8 @@ pub(crate) fn scene_prompt(p: &Value, s: &Value, speak: bool) -> String {
     let line = gemini::strip_audio_tags(text(s, "dialogue"));
     if !line.is_empty() {
         parts.push(if speak {
-            format!("The character speaks directly to the viewer, in the same language as this line, saying exactly: \"{line}\". Natural lip movements perfectly in sync with the speech, starting to speak within the first half second, with gestures and expression that match the words. No background music, no other voices.")
+            let name = speaker_name(p, s);
+            format!("ONLY {name}, the person of the reference image, speaks in this shot, facing the camera, with the face and mouth clearly visible during the whole line. If the description above gives the line, or the gesture to the camera, to somebody under another role, age or gender, that somebody IS {name}, with the face of the reference image. Anybody else is a silent extra: mouth closed, in the background or from behind, never talking or turning to the camera. {name} speaks directly to the viewer, in the same language as this line, saying exactly: \"{line}\". Natural lip movements perfectly in sync with the speech, starting to speak within the first half second, with gestures and expression that match the words. No background music, no other voices.")
         } else if !who.is_empty() {
             "No spoken dialogue in this shot: ambient sound and effects only. The character does not speak.".to_owned()
         } else {
@@ -251,15 +236,30 @@ pub(crate) fn scene_prompt(p: &Value, s: &Value, speak: bool) -> String {
     parts.join("\n")
 }
 
-fn look_prompt(p: &Value, s: &Value, who: &[&Value]) -> String {
+fn speaker_name(p: &Value, s: &Value) -> String {
+    speaker_for(p, s)
+        .map(|c| text(&c, "name").trim().to_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "the main character".to_owned())
+}
+
+pub(crate) fn look_prompt(p: &Value, s: &Value, who: &[&Value]) -> String {
     let names = who
         .iter()
         .map(|c| text(c, "name"))
         .collect::<Vec<_>>()
         .join(" and ");
     let aspect = text(p, "aspect_ratio");
+    let speaks = if text(s, "dialogue").trim().is_empty() {
+        String::new()
+    } else {
+        let name = speaker_name(p, s);
+        format!(
+            "\n{name} is the only one who speaks in this scene: place {name} in the foreground, facing the camera, with the whole face visible. If the moment gives the talking, or the look to the camera, to somebody under another role, age or gender, that somebody IS {name}. Anybody else is an extra, from behind or out of focus in the background, and never has the face of the reference."
+        )
+    };
     format!(
-        "Keyframe for a {aspect} video scene. The attached reference image(s) define the exact identity of {names}: keep their face, skin tone, hair, body proportions and visual style EXACTLY as in the reference(s); never alter or beautify the face. Change only what is described here.\n{}{}Moment of the scene: {}\nCompose it as the opening frame of the shot, framed for {aspect}.",
+        "Keyframe for a {aspect} video scene. The attached reference image(s) define the exact identity of {names}: keep their face, skin tone, hair, body proportions and visual style EXACTLY as in the reference(s); never alter or beautify the face. Change only what is described here.\n{}{}Moment of the scene: {}{speaks}\nCompose it as the opening frame of the shot, framed for {aspect}.",
         if text(s, "wardrobe").trim().is_empty() {
             String::new()
         } else {
@@ -288,7 +288,7 @@ struct Dressed {
 /// Puts the voice and the times on a clip that has dialogue.
 ///  · no character and no ElevenLabs narrator: Gemini's text to speech, mixed over the clip;
 ///  · «narration»: ElevenLabs narrates over a clip where nobody speaks;
-///  · «sync»: Gemini spoke the line (lips) and the person's voice, synthesized, is fitted phrase by phrase to that speech;
+///  · «sync»: Gemini spoke the line (lips) and the person's voice, synthesized, is fitted sound by sound to that speech;
 ///  · «lips»: the person's voice goes whole and HeyGen redoes the mouth of the clip to follow it;
 ///  · «convert»: ElevenLabs changes Gemini's voice for the person's.
 /// If something fails the clip keeps Gemini's voice and the person is told.
@@ -312,6 +312,7 @@ async fn dress_clip(
     let (mut bytes, mut voice_audio, mut voice_mime) = (clip, None::<Vec<u8>>, "audio/wav");
     let eleven_key = gemini::eleven_key(&job.app);
     let mut gemini_narrated = false;
+    let mut words = vec![];
 
     if speaker.is_none() && !spoken.is_empty() && no_character {
         job.note(
@@ -368,9 +369,10 @@ async fn dress_clip(
                 }
             ),
         );
-        match hiveagents::speak(&job.app, eleven_key.as_deref(), vid, dialogue, st).await {
-            Ok(line) => match media::mix_dialogue(&bytes, &line, st["volume"].as_f64().unwrap_or(1.0), st["ambient_volume"].as_f64().unwrap_or(0.3)).await {
+        match hiveagents::speak_timed(&job.app, eleven_key.as_deref(), vid, dialogue, st).await {
+            Ok((line, timed)) => match media::mix_dialogue(&bytes, &line, st["volume"].as_f64().unwrap_or(1.0), st["ambient_volume"].as_f64().unwrap_or(0.3)).await {
                 Ok(mixed) => {
+                    words = media::words_on_clip(&bytes, &line, &timed).await;
                     bytes = mixed;
                     voice_audio = Some(line);
                     voice_mime = if hiveagents::is_voice(vid) { "audio/wav" } else { "audio/mpeg" };
@@ -428,9 +430,10 @@ async fn dress_clip(
         }
     }
 
-    // When each word is said, for the subtitles: forced alignment, else the detection of the speech.
-    let mut words = vec![];
+    // When each word is said, for the subtitles, if the voice did not come with it: forced alignment, else the detection
+    // of the speech.
     if let Some(audio) = &voice_audio
+        && words.is_empty()
         && !spoken.is_empty()
     {
         job.note(
@@ -454,7 +457,8 @@ async fn dress_clip(
 }
 
 /// The person's voice, generated once, on a clip where Gemini speaks. «lips»: it stays whole and the mouth is redone; if
-/// that is not possible, or in «sync», it is fitted phrase by phrase to the lips the clip already has.
+/// that is not possible, or in «sync», it is fitted sound by sound to the lips the clip already has (by phrases if the two
+/// audios cannot be matched).
 async fn own_voice(
     job: &Job,
     clip: &[u8],
@@ -480,20 +484,13 @@ async fn own_voice(
         Some(n),
         &format!("{tag} · Generando la voz «{who}»…"),
     );
-    let (voice_audio, mime, timed) = match key {
-        Some(k) if !hiveagents::is_voice(voice) => {
-            let (audio, words) = eleven::synthesize_timed(k, voice, dialogue, st)
-                .await
-                .map_err(api)?;
-            (audio, "audio/mpeg", words)
-        }
-        _ => (
-            hiveagents::speak(&job.app, key, voice, dialogue, st)
-                .await
-                .map_err(api)?,
-            "audio/wav",
-            vec![],
-        ),
+    let (voice_audio, timed) = hiveagents::speak_timed(&job.app, key, voice, dialogue, st)
+        .await
+        .map_err(api)?;
+    let mime = if hiveagents::is_voice(voice) {
+        "audio/wav"
+    } else {
+        "audio/mpeg"
     };
     let own = if timed.is_empty() {
         words_of(job, (n, tag), key, &voice_audio, mime, &spoken).await?
@@ -517,18 +514,29 @@ async fn own_voice(
         .await;
         match attempt {
             Ok(dressed) => return Ok(dressed),
-            Err(e) => job.note("warn", Some(n), &format!("{tag} · HeyGen no pudo rehacer los labios ({}). Tu voz se ajusta por frases a los labios del clip.", cut(&e.0, 200))),
+            Err(e) => job.note("warn", Some(n), &format!("{tag} · HeyGen no pudo rehacer los labios ({}). Tu voz se ajusta a los labios del clip.", cut(&e.0, 200))),
         }
     }
     job.note(
         "step",
         Some(n),
-        &format!("{tag} · Ajustando tu voz por frases a los labios…"),
+        &format!("{tag} · Ajustando tu voz a los labios, sonido por sonido…"),
     );
-    let target = words_of(job, (n, tag), key, gem_audio, "audio/wav", &spoken).await?;
-    let (line, words) = media::warp_to_timing(&voice_audio, &own, &target, total)
-        .await
-        .map_err(|e| e.0)?;
+    let (line, words) = match media::follow_lips(&voice_audio, gem_audio, &own, total).await {
+        Ok((line, words, off)) => {
+            if off > MAX_LIPS_OFF {
+                job.note("warn", Some(n), &format!("{tag} · Tu voz va a otro ritmo que los labios y queda a {off:.1} s de ellos de media. Rehaz la voz o acorta el diálogo de esta escena."));
+            }
+            (line, words)
+        }
+        Err(e) => {
+            job.note("warn", Some(n), &format!("{tag} · No se pudo seguir los labios sonido por sonido ({}). Tu voz se ajusta por frases: revisa cómo queda.", cut(&e.0, 140)));
+            let target = words_of(job, (n, tag), key, gem_audio, "audio/wav", &spoken).await?;
+            media::warp_to_timing(&voice_audio, &own, &target, total)
+                .await
+                .map_err(|e| e.0)?
+        }
+    };
     let bytes = media::replace_audio(clip, &line, gain)
         .await
         .map_err(|e| e.0)?;
@@ -581,17 +589,6 @@ fn words_from(v: &Value) -> Vec<Word> {
 }
 
 // ─── look (the picture of a scene) ───────────────────────────────────────────
-
-fn identity_of<'a>(p: &'a Value, s: &Value) -> Vec<&'a Value> {
-    s["character_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter_map(|id| character(p, id))
-        .filter(|c| identity_path(c).is_some())
-        .collect()
-}
 
 /// The reference image of a scene: the look made for it, made now if it is missing or stale. Returns `(look path, generated now)`.
 async fn ensure_look(job: &Job, scene_id: &str) -> Result<(Option<String>, bool), String> {
@@ -1326,12 +1323,8 @@ async fn produce_scene(
                 }
                 let refs: Vec<Reference> = match read_reference(look_path.as_deref()) {
                     Some(r) => vec![r],
-                    None => scene["character_ids"]
-                        .as_array()
+                    None => cast_of(p, scene)
                         .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .filter_map(|cid| character(p, cid))
                         .filter_map(|c| read_reference(identity_path(c)))
                         .collect(),
                 };

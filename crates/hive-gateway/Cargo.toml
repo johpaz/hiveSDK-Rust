@@ -9,8 +9,10 @@ readme = "../../README.md"
 description = "Hive gateway: companion binary that serves a Hive profile (channels, dashboard, agents) on top of hive-agent-core"
 
 [features]
-# WhatsApp linked by QR, through the unofficial `whatsapp-rust` client. Off by default: it may
-# break WhatsApp's terms (see docs/whatsapp-qr.md).
+default = ["whatsapp-qr"]
+# WhatsApp linked by QR, through the unofficial `whatsapp-rust` client. It may break WhatsApp's terms and get the number
+# suspended: whether to use it is the person's choice, and a client must tell them first (see docs/whatsapp-qr.md).
+# `--no-default-features` leaves it out.
 whatsapp-qr = ["dep:whatsapp-rust"]
 
 [dependencies]

@@ -6,7 +6,7 @@ Canal de WhatsApp vinculado a un teléfono como «dispositivo vinculado», igual
 
 ## Activarlo
 
-Está **desactivado por defecto**: se compila solo con la feature `whatsapp-qr` del gateway (`cargo build -p hive-gateway-rust --features whatsapp-qr`). Sin ella un canal `whatsapp_qr` queda en estado `error` con el motivo, y no envía ni recibe nada. Añade ~80 crates (cliente, protocolo Signal, SQLite embebido).
+Viene **incluido por defecto** (feature `whatsapp-qr` del gateway) y no hace nada hasta que la persona crea el canal: usarlo es decisión suya. Un cliente que lo ofrezca debe **informar el riesgo de arriba antes de crear el canal y de vincular**. Para compilar sin él: `--no-default-features`; entonces un canal `whatsapp_qr` queda en estado `error` con el motivo, y no envía ni recibe nada. Añade ~80 crates (cliente, protocolo Signal, SQLite embebido).
 
 Crear el canal (`POST /api/channels`, tipo `whatsapp_qr`) con configuración secreta:
 

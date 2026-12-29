@@ -667,7 +667,7 @@ async fn the_voice_goes_first_and_falls_back_to_the_phrases() {
     assert_eq!(p["status"], "done", "{} {}", p["error"], p["activity"]);
     let log = p["activity"].to_string();
     assert!(
-        log.contains("seguir tu voz completa") && !log.contains("por frases"),
+        log.contains("seguir tu voz completa") && !log.contains("Ajustando"),
         "{log}"
     );
     let args = std::fs::read_to_string(&asked).unwrap();
@@ -686,7 +686,7 @@ async fn the_voice_goes_first_and_falls_back_to_the_phrases() {
     let p = project_of(&e.app, &id);
     let log = p["activity"].to_string();
     assert!(
-        log.contains("sin saldo") && log.contains("Ajustando tu voz por frases"),
+        log.contains("sin saldo") && log.contains("Ajustando tu voz a los labios"),
         "{log}"
     );
     assert!(!log.contains("Se conserva la voz de Gemini"), "{log}");
@@ -697,4 +697,33 @@ async fn the_voice_goes_first_and_falls_back_to_the_phrases() {
         .count();
     assert_eq!(voices, 1, "the voice is paid once");
     set_hosts(None);
+}
+
+#[test]
+fn only_the_character_speaks_and_the_same_person_twice_is_one() {
+    let me = |id: &str, name: &str| json!({"id":id,"name":name,"description":"","voice_id":"v","voice_settings":{},"face_path":format!("/{id}.png"),"face_artifact_id":id});
+    let p = json!({"aspect_ratio":"9:16","characters":[me("a","Protagonista"),me("b","protagonista "),me("c","Luis")]});
+    let mut s = json!({"prompt":"la docente gira y habla a cámara","dialogue":"Hola","wardrobe":"camisa","setting":"aula","character_ids":["a","b"]});
+    assert_eq!(cast_of(&p, &s).len(), 1);
+    let clip = produce::scene_prompt(&p, &s, true);
+    assert_eq!(clip.matches("Protagonista: ").count(), 1, "{clip}");
+    assert!(clip.contains("ONLY Protagonista") && clip.contains("that somebody IS Protagonista"));
+    let look = produce::look_prompt(&p, &s, &identity_of(&p, &s));
+    assert!(look.contains("identity of Protagonista:"), "{look}");
+    assert!(
+        look.contains("Protagonista is the only one who speaks"),
+        "{look}"
+    );
+    // nobody talks: nothing about who speaks
+    assert!(!produce::scene_prompt(&p, &s, false).contains("ONLY"));
+    s["dialogue"] = json!("");
+    assert!(!produce::look_prompt(&p, &s, &identity_of(&p, &s)).contains("only one who speaks"));
+    // two different people stay two
+    s["character_ids"] = json!(["a", "c"]);
+    assert_eq!(cast_of(&p, &s).len(), 2);
+    // of the two, the one with a picture
+    let mut q = p.clone();
+    q["characters"][0]["face_path"] = Value::Null;
+    s["character_ids"] = json!(["a", "b"]);
+    assert_eq!(identity_of(&q, &s)[0]["id"], "b");
 }

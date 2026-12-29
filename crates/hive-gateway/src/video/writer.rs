@@ -5,7 +5,7 @@
 use super::{
     model::{
         MAX_CLIP_SECONDS, MAX_FRAME_CLIP_SECONDS, MAX_PROJECT_SECONDS, MIN_CLIP_SECONDS, card_text,
-        normalize_card, normalize_graphic,
+        normalize_card, normalize_graphic, same_person,
     },
     prompts,
 };
@@ -27,6 +27,8 @@ const MAX_TITLE: usize = 80;
 const MAX_BRIEF: usize = 1500;
 const MAX_SCENES_WRITTEN: usize = 12;
 const DIALOGUE_CHARS_PER_SECOND: i64 = 14;
+/// Below this share of what fits in the time, the topic is left half told (and the reel comes out shorter than asked).
+const MIN_SPOKEN_PERCENT: i64 = 80;
 
 /// A refused request: `invalid` (400), `no_llm` (412) or `failed` (502).
 #[derive(Debug, PartialEq)]
@@ -344,6 +346,29 @@ pub(crate) fn fit_durations(seconds: &[f64], target: f64) -> Vec<i64> {
     d
 }
 
+/// Moves seconds from the scenes that have time to spare to those whose words do not fit: cutting a sentence leaves the
+/// topic unexplained. The total does not change. `needs` are the seconds each dialogue takes; `most`, the longest each
+/// scene may be.
+fn share_time(seconds: &mut [i64], needs: &[i64], most: &[i64]) {
+    loop {
+        let short = (0..seconds.len())
+            .filter(|&i| seconds[i] < needs[i].min(most[i]))
+            .max_by_key(|&i| needs[i] - seconds[i]);
+        let spare = (0..seconds.len())
+            .filter(|&i| seconds[i] > needs[i].max(MIN_CLIP_SECONDS))
+            .max_by_key(|&i| seconds[i] - needs[i]);
+        let (Some(to), Some(from)) = (short, spare) else {
+            return;
+        };
+        seconds[to] += 1;
+        seconds[from] -= 1;
+    }
+}
+
+fn spoken_chars(t: &str) -> i64 {
+    strip_tags(t).trim().chars().count() as i64
+}
+
 fn strip_tags(t: &str) -> String {
     super::gemini::strip_audio_tags(t)
 }
@@ -388,12 +413,13 @@ pub(crate) fn trim_dialogue(t: &str, max: i64) -> String {
 
 fn script_user(input: &Value) -> String {
     let voiceover = input["mode"] == "voiceover";
-    let who: Vec<&Value> = input["characters_detail"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(4)
-        .collect();
+    // The same person added twice is offered once: with two, the script would invent a second one.
+    let mut who: Vec<&Value> = vec![];
+    for c in input["characters_detail"].as_array().into_iter().flatten() {
+        if who.len() < 4 && !who.iter().any(|seen| same_person(seen, c)) {
+            who.push(c);
+        }
+    }
     let (title, brief, research) = (
         text(input, "title"),
         text(input, "brief"),
@@ -427,11 +453,17 @@ fn script_user(input: &Value) -> String {
             .collect();
         format!("Personajes disponibles:\n{}", list.join("\n"))
     };
+    // Counted in words: a model does not count characters well.
+    let words = target_seconds(input) * DIALOGUE_CHARS_PER_SECOND / 6;
     let mut lines = vec![
         format!(
             "Duración total: {} segundos. Formato: {}.",
             target_seconds(input),
             format_label(input)
+        ),
+        format!(
+            "Todas las locuciones juntas: entre {} y {words} palabras.",
+            words * 85 / 100
         ),
         if voiceover {
             prompts::VOICEOVER_RULES.to_owned()
@@ -475,12 +507,16 @@ pub(crate) fn parse_script(raw: &str, input: &Value) -> Result<Value, WriterErro
         );
     };
     let script = text(&data, "script");
-    let raw_scenes: Vec<&Value> = data["scenes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(MAX_SCENES_WRITTEN)
-        .collect();
+    let mut raw_scenes: Vec<&Value> = data["scenes"].as_array().into_iter().flatten().collect();
+    // Too many for the time: the middle gives way, never the last one, which is the conclusion.
+    let most = MAX_SCENES_WRITTEN
+        .min((target_seconds(input) / MIN_CLIP_SECONDS) as usize)
+        .max(1);
+    if raw_scenes.len() > most {
+        let end = raw_scenes.pop();
+        raw_scenes.truncate(most - 1);
+        raw_scenes.extend(end);
+    }
     if script.is_empty() || raw_scenes.is_empty() {
         return err(
             "El guion de la IA llegó incompleto. Inténtalo de nuevo.",
@@ -494,13 +530,30 @@ pub(crate) fn parse_script(raw: &str, input: &Value) -> Result<Value, WriterErro
         .flatten()
         .collect();
     let valid: Vec<&str> = characters.iter().filter_map(|c| c["id"].as_str()).collect();
-    let seconds = fit_durations(
+    let mut seconds = fit_durations(
         &raw_scenes
             .iter()
             .map(|s| s["seconds"].as_f64().unwrap_or(f64::NAN))
             .collect::<Vec<_>>(),
         target_seconds(input) as f64,
     );
+    let needs: Vec<i64> = raw_scenes
+        .iter()
+        .map(|s| {
+            let chars = spoken_chars(s["dialogue"].as_str().unwrap_or_default());
+            (chars + DIALOGUE_CHARS_PER_SECOND - 1) / DIALOGUE_CHARS_PER_SECOND
+        })
+        .collect();
+    let most: Vec<i64> = raw_scenes
+        .iter()
+        .map(
+            |s| match s["character_ids"].as_array().map_or(0, Vec::len) {
+                0 | 1 => MAX_CLIP_SECONDS,
+                _ => MAX_FRAME_CLIP_SECONDS,
+            },
+        )
+        .collect();
+    share_time(&mut seconds, &needs, &most);
     let scenes: Vec<Value> = seconds
         .iter()
         .enumerate()
@@ -545,6 +598,43 @@ pub(crate) fn parse_script(raw: &str, input: &Value) -> Result<Value, WriterErro
     Ok(json!({"script": clip(&script, 4000), "scenes": scenes}))
 }
 
+/// What leaves the topic half told and can be measured: sentences that had to be cut, scenes left out and too few words
+/// for the time. Empty when the script is fine.
+fn gaps(raw: &str, done: &Value, input: &Value) -> Vec<String> {
+    let mut out = vec![];
+    let kept: Vec<&Value> = done["scenes"].as_array().into_iter().flatten().collect();
+    let said: i64 = kept
+        .iter()
+        .map(|s| spoken_chars(s["dialogue"].as_str().unwrap_or_default()))
+        .sum();
+    let data = extract_object(raw).unwrap_or_default();
+    let written: Vec<&Value> = data["scenes"].as_array().into_iter().flatten().collect();
+    if written.len() > kept.len() {
+        out.push(format!(
+            "Hay {} escenas y solo caben {}: junta las que digan lo mismo.",
+            written.len(),
+            kept.len()
+        ));
+    } else {
+        for (i, (w, k)) in written.iter().zip(&kept).enumerate() {
+            let (w, k) = (text(w, "dialogue"), text(k, "dialogue"));
+            if spoken_chars(&k) < spoken_chars(&w) {
+                out.push(format!("La locución de la escena {} no cabe en su tiempo y quedaría cortada en «{k}»: dila completa con menos palabras.", i + 1));
+            }
+        }
+    }
+    let room = target_seconds(input) * DIALOGUE_CHARS_PER_SECOND;
+    if said * 100 < room * MIN_SPOKEN_PERCENT {
+        out.push(format!(
+            "Las locuciones suman {} palabras y hacen falta entre {} y {}: usa ese espacio para explicar mejor los puntos (cómo se hace, un ejemplo y la conclusión), no para añadir temas.",
+            said / 6,
+            room / 6 * 85 / 100,
+            room / 6
+        ));
+    }
+    out
+}
+
 pub(crate) async fn write_script(
     app: &Arc<App>,
     user: &str,
@@ -556,9 +646,45 @@ pub(crate) async fn write_script(
         &input["target_seconds"],
         "Escribe al menos el título o la idea para que la IA pueda escribir el guion.",
     )?;
-    parse_script(
-        &ask_text(app, user, prompts::SCRIPT_SYSTEM, &script_user(input)).await?,
-        input,
+    let system = script_system();
+    compose(input, async |prompt| {
+        ask_text(app, user, &system, &prompt).await
+    })
+    .await
+}
+
+/// The script, and one correction when something measurable leaves the topic half told. The correction is kept only if
+/// it is better; if the model fails at it, the first script stands.
+async fn compose(
+    input: &Value,
+    ask: impl AsyncFn(String) -> Result<String, WriterError>,
+) -> Result<Value, WriterError> {
+    let request = script_user(input);
+    let raw = ask(request.clone()).await?;
+    let first = parse_script(&raw, input)?;
+    let missing = gaps(&raw, &first, input);
+    if missing.is_empty() {
+        return Ok(first);
+    }
+    let fix = correction(&request, &raw, &missing);
+    if let Ok(raw) = ask(fix).await
+        && let Ok(second) = parse_script(&raw, input)
+        && gaps(&raw, &second, input).len() < missing.len()
+    {
+        return Ok(second);
+    }
+    Ok(first)
+}
+
+fn script_system() -> String {
+    format!("{}\n\n{}", prompts::SCRIPT_SYSTEM, prompts::SCRIPT_GUIDE)
+}
+
+fn correction(request: &str, raw: &str, missing: &[String]) -> String {
+    format!(
+        "{request}\n\n<guion_anterior>\n{}\n</guion_anterior>\n\nCorrige ese guion y devuélvelo COMPLETO, con el mismo formato JSON:\n- {}",
+        raw.trim(),
+        missing.join("\n- ")
     )
 }
 
@@ -602,6 +728,16 @@ mod tests {
         )
         .unwrap();
         provider.start(request, true)
+    }
+
+    #[test]
+    fn the_same_person_added_twice_is_offered_once() {
+        let p = script_user(&json!({"title": "t", "characters_detail": [
+            {"id": "c1", "name": "Protagonista", "description": ""}, {"id": "c2", "name": "Protagonista", "description": ""}, {"id": "c3", "name": "Luis"}]}));
+        assert!(
+            p.contains("\"c1\"") && p.contains("\"c3\"") && !p.contains("\"c2\""),
+            "{p}"
+        );
     }
 
     #[tokio::test]
@@ -657,6 +793,143 @@ mod tests {
         assert_eq!((d.len(), d.iter().sum::<i64>()), (3, 10), "{d:?}");
         assert!(d.iter().all(|s| (3..=15).contains(s)));
         assert_eq!(fit_durations(&[f64::NAN, 4.0], 8.0), vec![4, 4]);
+    }
+
+    #[test]
+    fn a_long_sentence_takes_time_from_the_scenes_that_have_it_to_spare() {
+        let mut d = [3, 9, 3];
+        share_time(&mut d, &[6, 2, 0], &[15; 3]);
+        assert_eq!(d, [6, 6, 3]);
+        // nothing to spare: it stays as it is, and never past the longest a scene may be
+        let mut d = [3, 3];
+        share_time(&mut d, &[6, 5], &[15; 2]);
+        assert_eq!(d, [3, 3]);
+        let mut d = [9, 15];
+        share_time(&mut d, &[14, 3], &[10, 15]);
+        assert_eq!(d, [10, 14]);
+    }
+
+    #[test]
+    fn with_too_many_scenes_the_conclusion_stays() {
+        let input = json!({"target_seconds": 12});
+        let scenes: Vec<Value> = (1..=8)
+            .map(|n| json!({"seconds": 3, "prompt": format!("p{n}"), "dialogue": format!("Frase {n}")}))
+            .collect();
+        let raw = json!({"script": "x", "scenes": scenes}).to_string();
+        let r = parse_script(&raw, &input).unwrap();
+        let s: Vec<&str> = r["scenes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["prompt"].as_str().unwrap())
+            .collect();
+        assert_eq!(s, ["p1", "p2", "p3", "p8"]);
+        assert!(gaps(&raw, &r, &input)[0].contains("solo caben 4"));
+    }
+
+    #[test]
+    fn a_script_that_leaves_the_topic_half_told_is_noticed() {
+        let input = json!({"target_seconds": 10});
+        let write = |a: &str, b: &str| {
+            json!({"script": "x", "scenes": [{"seconds": 5, "prompt": "p", "dialogue": a}, {"seconds": 5, "prompt": "p", "dialogue": b}]}).to_string()
+        };
+        let check = |raw: &str| gaps(raw, &parse_script(raw, &input).unwrap(), &input);
+        let full = "palabra ".repeat(8);
+        assert!(check(&write(&full, &full)).is_empty());
+        let few = check(&write("Hola a todos.", "Adiós."));
+        assert!(few.len() == 1 && few[0].contains("hacen falta"), "{few:?}");
+        let long = check(&write(&"palabra ".repeat(20), &full));
+        assert!(long[0].contains("escena 1 no cabe"), "{long:?}");
+        let fix = correction("PETICIÓN", "{}", &few);
+        assert!(fix.starts_with("PETICIÓN") && fix.contains("hacen falta"));
+    }
+
+    #[tokio::test]
+    async fn a_half_told_script_is_corrected_once_and_the_first_one_stands_if_that_fails() {
+        let input = json!({"target_seconds": 5});
+        let write = |t: &str| {
+            json!({"script": "x", "scenes": [{"seconds": 5, "prompt": "p", "dialogue": t}]})
+                .to_string()
+        };
+        let (short, full) = (
+            write("Hola."),
+            write("Una explicación que sí llena los cinco segundos del reel."),
+        );
+        for (second, expected) in [
+            (Some(full.clone()), "Una"),
+            (None, "Hola"),
+            (Some(short.clone()), "Hola"),
+        ] {
+            let calls = std::cell::Cell::new(0);
+            let r = compose(&input, async |p| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    return Ok(short.clone());
+                }
+                assert!(p.contains("<guion_anterior>"));
+                match &second {
+                    Some(t) => Ok(t.clone()),
+                    None => err("se cayó", "failed"),
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(calls.get(), 2);
+            assert!(
+                r["scenes"][0]["dialogue"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(expected)
+            );
+        }
+        let calls = std::cell::Cell::new(0);
+        compose(&input, async |_| {
+            calls.set(calls.get() + 1);
+            Ok(full.clone())
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.get(), 1, "un guion completo no se vuelve a pedir");
+    }
+
+    /// Reads a real script written with a local Ollama model: `HIVE_SCRIPT_MODEL=name`, and the request (title, brief,
+    /// target_seconds…) in the file `HIVE_SCRIPT_INPUT`.
+    #[tokio::test]
+    #[ignore = "needs a local model"]
+    async fn a_local_model_writes_a_script() {
+        let model = std::env::var("HIVE_SCRIPT_MODEL").unwrap();
+        let input: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("HIVE_SCRIPT_INPUT").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let provider = hive_agent_core::provider::NativeProvider::from_json(
+            &json!({"kind": "ollama", "base_url": "http://127.0.0.1:11434/api", "timeout_ms": 1_200_000, "num_ctx": 16384, "think": false}).to_string(),
+        )
+        .unwrap();
+        let system = script_system();
+        let r = compose(&input, async |prompt| {
+            let request = serde_json::from_value(json!({"model": model, "tools": [],
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}))
+            .unwrap();
+            let raw = read_answer(provider.start(request, true), SILENCE).await?;
+            println!("--- respuesta\n{raw}");
+            Ok(raw)
+        })
+        .await
+        .unwrap();
+        for s in r["scenes"].as_array().unwrap() {
+            println!("{} s {} | {}", s["seconds"], s["source"], s["dialogue"]);
+        }
+    }
+
+    #[test]
+    fn the_writer_follows_the_script_guide() {
+        let s = script_system();
+        assert!(s.contains("GUÍA DE GUION") && s.contains("CIERRE") && s.contains("\"plan\""));
+        assert!(
+            script_user(&json!({"title": "t", "target_seconds": 45}))
+                .contains("entre 89 y 105 palabras")
+        );
     }
 
     #[test]

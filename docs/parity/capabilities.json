@@ -408,7 +408,7 @@
       "id": "whatsapp_qr",
       "capability": "Native WhatsApp QR pairing and persistent sessions",
       "status": "partial",
-      "notes": "Opt-in `whatsapp_qr` channel behind the gateway feature `whatsapp-qr` (unofficial `whatsapp-rust` client; docs/whatsapp-qr.md): mandatory allowlist of phone numbers, no groups/own/stale/duplicate messages, QR in the channel status, keys in a 0700 directory, relink on unlink, delivery of scheduled tasks. The filter and configuration are tested without network; the real protocol (pairing, reconnect, LID senders) has NEVER been run with a phone, and `wacore-libsignal` needs a licence review before any binary with the feature is distributed",
+      "notes": "`whatsapp_qr` channel, created on purpose by the person, in the default gateway feature `whatsapp-qr` (unofficial `whatsapp-rust` client; docs/whatsapp-qr.md): mandatory allowlist of phone numbers, no groups/own/stale/duplicate messages, QR in the channel status, keys in a 0700 directory, relink on unlink, delivery of scheduled tasks. The filter and configuration are tested without network; the real protocol (pairing, reconnect, LID senders) has NEVER been run with a phone, and `wacore-libsignal` needs a licence review before any binary with the feature is distributed",
       "rust_evidence": null,
       "ts_differential_test": null,
       "ts_sources": [

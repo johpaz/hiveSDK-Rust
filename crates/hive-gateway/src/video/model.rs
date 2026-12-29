@@ -479,20 +479,43 @@ pub fn dub_key_for(p: &Value, s: &Value) -> String {
 }
 
 /// The reference image of a character: the user's face photo or, without one, its generated avatar.
-fn identity_path(c: &Value) -> Option<&str> {
+pub fn identity_path(c: &Value) -> Option<&str> {
     c["face_path"]
         .as_str()
         .filter(|p| !p.is_empty())
         .or(c["image_path"].as_str().filter(|p| !p.is_empty()))
 }
 
-fn identity_of<'a>(p: &'a Value, s: &Value) -> Vec<&'a Value> {
-    s["character_ids"]
+/// Two characters nobody could tell apart (same name and description) are the same person added twice.
+pub fn same_person(a: &Value, b: &Value) -> bool {
+    let of = |c: &Value, k: &str| text(c, k).trim().to_lowercase();
+    of(a, "name") == of(b, "name") && of(a, "description") == of(b, "description")
+}
+
+/// The people in a scene, each one once.
+pub fn cast_of<'a>(p: &'a Value, s: &Value) -> Vec<&'a Value> {
+    let mut cast: Vec<&Value> = vec![];
+    for c in s["character_ids"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter_map(|id| p["characters"].as_array()?.iter().find(|c| c["id"] == id))
+    {
+        match cast.iter_mut().find(|seen| same_person(seen, c)) {
+            // Of the two, the one with a reference picture.
+            Some(seen) if identity_path(seen).is_none() => *seen = c,
+            Some(_) => {}
+            None => cast.push(c),
+        }
+    }
+    cast
+}
+
+/// The people of a scene with a reference picture.
+pub fn identity_of<'a>(p: &'a Value, s: &Value) -> Vec<&'a Value> {
+    cast_of(p, s)
+        .into_iter()
         .filter(|c| identity_path(c).is_some())
         .collect()
 }

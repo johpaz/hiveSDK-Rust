@@ -1,7 +1,7 @@
 //! The coordinator's way into the studio: plan and prepare reels from the chat (create, edit, read, follow). Producing
 //! spends money, so it only starts when the PERSON already approved the cost in the Video page; no tool can approve.
 use super::{
-    StudioError, characters, create_project, fx, identity, list, load, model::*, produce,
+    StudioError, characters, create_project, fx, identity, list, load, model::*, produce, prompts,
     update_project,
 };
 use crate::config::App;
@@ -52,7 +52,7 @@ pub(crate) fn offer(app: &App) -> Option<Offer> {
                     "seconds": {"type": "number", "description": "3 a 15 s."},
                     "source": {"type": "string", "enum": ["clip", "card", "image"], "description": "clip = video de Gemini (cuesta por segundo; movimiento real). card = tarjeta de gráficos dibujada localmente: GRATIS y con el texto exacto (título, cifra, lista, cita, comparación, llamada a la acción). image = imagen de Nano Banana con movimiento de cámara (≈0.04 USD). Alterna: un clip de gancho, tarjetas para datos, imágenes de apoyo."},
                     "prompt": {"type": "string", "description": "Qué se ve (clips e imágenes; el texto que deba salir en una imagen va entre comillas)."},
-                    "dialogue": {"type": "string", "description": "La voz en off de la escena, máximo 14 caracteres por segundo; vacío si no habla. Frases cortas, gancho provocador, una palabra clave en MAYÚSCULAS por frase."},
+                    "dialogue": {"type": "string", "description": "La voz en off de la escena, máximo 14 caracteres por segundo; vacío si no habla. Leídas seguidas, las locuciones explican el tema entero (sigue script_guide, que llega al crear el reel). Frases cortas, gancho provocador, una palabra clave en MAYÚSCULAS por frase."},
                     "fx": {"type": "string", "enum": fx::IDS, "description": "Efecto de voz de la escena (gratis)."},
                     "card": {"type": "object", "description": format!("Solo source=card. kind: {}. title = texto principal; sub = apoyo; value = la cifra de «stat» («73 %»); fill 0-100; items hasta 5 (lista); columns dos {{label,text}} (comparación).", CARD_KINDS.join(" | ")), "properties": {
                         "kind": {"type": "string", "enum": CARD_KINDS}, "title": {"type": "string"}, "sub": {"type": "string"}, "value": {"type": "string"}, "fill": {"type": "number"},
@@ -136,7 +136,16 @@ pub(crate) fn execute(app: &Arc<App>, user: &str, args: &Value) -> Value {
                 input["narrator"] = json!({"voice_id": voice});
             }
             match create_project(app, user, &input) {
-                Ok(p) => done(&p, Some("Define guion y escenas con action=update.")),
+                Ok(p) => {
+                    let mut out = done(
+                        &p,
+                        Some(
+                            "Planea la historia con script_guide y después define guion y escenas con action=update.",
+                        ),
+                    );
+                    out["script_guide"] = json!(prompts::SCRIPT_GUIDE);
+                    out
+                }
                 Err(e) => failure(e),
             }
         }

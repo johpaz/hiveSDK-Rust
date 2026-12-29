@@ -1,7 +1,7 @@
 //! The media work of the studio with ffmpeg: putting a voice on a clip, cutting the dead air, joining the clips
 //! with transitions, burning subtitles and graphics, and building the whole audio of the reel once at the end
 //! (the master track). Same filter graphs as the TypeScript gateway, so both sound and look the same.
-use super::eleven::Word;
+use super::{eleven::Word, follow};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -271,6 +271,34 @@ pub(crate) async fn extract_audio(clip: &[u8]) -> MediaResult<Vec<u8>> {
     s.read("a.wav")
 }
 
+/// The speed [`mix_dialogue`] gives a voice so that it fits in its clip.
+fn dialogue_tempo(clip_sec: f64, voice_sec: f64) -> f64 {
+    let tempo = if clip_sec > 0.0 && voice_sec > clip_sec {
+        (voice_sec / clip_sec).min(1.3)
+    } else {
+        1.0
+    };
+    if tempo > 1.01 { tempo } else { 1.0 }
+}
+
+/// When the words of a voice are heard once [`mix_dialogue`] has put it on the clip.
+pub(crate) async fn words_on_clip(clip: &[u8], voice: &[u8], words: &[Word]) -> Vec<Word> {
+    let clip_sec = seconds_of(clip).await;
+    let tempo = dialogue_tempo(clip_sec, seconds_of(voice).await);
+    let at = |t: f64| {
+        let t = t / tempo;
+        if clip_sec > 0.0 { t.min(clip_sec) } else { t }
+    };
+    words
+        .iter()
+        .map(|w| Word {
+            text: w.text.clone(),
+            start: at(w.start),
+            end: at(w.end),
+        })
+        .collect()
+}
+
 /// Mixes the voice over the clip: the clip's ambient sound goes down to `ambient` and the voice stays in front at
 /// `voice`. A voice longer than the clip is sped up to 1.3x; with a clip without audio the voice is padded with
 /// silence so the video is never cut to the length of the voice.
@@ -288,14 +316,10 @@ pub(crate) async fn mix_dialogue(
         duration_of(&clip_path).await,
         duration_of(&s.path("voice.mp3")).await,
     );
-    let tempo = if clip_sec > 0.0 && voice_sec > clip_sec {
-        (voice_sec / clip_sec).min(1.3)
-    } else {
-        1.0
-    };
+    let tempo = dialogue_tempo(clip_sec, voice_sec);
     let voice_chain = format!(
         "[1:a]{}volume={vg:.3}[v]",
-        if tempo > 1.01 {
+        if tempo > 1.0 {
             format!("atempo={tempo:.3},")
         } else {
             String::new()
@@ -582,6 +606,73 @@ fn said_at(w: &Word, p: &Piece, total: f64) -> Word {
         start: at(w.start),
         end: at(w.end),
     }
+}
+
+/// An audio as mono samples at `rate`.
+async fn samples(audio: &[u8], rate: usize) -> MediaResult<Vec<f32>> {
+    let s = Scratch::new("muestras")?;
+    s.write("a.bin", audio)?;
+    let (ok, err) = ffmpeg(
+        &args(&[
+            "-y",
+            "-i",
+            "a.bin",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            &rate.to_string(),
+            "-f",
+            "s16le",
+            "a.pcm",
+        ]),
+        Some(s.dir()),
+    )
+    .await?;
+    if !ok {
+        return fail(format!("No se pudo leer el audio: {err}"));
+    }
+    Ok(s.read("a.pcm")?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+        .collect())
+}
+
+/// Puts the voice on the lips of a clip by comparing it with what the clip says, sound by sound (no word times or
+/// service needed). `words` are the times of the voice; they come back as they are heard, with the mean difference that is
+/// left between the voice and the lips (seconds). An error means that the two
+/// audios could not be matched.
+pub(crate) async fn follow_lips(
+    voice: &[u8],
+    speech: &[u8],
+    words: &[Word],
+    total: f64,
+) -> MediaResult<(Vec<u8>, Vec<Word>, f64)> {
+    const RATE: usize = 44_100;
+    let (compared, lips, full) = tokio::try_join!(
+        samples(voice, follow::COMPARE_RATE),
+        samples(speech, follow::COMPARE_RATE),
+        samples(voice, RATE)
+    )?;
+    let Some(map) = follow::follow(&compared, &lips) else {
+        return fail("el clip no dice lo mismo que tu voz, o tu voz no cabe en él");
+    };
+    let pcm: Vec<u8> = follow::stretch(&full, RATE, &map, total)
+        .iter()
+        .flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let at = |t: f64| map.heard_at(t).min(total);
+    let words = words
+        .iter()
+        .map(|w| Word {
+            text: w.text.clone(),
+            start: at(w.start),
+            end: at(w.end),
+        })
+        .collect();
+    Ok((super::gemini::pcm_to_wav(&pcm, RATE as u32), words, map.off))
 }
 
 /// Puts the synthesized voice on the timing of Gemini's speech, phrase by phrase. Returns the audio and when each word
@@ -1232,7 +1323,15 @@ pub(crate) fn build_overlay_ass(spec: &OverlaySpec, w: u32, h: u32) -> String {
                 .collect();
             let groups = group_words(&cleaned, 4);
             for (gi, grp) in groups.iter().enumerate() {
-                let next_start = groups.get(gi + 1).and_then(|g| g.first()).map(|w| w.start);
+                // The last one leaves before the next scene starts to speak: during a transition the two would pile up.
+                let next_start = groups
+                    .get(gi + 1)
+                    .and_then(|g| g.first())
+                    .map(|w| w.start)
+                    .or_else(|| {
+                        let next = spec.scenes.iter().find(|n| n.start > sc.start)?;
+                        Some(next.start + next.words.first()?.start - sc.start)
+                    });
                 let g_end = (grp[grp.len() - 1].end + 0.2).min(next_start.unwrap_or(f64::INFINITY));
                 if preset == "karaoke" {
                     for (wi, w) in grp.iter().enumerate() {
@@ -1797,6 +1896,16 @@ mod tests {
         // audio tags are not captioned
         assert!(!ass.contains("excited"));
         assert!(ass.contains("Adiós."));
+    }
+
+    #[test]
+    fn the_last_subtitle_leaves_before_the_next_scene_speaks() {
+        let mut o = overlay();
+        o.scenes[0].words[1].end = 3.95;
+        o.scenes[1].words = vec![w("Adiós.", 0.2, 0.9)];
+        let ass = build_overlay_ass(&o, 720, 1280);
+        let line = ass.lines().find(|l| l.contains("}mundo")).unwrap();
+        assert!(line.contains(&fmt_time(3.8)), "{line}");
     }
 
     #[test]

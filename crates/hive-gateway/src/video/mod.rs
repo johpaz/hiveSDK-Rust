@@ -11,6 +11,7 @@ pub(crate) mod cards;
 pub(crate) mod characters;
 #[allow(dead_code)]
 pub(crate) mod eleven;
+pub(crate) mod follow;
 #[allow(dead_code)]
 pub(crate) mod fx;
 #[allow(dead_code)]

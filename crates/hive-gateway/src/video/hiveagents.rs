@@ -204,6 +204,25 @@ pub(crate) async fn synthesize_with(
     Ok(bytes)
 }
 
+/// Like [`speak`], plus when each word is said if the service tells it (ElevenLabs does; HiveAgents leaves it empty).
+pub(crate) async fn speak_timed(
+    app: &App,
+    eleven_key: Option<&str>,
+    voice_id: &str,
+    text: &str,
+    settings: &Value,
+) -> ApiResult<(Vec<u8>, Vec<super::eleven::Word>)> {
+    match eleven_key {
+        Some(k) if !is_voice(voice_id) => {
+            super::eleven::synthesize_timed(k, voice_id, text, settings).await
+        }
+        _ => Ok((
+            speak(app, eleven_key, voice_id, text, settings).await?,
+            vec![],
+        )),
+    }
+}
+
 /// Text to speech with whichever service owns the voice.
 pub(crate) async fn speak(
     app: &App,
