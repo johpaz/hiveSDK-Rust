@@ -9,11 +9,18 @@ use super::{
     },
     prompts,
 };
-use crate::config::{self, App};
-use hive_agent_core::{ModelRequest, provider::ModelEvent};
+use crate::config::App;
+use hive_agent_core::{
+    ModelRequest,
+    provider::{ModelEvent, ModelStream},
+};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
+/// A whole script is one long answer, and a local model that thinks first needs minutes: what is limited is the time
+/// without a word, not the time it takes.
+const SILENCE: Duration = Duration::from_secs(180);
+const LONGEST: Duration = Duration::from_secs(20 * 60);
 const MAX_INPUT_CHARS: usize = 5000;
 const MAX_RESEARCH_CHARS: usize = 8000;
 const MAX_TITLE: usize = 80;
@@ -52,12 +59,14 @@ pub(crate) async fn ask_text(
     system: &str,
     prompt: &str,
 ) -> Result<String, WriterError> {
-    let selection = app.selection_for_user(user).map_err(|_| WriterError {
-        message: "No hay un modelo de lenguaje activo: configura uno en Providers.".into(),
-        code: "no_llm",
-    })?;
+    let (model, provider) = app
+        .writer_for_user(user, LONGEST.as_millis() as u64)
+        .map_err(|_| WriterError {
+            message: "No hay un modelo de lenguaje activo: configura uno en Providers.".into(),
+            code: "no_llm",
+        })?;
     let request: ModelRequest = serde_json::from_value(json!({
-        "model": config::wire_model(&selection.provider_id, &selection.model_id),
+        "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         "tools": [],
     }))
@@ -65,16 +74,40 @@ pub(crate) async fn ask_text(
         message: e.to_string(),
         code: "failed",
     })?;
-    let events = selection.provider.start(request, true);
+    read_answer(provider.start(request, true), SILENCE).await
+}
+
+/// The text of the answer. A slow model that goes on writing (or thinking) is waited for; one that says nothing for
+/// `silence` is given up.
+async fn read_answer(events: ModelStream, silence: Duration) -> Result<String, WriterError> {
     let mut content = None;
     loop {
-        match events.next().await {
+        let Ok(event) = tokio::time::timeout(silence, events.next()).await else {
+            events.cancel();
+            return err(
+                format!(
+                    "El modelo de lenguaje dejó de responder ({} s sin escribir nada). Inténtalo de nuevo o elige otro modelo.",
+                    silence.as_secs()
+                ),
+                "failed",
+            );
+        };
+        match event {
             Ok(Some(ModelEvent::Reply { reply })) => {
                 content = reply.content;
                 break;
             }
             Ok(Some(_)) => {}
             Ok(None) => break,
+            Err(hive_agent_core::Error::Timeout) => {
+                return err(
+                    format!(
+                        "El modelo de lenguaje no terminó de escribir en {} minutos. Prueba con otro modelo más rápido.",
+                        LONGEST.as_secs() / 60
+                    ),
+                    "failed",
+                );
+            }
             Err(e) => {
                 return err(
                     format!(
@@ -532,6 +565,58 @@ pub(crate) async fn write_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model that sends a piece every `every` ms, `pieces` times, and then finishes (or goes quiet).
+    async fn slow_model(every: u64, pieces: usize, finishes: bool) -> ModelStream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 8192]).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n")
+                .await;
+            for _ in 0..pieces {
+                tokio::time::sleep(Duration::from_millis(every)).await;
+                let _ = s
+                    .write_all(
+                        b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n",
+                    )
+                    .await;
+            }
+            if finishes {
+                let _ = s
+                    .write_all(b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+                    .await;
+            } else {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+        let provider = hive_agent_core::provider::NativeProvider::from_json(
+            &json!({"kind":"openai_compatible","base_url":url,"timeout_ms":60000}).to_string(),
+        )
+        .unwrap();
+        let request = serde_json::from_value(
+            json!({"model":"m","messages":[{"role":"user","content":"x"}],"tools":[]}),
+        )
+        .unwrap();
+        provider.start(request, true)
+    }
+
+    #[tokio::test]
+    async fn a_slow_model_is_waited_for_while_it_writes_and_given_up_when_it_goes_quiet() {
+        // 6 pieces in 1.8 s: far more than the second allowed without a word.
+        let events = slow_model(300, 6, true).await;
+        let text = read_answer(events, Duration::from_secs(1)).await.unwrap();
+        assert_eq!(text, "aaaaaa");
+        let events = slow_model(10, 2, false).await;
+        let e = read_answer(events, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "failed");
+        assert!(e.message.contains("dejó de responder"), "{}", e.message);
+    }
 
     #[test]
     fn the_proposal_is_read_even_wrapped_in_a_code_block() {

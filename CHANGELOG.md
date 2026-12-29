@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## Crate hive-gateway-rust 0.1.11 (2026-12-28)
+
+- **Gateway, video studio: a slow model can finish the script.** Writing was cut at 3 minutes with `TIMEOUT`, although the model was still working. Now it is only given up after 3 minutes without a word (20 minutes in all), and the person is told in plain words.
+
 ## Crate hive-gateway-rust 0.1.10 (2026-12-28)
 
 - **Gateway, video studio: the person's voice is no longer cut word by word.** In «sync» it is fitted to the lips by whole phrases, cut only in its own pauses, at one speed per phrase (0.88x–1.12x). The subtitles follow the voice that is heard.

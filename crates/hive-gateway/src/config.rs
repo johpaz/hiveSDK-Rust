@@ -969,6 +969,30 @@ impl App {
         provider: &Value,
         model: &Value,
     ) -> Result<NativeProvider> {
+        // Match Hive's agent-loop LLM_CALL_TIMEOUT_MS: every model operation
+        // gets three minutes, including managed backend preparation.
+        self.build_provider_within(provider_id, provider, model, 180_000)
+    }
+
+    /// The model of the coordinator (its name on the wire and its provider) for one long piece of writing outside a
+    /// turn, with its own limit of time.
+    pub(crate) fn writer_for_user(
+        &self,
+        user: &str,
+        timeout_ms: u64,
+    ) -> Result<(String, NativeProvider)> {
+        let r = self.resolve(Some(user), None)?;
+        let provider = self.build_provider_within(&r.pair.0, &r.provider, &r.model, timeout_ms)?;
+        Ok((wire_model(&r.pair.0, &r.pair.1).to_string(), provider))
+    }
+
+    fn build_provider_within(
+        &self,
+        provider_id: &str,
+        provider: &Value,
+        model: &Value,
+        timeout_ms: u64,
+    ) -> Result<NativeProvider> {
         let mut base = provider_endpoint(provider_id, provider["base_url"].as_str())?;
         if provider_id == "ollama" {
             base = ollama_api(&base);
@@ -991,10 +1015,8 @@ impl App {
         } else {
             key
         };
-        // Match Hive's agent-loop LLM_CALL_TIMEOUT_MS: every model operation
-        // gets three minutes, including managed backend preparation.
         let mut transport = json!({"kind":kind, "base_url":base, "api_key":transport_key,
-            "timeout_ms":180000});
+            "timeout_ms":timeout_ms});
         if kind != "hiveagents" {
             // A provider that is down for a moment or asks to slow down (503, 429, or no connection at all) ran
             // nothing: try twice more before telling the person. A 502 may have run, but asking a model again only
