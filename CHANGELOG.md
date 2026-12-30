@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## npm and Python 0.1.6 (2026-12-29)
+
 - **Gateway, connectors: 49 more remote MCP connectors** (78 in total), among them Windsor.ai, Klaviyo, Brevo, Metricool, Typeform, WordPress.com, GitLab, Square and Make, with a new category «ventas» (Attio, Close, Apollo). Payments, databases, feature flags and Buildkite always ask for confirmation.
 - **Gateway, connectors: the OAuth `resource` is the one the server declares** (RFC 9728) when it covers the MCP URL, instead of always the URL.
 
