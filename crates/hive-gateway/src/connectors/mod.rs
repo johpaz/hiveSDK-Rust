@@ -263,6 +263,25 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// El recurso (RFC 8707) que se pide al autorizar: el que declara el servidor si es del mismo origen y su
+/// ruta contiene a la del MCP (Otter, tl;dv y GoCardless declaran la raíz); si no, la URL del MCP.
+fn resource_for(mcp_url: &str, declared: Option<&str>) -> String {
+    let contains = |declared: &str| {
+        let (Ok(a), Ok(b)) = (reqwest::Url::parse(declared), reqwest::Url::parse(mcp_url)) else {
+            return false;
+        };
+        let parent = a.path().trim_end_matches('/');
+        a.origin() == b.origin()
+            && b.path()
+                .strip_prefix(parent)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    declared
+        .filter(|d| contains(d))
+        .unwrap_or(mcp_url)
+        .to_owned()
+}
+
 /// RFC 9728 → RFC 8414 (con respaldo a OpenID): de la URL del servidor MCP a los endpoints OAuth.
 async fn discover(mcp_url: &str) -> Result<(Meta, String)> {
     let client = integrations::client()?;
@@ -286,8 +305,10 @@ async fn discover(mcp_url: &str) -> Result<(Meta, String)> {
     ));
     candidates.push(format!("{origin}/.well-known/oauth-protected-resource"));
     let mut issuer = origin.clone();
+    let mut resource = mcp_url.to_owned();
     for candidate in candidates {
         if let Some(meta) = get_json(&client, &candidate).await {
+            resource = resource_for(mcp_url, meta["resource"].as_str());
             if let Some(first) = meta["authorization_servers"][0].as_str() {
                 issuer = first.trim_end_matches('/').to_owned();
             }
@@ -314,7 +335,7 @@ async fn discover(mcp_url: &str) -> Result<(Meta, String)> {
                     token_endpoint: t.to_owned(),
                     registration_endpoint: m["registration_endpoint"].as_str().map(str::to_owned),
                 },
-                mcp_url.to_owned(),
+                resource,
             ));
         }
     }

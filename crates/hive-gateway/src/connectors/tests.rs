@@ -20,7 +20,7 @@ fn catalogo_ids_unicos_y_validos() {
             .iter()
             .filter(|c| c.kind == Kind::McpOauth)
             .count(),
-        29
+        78
     );
     assert_eq!(
         catalog::CONNECTORS
@@ -31,7 +31,7 @@ fn catalogo_ids_unicos_y_validos() {
     );
     let urls: std::collections::HashSet<_> =
         catalog::CONNECTORS.iter().filter_map(|c| c.url).collect();
-    assert_eq!(urls.len(), 29);
+    assert_eq!(urls.len(), 78);
 }
 
 #[test]
@@ -45,6 +45,15 @@ fn dinero_e_infra_piden_confirmacion_siempre() {
         "mercado-pago",
         "stripe",
         "paypal",
+        "prisma",
+        "planetscale",
+        "launchdarkly",
+        "statsig",
+        "buildkite",
+        "square",
+        "plaid",
+        "ramp",
+        "gocardless",
     ] {
         assert_eq!(
             catalog::get(id).unwrap().default_confirm,
@@ -57,8 +66,30 @@ fn dinero_e_infra_piden_confirmacion_siempre() {
             .iter()
             .filter(|c| c.default_confirm.is_some())
             .count(),
-        8
+        17
     );
+}
+
+#[test]
+fn el_recurso_declarado_solo_vale_si_contiene_al_servidor() {
+    let url = "https://mcp.ejemplo.com/v1/mcp";
+    for ok in [
+        "https://mcp.ejemplo.com/",
+        "https://mcp.ejemplo.com",
+        "https://mcp.ejemplo.com/v1",
+        url,
+    ] {
+        assert_eq!(resource_for(url, Some(ok)), ok);
+    }
+    for other in [
+        "https://otro.com/v1/mcp",
+        "http://mcp.ejemplo.com/v1/mcp",
+        "https://mcp.ejemplo.com/v1/m",
+        "no es una url",
+    ] {
+        assert_eq!(resource_for(url, Some(other)), url);
+    }
+    assert_eq!(resource_for(url, None), url);
 }
 
 #[test]
@@ -257,7 +288,7 @@ async fn conectar_por_oauth_de_punta_a_punta() {
     // Sin conectar: la tarjeta muestra el modo del catálogo; Google es nativo.
     let listed = api(&app, "127.0.0.1:18795", "GET", "/api/connectors", json!({})).1;
     let all = listed["connectors"].as_array().unwrap();
-    assert_eq!(all.len(), 32);
+    assert_eq!(all.len(), 81);
     assert_eq!(
         all.iter().find(|c| c["id"] == "stripe").unwrap()["confirmMode"],
         "always"
